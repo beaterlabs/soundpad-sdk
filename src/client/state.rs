@@ -45,6 +45,8 @@ pub(crate) enum RequestPhase {
     Reserved,
     Enqueued,
     ClaimedForDispatch,
+    // Production entry is Windows-only; portable tests also exercise this phase.
+    #[cfg_attr(all(not(windows), not(test)), allow(dead_code))]
     NativeSubmissionEntered,
     Abandoned,
     Settled,
@@ -150,6 +152,7 @@ impl RequestSlot {
 
     /// Final transport commitment immediately before attempting native submission.
     /// A worker that has already settled the slot fences out the native write.
+    #[cfg_attr(all(not(windows), not(test)), allow(dead_code))]
     pub(crate) fn try_enter_native_submission(&self) -> bool {
         let Ok(mut guard) = self.inner.lock() else {
             return false;

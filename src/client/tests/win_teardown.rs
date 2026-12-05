@@ -505,6 +505,7 @@ fn l46_caller_drop_at_native_submission_boundary_prevents_write() {
         seen_rx.try_recv().is_err(),
         "the fake server must receive no command before native commitment"
     );
+    wait_native_settlement(&runtime, &coordinator);
     assert_eq!(coordinator.snapshot().unwrap(), (None, None, false));
 
     runtime
