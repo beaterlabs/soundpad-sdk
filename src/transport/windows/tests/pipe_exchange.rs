@@ -1047,6 +1047,8 @@ fn t18_native_owner_thread_panics_while_irp_pending_drain_safely() {
             }
             if let Ok(Some(_)) = s.read_single_message(cancel, 4096, 1000) {
                 let _ = s.write_single_message(cancel, b"R-200", 1000);
+                // Wait for client read/unwind completion before DisconnectNamedPipe drops the unread reply.
+                let _ = s.read_single_message(cancel, 4096, 1000);
             }
             s.disconnect();
         }
