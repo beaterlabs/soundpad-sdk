@@ -1,6 +1,6 @@
 # Development roadmap
 
-The M0 documentation has been approved and the reviewed M1 engineering foundation has passed native hosted CI. M2 awaits explicit authorization. M2 through M10 are a proposed sequential implementation path and require scope authorization when reached. Save gate evidence with a revision, command, environment, and result. See [M1 qualification](../PLANS.md#hosted-qualification), [quality gates](QUALITY_GATES.md) for release-wide commands, and [testing](TESTING.md) for suite names or invocations.
+The M0 documentation has been approved, the reviewed M1 engineering foundation passed native hosted CI, and M2 portable protocol implementation is complete on `feat/m2-protocol` pending independent review, pull request CI, and human acceptance. M3 through M10 remain proposed and require scope authorization when reached. Save gate evidence with a revision, command, environment, and result. See [M1 qualification](../PLANS.md#hosted-qualification), [quality gates](QUALITY_GATES.md) for release-wide commands, and [testing](TESTING.md) for suite names or invocations.
 
 | Milestone | Objective and scope | Dependencies and implementation tasks | Deliverables | Verification and exit gate | Known risks |
 | --- | --- | --- | --- | --- | --- |

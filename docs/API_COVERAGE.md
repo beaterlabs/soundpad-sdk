@@ -78,3 +78,16 @@ Inventory verified against the vendor-linked Java RC 1.1.2 source on 2026-12-05.
 ## Wrapper conveniences
 
 Java `init`, `uninit`, exact-version `isCompatible`, the default list-only removal wrapper, and the one-argument root-category wrapper do not add wire forms. JS's JSON views, connection and process helpers, polling, and custom driver also sit outside the wire inventory. The Rust client proposes structured wrappers over the existing forms. [Official Java reference](https://www.leppsoft.com/soundpad/files/rc/SoundpadRemoteControl.java) · [Upstream audit](UPSTREAM_AUDIT.md)
+
+## M2 implementation and test traceability
+
+M2 provides crate-private (`pub(crate)`) typed command variants (`Command`), static descriptors (`COMMAND_DESCRIPTORS`), zero-allocation preflight checks, bounded command encoding, and command-specific response parsing for all **58 wire forms** (`RC-01`..`RC-58`, **53 unique wire names**). Public async `Client` methods (`play_sound`, etc.) and real-Soundpad integration cases (`I-01`..`I-58`) are **not** implemented in M2 and remain pending M3–M8.
+
+| Coverage slice | M2 evidence status | Pending real-Soundpad probe dependency |
+| --- | --- | --- |
+| `U-01`..`U-58` wire encoding & descriptors | **Verified** against independently authored reference-derived fixtures in `src/protocol/tests/encoding.rs` and `src/protocol/tests/descriptors.rs` (including `U-25` `GetSoundlist(from,to)` no-space delimiter). | P03/P05 for quoted punctuation/Unicode server acceptance; P13 for casing tolerance. |
+| `U-01`..`U-17`, `U-31`..`U-36`, `U-39`..`U-52`, `U-55`..`U-57` (40 `Ack` responses) | **Verified** on unit fixtures (`R-200`, `R-404`, invalid tokens) in `src/protocol/tests/response.rs`. | P07 for server error suffixes; P11/P12 for runtime side effects and trial denials. |
+| `U-18`, `U-28`, `U-29`, `U-30`, `U-37` (`GetSoundFileCount`, `GetPlayStatus`, `GetVersion`, `GetRemoteControlVersion`, `GetVolume`) | **Verified** on unit fixtures for documented domains, overflow rejection, and unknown-state rejection (`src/protocol/tests/response.rs`). | P07/P12 for real build version strings, pause/seek transitions, and error codes. |
+| `U-19`..`U-22`, `U-26`, `U-27`, `U-38`, `U-58` (time, peak, free text, numeric flags) | **Provisional unit coverage** (`src/protocol/tests/response.rs`): empty text and non-status `'R'` text preserved; status-shaped text flagged `AmbiguousResponse`; non-1 flags other than provisional `"0"` rejected; negative times rejected. | **Blocked on P07/P12** for idle sentinels, false flag representation, peak scale, and status/text collisions. |
+| `U-23`..`U-25`, `U-53`, `U-54` (`GetSoundlist*`, `GetCategories`, `GetCategory`) | **Provisional XML parser & resource-limit coverage** (`src/protocol/tests/xml.rs`): bounded parsing, empty/singleton/nested/optional vs. empty fields, DTD/entity/duplicate rejection, and memory/deadline caps verified on synthetic fixtures. | **Blocked on P10** for live Soundpad 4.x XML attribute schemas, icon shapes, and `GetCategory` wrapper confirmation. |
+| `I-01`..`I-58` real-Soundpad integration | **Pending** (not executed in M2; no Windows transport implemented). | Requires M3–M8 Windows harness and licensed/trial Soundpad instances. |
