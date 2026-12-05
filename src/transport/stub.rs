@@ -1,0 +1,63 @@
+//! Portable stub transport compiled on non-Windows targets.
+
+#![forbid(unsafe_code)]
+
+use crate::error::{TransportError, TransportStage};
+use crate::protocol::command::Command;
+use crate::transport::policy::{ExchangeResult, TransportConfig};
+
+/// Crate-private portable placeholder returned on non-Windows hosts.
+#[derive(Debug)]
+pub(crate) struct PipeConnection;
+
+impl PipeConnection {
+    pub(crate) fn connect_default(config: TransportConfig) -> Result<Self, TransportError> {
+        let _validated = config.validate()?;
+        Err(TransportError::UnsupportedPlatform {
+            stage: TransportStage::Connect,
+        })
+    }
+
+    pub(crate) fn exchange(
+        &mut self,
+        _command: &Command<'_>,
+    ) -> Result<ExchangeResult, TransportError> {
+        Err(TransportError::UnsupportedPlatform {
+            stage: TransportStage::Write,
+        })
+    }
+
+    pub(crate) fn shutdown(self) -> Result<(), TransportError> {
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::error::{DeliveryCertainty, TransportError, TransportStage};
+    use crate::protocol::command::Command;
+    use crate::transport::policy::TransportConfig;
+
+    use super::PipeConnection;
+
+    #[test]
+    fn non_windows_connect_returns_unsupported_platform_not_sent() {
+        let err = PipeConnection::connect_default(TransportConfig::default_provisional())
+            .expect_err("non-Windows connect must return UnsupportedPlatform");
+        assert_eq!(
+            err,
+            TransportError::UnsupportedPlatform {
+                stage: TransportStage::Connect,
+            }
+        );
+        assert_eq!(err.delivery_certainty(), DeliveryCertainty::NotSent);
+        assert_eq!(
+            PipeConnection
+                .exchange(&Command::IsAlive)
+                .unwrap_err()
+                .delivery_certainty(),
+            DeliveryCertainty::NotSent
+        );
+        PipeConnection.shutdown().unwrap();
+    }
+}

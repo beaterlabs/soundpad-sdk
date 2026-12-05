@@ -28,4 +28,8 @@ M2 implements the crate-private portable split in `src/error.rs` without externa
 - `InputError`: `InvalidArgument`, `UnsupportedRepresentation`, `NumericRange`, `RequestTooLarge`, `OutputBufferNotEmpty`, and `BufferReservationFailed`.
 - `ProtocolError`: `ResponseTooLarge`, `InvalidEncoding`, `MalformedResponse`, `InvalidStatus`, `AmbiguousResponse`, `UnknownValue`, `InvalidXml`, `XmlLimitExceeded`, `DeadlineExceeded`, and `ApplicationRejected` (with sanitized `ApplicationStatus` preserving the numeric code and `ApplicationStatusKind::Unknown` without unverified HTTP-style classifications).
 
-Both types implement manual `Debug`, `Display`, and `std::error::Error` and store only static `&'static str` identifiers, numeric metadata, and typed reason enums so raw paths, titles, category names, search terms, raw frames, XML snippets, and icon payloads cannot appear in diagnostics. Transport and client delivery outcomes (`NotSent` / `MayHaveExecuted`) remain deferred to M3–M4.
+Both types implement manual `Debug`, `Display`, and `std::error::Error` and store only static `&'static str` identifiers, numeric metadata, and typed reason enums so raw paths, titles, category names, search terms, raw frames, XML snippets, and icon payloads cannot appear in diagnostics.
+
+## M3 transport error implementation
+
+M3 extends `src/error.rs` (`#![forbid(unsafe_code)]`) with crate-private redacted transport outcome metadata (`DeliveryCertainty::{NotSent, MayHaveExecuted}`, `TransportStage`, `AvailabilityKind`, `FramingFailureKind`, `FrameDisposition::{CompleteFrame, InvalidateConnection}`, and `TransportError`). Errors expose only numeric Win32 codes (`Option<u32>`), stages, static failure kinds, and certainty without unredacted OS message localization, pipe paths, or wire bytes.

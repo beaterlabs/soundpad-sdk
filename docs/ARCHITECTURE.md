@@ -34,3 +34,11 @@ M2 implements the crate-private (`pub(crate)`) protocol foundation in `src/error
 - `protocol::limits`: `ProtocolLimits` enforcing provisional caps (`64 KiB` request, `16 MiB` response, depth `64`, `100,000` elements, `32` attributes/element, `64 KiB` field, `2 MiB` encoded `icon`, `32 MiB` aggregate model budget).
 - `protocol::validate` and `protocol::encode`: shared traversal (`visit_command`) guaranteeing zero divergence between zero-allocation `preflight_encoded_len` and `encode_command` / `encode_command_into`.
 - `protocol::response` and `protocol::xml`: command-specific response parsing and `quick-xml` streaming parsing with `MemoryBudget` (separating borrowed raw frame bytes, bounded parser stack, and accounted model/string/icon allocations without claiming OS RSS guarantees) and cooperative `ParseControl` deadline checks (non-real-time bounded work checks without Tokio).
+
+## M3 Windows transport layout
+
+M3 adds the crate-private (`pub(crate)`) synchronous transport layer in `src/transport/` (compiling `src/transport/stub.rs` on Linux/macOS without `windows-sys` and compiling `src/transport/windows/` exclusively under `cfg(windows)`):
+
+- `transport::policy`: portable `TransportConfig`, `SecurityQosMode`, monotonic `checked_deadline` / `deadline_to_win32_ms` clamping (`1..=u32::MAX - 1`), and `ResponseAccumulator` enforcing logical payload budgets and explicit allocator capacity limits (`try_reserve_exact` relative to `len()`).
+- `transport::windows::retirement`: `#![forbid(unsafe_code)]` atomic `RetirementCoordinator` and generation-scoped `GenerationCancelToken` ensuring at most one active or retiring native generation and sticky fail-closed poison handling.
+- `transport::windows::engine` & `ffi`: `#![forbid(unsafe_code)]` exchange state machine running on one dedicated OS owner thread over the audited `windows/ffi.rs` Win32 overlapped pipe/event/handle boundary ([ADR 0003](adr/0003-unsafe-win32-boundary.md)).

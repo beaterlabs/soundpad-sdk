@@ -4,6 +4,8 @@
 //! non-allocating preflight checks, bounded command serialization, command-specific
 //! response parsing, and resource-bounded XML parsing.
 
+#![forbid(unsafe_code)]
+
 pub(crate) mod command;
 pub(crate) mod encode;
 pub(crate) mod limits;

@@ -1,0 +1,9 @@
+//! Windows transport fake-pipe, safety-policy, and opt-in live probe tests.
+
+#![deny(unsafe_code)]
+
+mod fake_server;
+mod ffi;
+mod pipe_exchange;
+mod policy_audit;
+mod probes;
