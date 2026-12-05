@@ -28,6 +28,8 @@ Use constructors for validated values and non-exhaustive public enums where futu
 
 ## M4 initial public API surface
 
+Worker guards perform fail-closed cleanup when a Tokio task is dropped or unwinds. A process abort does not run those destructors, including when a worker panics in a `panic = "abort"` build.
+
 M4 promotes the initial public API surface strictly from `src/lib.rs` while leaving remaining M5 commands (`54/58` forms), M5 models (`Volume`, `PlayStatus`, `SoundList`, etc.), Windows installation discovery (`M6`), `protocol`, `transport`, and Tokio/Win32 internals private (`pub(crate)`):
 
 - **Public exports:** `Client`, `ClientConfig`, `Error`, `ErrorKind` (`#[non_exhaustive]`), `ErrorStage` (`#[non_exhaustive]`), `DeliveryCertainty::{NotSent, MayHaveExecuted}`, `FramingKind` (`#[non_exhaustive]`), `InputFailureKind` (`#[non_exhaustive]`), `ProtocolFailureKind` (`#[non_exhaustive]`), `ApplicationError`, `ProductVersion`, and `RemoteControlVersion`.

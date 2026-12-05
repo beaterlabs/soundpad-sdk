@@ -5,17 +5,20 @@
 #![forbid(unsafe_code)]
 
 use core::sync::atomic::{AtomicUsize, Ordering};
+use core::task::{Context, Poll, Waker};
 use core::time::Duration;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Instant;
 
 use tokio::runtime::Builder;
 
-use crate::client::state::{ClientShared, LifecycleStatus};
+use crate::client::state::{ClientShared, LifecycleStatus, RequestSlot};
 use crate::client::worker::WorkerTaskFuture;
 use crate::error::{DeliveryCertainty, ErrorKind, ErrorStage, TransportError, TransportStage};
-use crate::transport::policy::TransportConfig;
-use crate::transport::windows::engine::TestOwnerHooks;
+use crate::protocol::command::{Command, CommandId};
+use crate::protocol::encode::encode_command;
+use crate::transport::policy::{DEFAULT_CHANNEL_DELIVERY_GRACE, TransportConfig};
+use crate::transport::windows::engine::{AsyncPipeConnection, TestOwnerHooks};
 use crate::transport::windows::retirement::RetirementCoordinator;
 use crate::transport::windows::tests::fake_server::{
     TestPipeTransportBackend, process_handle_count, spawn_busy_connect_fake_server,
@@ -639,31 +642,29 @@ fn l50_failed_async_startup_handshake_preserves_error_during_delayed_owner_exit(
     let server = spawn_lifecycle_fake_server("l49_handshake").expect("spawn fake pipe");
     let coordinator = RetirementCoordinator::new();
     coordinator.set_test_retirement_delay(Some(Duration::from_millis(250)));
-    let backend = Arc::new(TestPipeTransportBackend::new_with_hooks(
-        server.pipe_name(),
-        Arc::clone(&coordinator),
-        TestOwnerHooks {
-            force_fail_handshake: true,
-            ..TestOwnerHooks::default()
-        },
-    ));
     let runtime = Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
         .build()
         .unwrap();
-    let cancel = CancelSignal::new();
-    let connect_backend = Arc::clone(&backend);
-    let connect_cancel = cancel.clone();
-    let connect_deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    let connect_deadline = Instant::now() + Duration::from_secs(2);
     let started = Instant::now();
-    let connect = runtime.spawn(async move {
-        let config = TransportConfig::default_provisional();
-        connect_backend
-            .connect_with_deadline(&config, connect_deadline, &connect_cancel)
-            .await
-    });
-    let connect_result = runtime.block_on(connect).expect("connect task completed");
+    let mut retained_control = None;
+    let connect_result = runtime.block_on(AsyncPipeConnection::connect_for_test_async(
+        server.pipe_name(),
+        TransportConfig::default_provisional(),
+        &coordinator,
+        connect_deadline,
+        None,
+        TestOwnerHooks {
+            force_fail_handshake: true,
+            ..TestOwnerHooks::default()
+        },
+        |control| {
+            retained_control = Some(control);
+            true
+        },
+    ));
     let handshake_error = match connect_result {
         Err(err) => err,
         Ok(_) => panic!("forced startup handshake failure must be returned"),
@@ -683,6 +684,13 @@ fn l50_failed_async_startup_handshake_preserves_error_during_delayed_owner_exit(
         (Some(1), None, false) | (None, Some(1), false)
     ));
     wait_native_settlement(&runtime, &coordinator);
+    let retained_control = retained_control.expect("startup must publish a cancellation hook");
+    assert!(
+        !retained_control.has_live_cancel_token(),
+        "a stale hook must not retain the failed generation's native event"
+    );
+    retained_control.trigger_retire_nonblocking();
+    assert_eq!(coordinator.snapshot().unwrap(), (None, None, false));
     drop(runtime);
     server.stop_and_join();
 }
@@ -889,6 +897,69 @@ fn l53_worker_loss_at_native_submission_boundary_stays_not_sent() {
     assert_eq!(coordinator.snapshot().unwrap(), (None, None, false));
     drop(client);
     drop(runtime);
+    server.stop_and_join();
+}
+
+#[test]
+fn l56_late_native_exchange_poll_does_not_restart_delivery_grace() {
+    let (server, _) = spawn_pending_read_fake_server("l56_delivery_grace").unwrap();
+    let coordinator = RetirementCoordinator::new();
+    let (entered_tx, entered_rx) = mpsc::sync_channel(1);
+    let (release_tx, release_rx) = mpsc::sync_channel(1);
+    let release_rx = Mutex::new(release_rx);
+    let hooks = TestOwnerHooks {
+        on_before_native_submission: Some(Arc::new(move |_| {
+            let _ = entered_tx.send(());
+            let _ = release_rx
+                .lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(5));
+        })),
+        ..TestOwnerHooks::default()
+    };
+    let backend = TestPipeTransportBackend::new_with_hooks(
+        server.pipe_name(),
+        Arc::clone(&coordinator),
+        hooks,
+    );
+    let runtime = Builder::new_current_thread().enable_all().build().unwrap();
+    let config = TransportConfig::default_provisional();
+    let cancel = CancelSignal::new();
+    runtime.block_on(async {
+        let mut session = backend
+            .connect_with_deadline(
+                &config,
+                tokio::time::Instant::now() + Duration::from_secs(2),
+                &cancel,
+            )
+            .await
+            .unwrap();
+        let (reply_tx, _reply_rx) = tokio::sync::oneshot::channel();
+        let slot = RequestSlot::new("IsAlive", reply_tx);
+        assert!(slot.mark_enqueued());
+        assert!(slot.try_claim_for_dispatch());
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(500);
+        let request = encode_command(&Command::IsAlive, &config.limits).unwrap();
+        let mut exchange =
+            session.exchange_encoded(CommandId::Rc41, request, deadline, &cancel, slot);
+        let mut cx = Context::from_waker(Waker::noop());
+        assert!(exchange.as_mut().poll(&mut cx).is_pending());
+        entered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+
+        tokio::time::sleep_until(deadline + DEFAULT_CHANNEL_DELIVERY_GRACE).await;
+        let Poll::Ready(Err(TransportError::DeadlineExceeded { certainty, .. })) =
+            exchange.as_mut().poll(&mut cx)
+        else {
+            panic!(
+                "late poll must return the original timeout without starting another grace wait"
+            );
+        };
+        assert_eq!(certainty, DeliveryCertainty::NotSent);
+        drop(exchange);
+        release_tx.send(()).unwrap();
+        session.retire().await.unwrap();
+    });
+    assert_eq!(coordinator.snapshot().unwrap(), (None, None, false));
     server.stop_and_join();
 }
 

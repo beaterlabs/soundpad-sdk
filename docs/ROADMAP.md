@@ -35,6 +35,6 @@ This is **staged engineering acceptance, not full Soundpad compatibility**, keep
 - Full `I-01` through `I-58` live API qualification (`M8`).
 - Larger real Soundpad payload testing (`M7`–`M8`).
 - Live recovery and sustained resource-use testing (`M7`–`M8`).
-- Runtime-teardown and worker lifecycle qualification in `M4` (implemented on `feat/m4-client-lifecycle`; local verification & independent review recorded while hosted PR CI and live `I-nn` probes remain pending separate authorization).
+- Runtime-teardown and worker lifecycle qualification in `M4` (implemented on `feat/m4-client-lifecycle`; local verification, independent review, and hosted CI evidence are recorded in PR #3 and PLANS.md, with live probes awaiting separate authorization).
 - Test-harness watchdog and prolonged native cleanup hardening in `M7`.
 - All release-wide security, performance, reliability, and compatibility gates (`M7`, `M9`–`M10`).

@@ -290,9 +290,11 @@ async fn run_multiplexed_loop(
     let mut terminal_poisoned = false;
 
     let mut work_fut = Box::pin(shared.work_notify.notified());
-    let shutdown_watch_check = shared.shutdown_watch_rx.clone();
-    let mut shutdown_watch_wait = shared.shutdown_watch_rx.clone();
-    let mut shutdown_fut = Box::pin(shutdown_watch_wait.wait_for(|v| *v));
+    let mut shutdown_rx = shared.shutdown_watch_rx.clone();
+    // wait_for checks the current value and registers for later changes.
+    // Latch the one-way signal after the future completes.
+    let mut shutdown_fut = Box::pin(shutdown_rx.wait_for(|v| *v));
+    let mut shutting_down = false;
     let mut sleep_state: Option<(Instant, Pin<Box<tokio::time::Sleep>>)> = None;
 
     poll_fn(|cx: &mut Context<'_>| {
@@ -304,8 +306,9 @@ async fn run_multiplexed_loop(
                 work_fut = Box::pin(shared.work_notify.notified());
             }
 
-            let shutting_down = *shutdown_watch_check.borrow()
-                || matches!(shutdown_fut.as_mut().poll(cx), Poll::Ready(Ok(_)));
+            if !shutting_down && matches!(shutdown_fut.as_mut().poll(cx), Poll::Ready(Ok(_))) {
+                shutting_down = true;
+            }
 
             // Always sweep expired and abandoned queued entries independently of active pipe state.
             let expired_queued = shared.sweep_queued(now);
@@ -331,25 +334,12 @@ async fn run_multiplexed_loop(
                         shared.clear_active_exchange();
 
                         let cmd_name = entry.slot.command_name();
-                        let post_now = Instant::now();
                         let invalidate;
                         let mut poison_coord = false;
 
                         match ex_res {
                             Ok(ex) => {
-                                if post_now >= entry.deadline {
-                                    // Strict monotonic deadline: never return Ok past deadline via grace or lag.
-                                    invalidate = true;
-                                    entry.slot.commit_terminal(Err(Error::new(
-                                        ErrorKind::Timeout,
-                                        DeliveryCertainty::MayHaveExecuted,
-                                        ErrorStage::Read,
-                                        Some(cmd_name),
-                                        None,
-                                    )));
-                                } else {
-                                    invalidate = shared.commit_response(&entry, ex.parsed);
-                                }
+                                invalidate = shared.commit_response(&entry, ex.parsed);
                             }
                             Err(err) => {
                                 invalidate = err.invalidates_connection();
@@ -554,28 +544,22 @@ async fn run_multiplexed_loop(
                         };
                         continue;
                     }
+                    PhaseState::Settling { .. } => {
+                        // The coordinator future owns the same absolute deadline.
+                    }
                     PhaseState::Connecting { .. }
                     | PhaseState::Exchanging { .. }
-                    | PhaseState::Retiring { .. }
-                    | PhaseState::Settling { .. } => {
-                        if shared
-                            .shutdown_deadline()
-                            .is_some_and(|deadline| Instant::now() >= deadline)
+                    | PhaseState::Retiring { .. } => {
+                        if let Some(deadline) = shared.shutdown_deadline()
+                            && Instant::now() >= deadline
                         {
-                            let expired_phase =
-                                core::mem::replace(&mut phase, PhaseState::Disconnected);
-                            let mut expired_poisoned = terminal_poisoned;
-                            let settlement_deadline =
-                                shared.shutdown_deadline().unwrap_or_else(Instant::now);
-                            let mut wait_for_settlement = false;
-                            match expired_phase {
+                            match core::mem::replace(&mut phase, PhaseState::Disconnected) {
                                 PhaseState::Exchanging { entry, .. } => {
                                     shared.clear_active_exchange();
                                     entry.slot.commit_interrupted(
                                         ErrorKind::CleanupTimedOut,
                                         ErrorStage::Write,
                                     );
-                                    wait_for_settlement = true;
                                 }
                                 PhaseState::Connecting {
                                     trigger: Some(entry),
@@ -586,49 +570,18 @@ async fn run_multiplexed_loop(
                                         ErrorKind::ClientClosed,
                                         ErrorStage::Connect,
                                     );
-                                    wait_for_settlement = true;
-                                }
-                                PhaseState::Connecting { trigger: None, .. } => {
-                                    wait_for_settlement = true;
                                 }
                                 PhaseState::Retiring {
                                     poison_after_retire,
                                     ..
                                 } => {
-                                    expired_poisoned |= poison_after_retire;
-                                    terminal_poisoned = expired_poisoned;
-                                    wait_for_settlement = true;
+                                    terminal_poisoned |= poison_after_retire;
                                 }
-                                PhaseState::Settling { .. } => {
-                                    wait_for_settlement = true;
-                                }
-                                PhaseState::Ready(_) | PhaseState::Disconnected => {}
+                                _ => {}
                             }
-                            if wait_for_settlement {
-                                let b = Arc::clone(&backend);
-                                phase = PhaseState::Settling {
-                                    fut: Box::pin(async move {
-                                        b.wait_until_settled_by(settlement_deadline).await
-                                    }),
-                                };
-                                continue;
-                            }
-                            let term_status = if expired_poisoned {
-                                LifecycleStatus::Poisoned
-                            } else {
-                                LifecycleStatus::Closed
-                            };
-                            shared.publish_shutdown_result(
-                                term_status,
-                                Err(Error::new(
-                                    ErrorKind::CleanupTimedOut,
-                                    DeliveryCertainty::NotSent,
-                                    ErrorStage::Shutdown,
-                                    None,
-                                    None,
-                                )),
-                            );
-                            return Poll::Ready(());
+                            // Dropping the active phase transfers any remaining
+                            // native ownership to the coordinator before we poll it.
+                            continue;
                         }
                     }
                 }
@@ -696,7 +649,10 @@ async fn run_multiplexed_loop(
 
             // Compute nearest wake deadline across queued timeouts and shutdown cleanup deadline.
             let mut nearest = shared.earliest_queued_deadline();
-            if shutting_down && let Some(sd) = shared.shutdown_deadline() {
+            if shutting_down
+                && !matches!(phase, PhaseState::Settling { .. })
+                && let Some(sd) = shared.shutdown_deadline()
+            {
                 nearest = Some(nearest.map_or(sd, |q| q.min(sd)));
             }
 

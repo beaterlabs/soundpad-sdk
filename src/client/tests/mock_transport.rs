@@ -123,6 +123,7 @@ pub(crate) enum ConnectStep {
         result: Result<(), TransportError>,
     },
     HoldIgnoringCancelThenOk(BarrierPair),
+    PanicAfterHold(BarrierPair),
 }
 
 pub(crate) enum ExchangeStep {
@@ -656,6 +657,10 @@ impl AsyncTransportBackend for MockTransport {
                         }
                         ConnectStep::HoldIgnoringCancelThenOk(barrier) => {
                             let _ = barrier.wait_release_or_cancel(None, None).await;
+                        }
+                        ConnectStep::PanicAfterHold(barrier) => {
+                            let _ = barrier.wait_release_or_cancel(None, None).await;
+                            panic!("intentional worker panic during reconnect");
                         }
                         ConnectStep::BeforePublishHookHold { .. } => unreachable!(),
                     }

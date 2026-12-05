@@ -10,8 +10,8 @@ use core::sync::atomic::AtomicUsize;
 use core::task::Poll;
 use core::time::Duration;
 use std::future::Future;
-use std::sync::Arc;
 use std::sync::mpsc::{self, RecvTimeoutError, SyncSender, TrySendError};
+use std::sync::{Arc, Weak};
 use std::time::Instant;
 
 use tokio::sync::{oneshot, watch};
@@ -101,15 +101,24 @@ enum OwnerCommand {
 pub(crate) struct ActivePipeControl {
     coordinator: Arc<RetirementCoordinator>,
     gen_id: u64,
-    cancel_token: GenerationCancelToken,
+    // A stale hook may outlive its failed startup, but must not retain the
+    // native event after the connection and owner have let go of the token.
+    cancel_token: Weak<GenerationCancelToken>,
     cmd_tx: SyncSender<OwnerCommand>,
 }
 
 impl ActivePipeControl {
     pub(crate) fn trigger_retire_nonblocking(&self) {
-        self.cancel_token.cancel();
+        if let Some(token) = self.cancel_token.upgrade() {
+            token.cancel();
+        }
         self.coordinator.begin_retire(self.gen_id);
         let _ = self.cmd_tx.try_send(OwnerCommand::Shutdown);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_live_cancel_token(&self) -> bool {
+        self.cancel_token.strong_count() != 0
     }
 }
 
@@ -118,7 +127,7 @@ impl ActivePipeControl {
 pub(crate) struct PipeConnection {
     coordinator: Arc<RetirementCoordinator>,
     gen_id: u64,
-    cancel_token: GenerationCancelToken,
+    cancel_token: Arc<GenerationCancelToken>,
     cmd_tx: Option<SyncSender<OwnerCommand>>,
     join_handle: Option<std::thread::JoinHandle<()>>,
     config: TransportConfig,
@@ -373,7 +382,7 @@ impl PipeConnection {
         }
     }
 
-    pub(crate) fn cancel_token(&self) -> GenerationCancelToken {
+    pub(crate) fn cancel_token(&self) -> Arc<GenerationCancelToken> {
         self.cancel_token.clone()
     }
 
@@ -698,7 +707,7 @@ impl AsyncPipeConnection {
         let control = ActivePipeControl {
             coordinator: Arc::clone(coordinator),
             gen_id,
-            cancel_token: cancel_token.clone(),
+            cancel_token: Arc::downgrade(&cancel_token),
             cmd_tx: cmd_tx.clone(),
         };
         if !on_control(control) {
@@ -798,7 +807,7 @@ impl AsyncPipeConnection {
         self.inner.cmd_tx.as_ref().map(|tx| ActivePipeControl {
             coordinator: Arc::clone(&self.inner.coordinator),
             gen_id: self.inner.gen_id,
-            cancel_token: self.inner.cancel_token.clone(),
+            cancel_token: Arc::downgrade(&self.inner.cancel_token),
             cmd_tx: tx.clone(),
         })
     }
@@ -922,9 +931,12 @@ impl AsyncPipeConnection {
                 self.inner.signal_retire_nonblocking();
                 // Allow brief internal delivery grace STRICTLY to observe an owner-side
                 // proven pre-write `NotSent` error; never return `Ok` after abort/expiry.
-                let grace_deadline = Instant::now()
+                // A delayed poll cannot start a new delivery window after
+                // the request deadline. Early cancellation can shorten it.
+                let grace_start = Instant::now().min(deadline);
+                let grace_deadline = grace_start
                     .checked_add(DEFAULT_CHANNEL_DELIVERY_GRACE)
-                    .unwrap_or_else(Instant::now);
+                    .unwrap_or(grace_start);
                 let late_owner =
                     await_oneshot_bounded_mut(&mut reply_rx, grace_deadline, None).await;
                 if let AwaitOutcome::Value(Err(owner_err)) = late_owner
@@ -1042,7 +1054,7 @@ fn owner_thread_entry(
     reservation: PreSpawnReservation,
     wide_name: WidePipeName,
     config: TransportConfig,
-    cancel_token: GenerationCancelToken,
+    owner_cancel: Arc<GenerationCancelToken>,
     connect_deadline: Instant,
     startup_tx: ReplyChannel<Result<(), TransportError>>,
     cmd_rx: mpsc::Receiver<OwnerCommand>,
@@ -1051,6 +1063,8 @@ fn owner_thread_entry(
     // Line 1 of spawned thread: transfer generation settlement ownership strictly to owner!
     let ticket = reservation.enter_owner_thread();
     let mut lifecycle = OwnerLifecycle::new(ticket);
+    // Drop the owner's token before publishing settlement through lifecycle.
+    let cancel_token = owner_cancel;
 
     #[cfg(test)]
     if hooks.force_fail_handshake {

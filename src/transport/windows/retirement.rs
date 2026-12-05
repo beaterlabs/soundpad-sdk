@@ -19,21 +19,21 @@ use crate::transport::windows::ffi::ManualResetEvent;
 
 /// Generation-scoped cancellation handle. Canceling generation `N` can never
 /// signal or corrupt generation `N + 1`.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(crate) struct GenerationCancelToken {
     gen_id: u64,
-    canceled: Arc<AtomicBool>,
+    canceled: AtomicBool,
     ctrl_event: Arc<ManualResetEvent>,
 }
 
 impl GenerationCancelToken {
-    pub(super) fn new(gen_id: u64) -> Result<Self, u32> {
+    pub(super) fn new(gen_id: u64) -> Result<Arc<Self>, u32> {
         let ctrl_event = Arc::new(ManualResetEvent::new_unsignaled()?);
-        Ok(Self {
+        Ok(Arc::new(Self {
             gen_id,
-            canceled: Arc::new(AtomicBool::new(false)),
+            canceled: AtomicBool::new(false),
             ctrl_event,
-        })
+        }))
     }
 
     pub(crate) fn generation_id(&self) -> u64 {

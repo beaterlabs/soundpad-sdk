@@ -1830,3 +1830,125 @@ fn l48_worker_abort_during_lazy_reconnect_settles_trigger_once_not_sent() {
         drop(client);
     });
 }
+
+fn reconnecting_backend(step: ConnectStep) -> Arc<MockTransport> {
+    let mock = Arc::new(MockTransport::new());
+    mock.push_connect(ConnectStep::Ok);
+    mock.push_exchange(ExchangeStep::Response(Err(TransportError::Unavailable {
+        stage: TransportStage::Read,
+        kind: crate::error::AvailabilityKind::ServerClosed,
+        win32_code: Some(109),
+        certainty: DeliveryCertainty::MayHaveExecuted,
+    })));
+    mock.push_connect(step);
+    mock
+}
+
+#[test]
+fn l54_shutdown_signal_cancels_held_reconnect_and_settles_trigger() {
+    let rt = rt_current();
+    let (barrier, mut controller) = phase_barrier();
+    let mock = reconnecting_backend(ConnectStep::HoldThenOk(barrier));
+    rt.block_on(async {
+        let client = Client::connect_with_backend(ClientConfig::default(), Arc::clone(&mock) as _)
+            .await
+            .unwrap();
+        assert_eq!(
+            *client.ping().await.unwrap_err().kind(),
+            ErrorKind::ServerClosed
+        );
+        let mut trigger = Box::pin(client.ping());
+        assert!(
+            trigger
+                .as_mut()
+                .poll(&mut Context::from_waker(Waker::noop()))
+                .is_pending()
+        );
+        tokio::time::timeout(Duration::from_secs(2), controller.wait_reached())
+            .await
+            .expect("worker reaches the reconnect barrier");
+
+        // Initiate on another thread while the worker runtime sits idle, then
+        // drive the worker again. The barrier remains held throughout shutdown.
+        std::thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    client
+                        .shared_for_test()
+                        .initiate_shutdown(ErrorKind::ClientClosed)
+                })
+                .join()
+                .unwrap();
+        });
+        tokio::time::timeout(Duration::from_secs(2), client.shutdown())
+            .await
+            .expect("worker observes the shutdown notification")
+            .expect("reconnect cancels and the coordinator settles");
+        let err = tokio::time::timeout(Duration::from_secs(2), trigger)
+            .await
+            .expect("reconnect trigger settles")
+            .unwrap_err();
+        assert_eq!(*err.kind(), ErrorKind::Cancelled);
+        assert_eq!(err.stage(), ErrorStage::Connect);
+        assert_eq!(err.delivery_certainty(), DeliveryCertainty::NotSent);
+        assert_eq!(mock.snapshot().sent_commands.len(), 1);
+        assert_eq!(mock.snapshot().live_or_retiring_sessions, 0);
+    });
+}
+
+#[test]
+fn l55_panic_and_runtime_destruction_settle_held_reconnect_trigger() {
+    for panic_worker in [false, true] {
+        let rt = rt_current();
+        let (barrier, mut controller) = phase_barrier();
+        let step = if panic_worker {
+            ConnectStep::PanicAfterHold(barrier)
+        } else {
+            ConnectStep::HoldIgnoringCancelThenOk(barrier)
+        };
+        let mock = reconnecting_backend(step);
+        let (client, worker, shared) = rt
+            .block_on(Client::connect_for_abort_test(
+                ClientConfig::default(),
+                Arc::clone(&mock) as _,
+            ))
+            .unwrap();
+        assert_eq!(
+            *rt.block_on(client.ping()).unwrap_err().kind(),
+            ErrorKind::ServerClosed
+        );
+        let mut trigger = Box::pin(client.ping());
+        rt.block_on(async {
+            assert!(
+                trigger
+                    .as_mut()
+                    .poll(&mut Context::from_waker(Waker::noop()))
+                    .is_pending()
+            );
+            tokio::time::timeout(Duration::from_secs(2), controller.wait_reached())
+                .await
+                .expect("worker reaches the reconnect barrier");
+        });
+        assert!(shared.accounting_snapshot().active_in_flight);
+        if panic_worker {
+            controller.release();
+            let worker_result = rt.block_on(async {
+                tokio::time::timeout(Duration::from_secs(2), worker)
+                    .await
+                    .expect("worker finishes unwinding")
+            });
+            assert!(worker_result.unwrap_err().is_panic());
+        }
+        drop(rt);
+        let Poll::Ready(Err(err)) = trigger
+            .as_mut()
+            .poll(&mut Context::from_waker(Waker::noop()))
+        else {
+            panic!("worker loss must settle the trigger without another runtime poll");
+        };
+        assert_eq!(*err.kind(), ErrorKind::WorkerLost);
+        assert_eq!(err.delivery_certainty(), DeliveryCertainty::NotSent);
+        assert_eq!(mock.snapshot().sent_commands.len(), 1);
+        assert_eq!(mock.snapshot().live_or_retiring_sessions, 0);
+    }
+}
