@@ -74,12 +74,16 @@ pub(super) fn spawn_fake_server<F>(
     behavior: F,
 ) -> Result<FakeServerHandle, u32>
 where
-    F: FnOnce(&TestPipeServer, &ManualResetEvent, &AtomicBool, &Mutex<RecordedServerObservation>)
-        + Send
+    F: FnOnce(
+            &mut TestPipeServer,
+            &ManualResetEvent,
+            &AtomicBool,
+            &Mutex<RecordedServerObservation>,
+        ) + Send
         + 'static,
 {
     let pipe_name = unique_test_pipe_name(tag);
-    let server = TestPipeServer::create(&pipe_name, spec)?;
+    let mut server = TestPipeServer::create(&pipe_name, spec)?;
     let cancel_ev = Arc::new(ManualResetEvent::new_unsignaled()?);
     let stop_flag = Arc::new(AtomicBool::new(false));
     let obs = Arc::new(Mutex::new(RecordedServerObservation::default()));
@@ -91,7 +95,7 @@ where
     let join = std::thread::Builder::new()
         .name(format!("sp-fake-srv-{tag}"))
         .spawn(move || {
-            behavior(&server, &cancel_clone, &stop_clone, &obs_clone);
+            behavior(&mut server, &cancel_clone, &stop_clone, &obs_clone);
             server.disconnect();
         })
         .expect("spawn fake pipe server thread");

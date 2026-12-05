@@ -155,6 +155,12 @@ impl ManualResetEvent {
     pub(super) fn as_handle(&self) -> HANDLE {
         self.handle.as_raw_handle() as HANDLE
     }
+
+    /// Consumes the event without closing its Win32 kernel handle.
+    /// Used exclusively for fail-closed retention when I/O settlement is uncertain.
+    pub(super) fn leak_handle(self) -> HANDLE {
+        self.handle.into_raw_handle() as HANDLE
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -520,6 +526,178 @@ pub(super) enum OverlappedCompletion {
     Uncertain(u32),
 }
 
+/// Pure classification of a Win32 `GetOverlappedResult` outcome alongside
+/// immediate `GetLastError()` code.
+///
+/// Shared identically by production (`NativeIoSession`) and test FFI
+/// (`TestOverlappedGuard`) so settlement guarantees never diverge:
+/// - Only explicit success (`ok == true`), `ERROR_MORE_DATA`,
+///   `ERROR_OPERATION_ABORTED`, or documented pipe-termination codes establish
+///   `NativeOpState::TerminallyCompleted`.
+/// - `ERROR_IO_INCOMPLETE` during non-blocking polling remains `Pending`;
+///   under blocking `wait == true` or any arbitrary unrecognized failure code,
+///   settlement cannot be proven and fails closed into `CompletionUncertain`.
+pub(super) fn classify_overlapped_result(
+    ok: bool,
+    gle: u32,
+    transferred: u32,
+    wait: bool,
+    max_len: usize,
+) -> (NativeOpState, OverlappedCompletion) {
+    if ok {
+        let Ok(bytes) = usize::try_from(transferred) else {
+            return (
+                NativeOpState::TerminallyCompleted,
+                OverlappedCompletion::InvalidByteCount,
+            );
+        };
+        if bytes > max_len {
+            return (
+                NativeOpState::TerminallyCompleted,
+                OverlappedCompletion::InvalidByteCount,
+            );
+        }
+        return (
+            NativeOpState::TerminallyCompleted,
+            OverlappedCompletion::Complete(bytes),
+        );
+    }
+
+    match gle {
+        ERROR_IO_INCOMPLETE => {
+            if wait {
+                (
+                    NativeOpState::CompletionUncertain,
+                    OverlappedCompletion::Uncertain(gle),
+                )
+            } else {
+                (NativeOpState::Pending, OverlappedCompletion::StillPending)
+            }
+        }
+        ERROR_MORE_DATA => {
+            let Ok(bytes) = usize::try_from(transferred) else {
+                return (
+                    NativeOpState::TerminallyCompleted,
+                    OverlappedCompletion::InvalidByteCount,
+                );
+            };
+            if bytes > max_len {
+                return (
+                    NativeOpState::TerminallyCompleted,
+                    OverlappedCompletion::InvalidByteCount,
+                );
+            }
+            (
+                NativeOpState::TerminallyCompleted,
+                OverlappedCompletion::MoreData(bytes),
+            )
+        }
+        ERROR_OPERATION_ABORTED => (
+            NativeOpState::TerminallyCompleted,
+            OverlappedCompletion::Aborted,
+        ),
+        c if is_pipe_termination_error(c) => (
+            NativeOpState::TerminallyCompleted,
+            OverlappedCompletion::BrokenOrDisconnected(c),
+        ),
+        other => (
+            NativeOpState::CompletionUncertain,
+            OverlappedCompletion::Uncertain(other),
+        ),
+    }
+}
+
+/// Bounded dual-wait on `io_event` (`WAIT_OBJECT_0`) vs `ctrl_event` (`WAIT_OBJECT_0 + 1`).
+pub(super) fn wait_io_or_cancel_raw(
+    io_event: &ManualResetEvent,
+    ctrl_event: &ManualResetEvent,
+    timeout_ms: u32,
+) -> DualWaitOutcome {
+    let Ok(bounded_ms) = validate_finite_timeout_ms(timeout_ms) else {
+        return DualWaitOutcome::Failed(87);
+    };
+    let handles = [io_event.as_handle(), ctrl_event.as_handle()];
+    // SAFETY: Both event handles remain valid for `&ManualResetEvent` and
+    // `bounded_ms` is verified in `1..u32::MAX` (`< INFINITE`) with `bWaitAll = FALSE`.
+    let wait = unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, bounded_ms) };
+    if wait == WAIT_OBJECT_0 {
+        DualWaitOutcome::IoReady
+    } else if wait == WAIT_OBJECT_0 + 1 {
+        DualWaitOutcome::Cancelled
+    } else if wait == WAIT_TIMEOUT {
+        DualWaitOutcome::Timeout
+    } else {
+        // SAFETY: `GetLastError` immediately follows `WAIT_FAILED` / unexpected status.
+        DualWaitOutcome::Failed(unsafe { GetLastError() })
+    }
+}
+
+/// Queries `GetOverlappedResult` and returns the classified `(NativeOpState, OverlappedCompletion)`.
+///
+/// # Safety
+/// - `pipe` must be a valid open overlapped kernel pipe handle for the duration of this call.
+/// - `ov_ptr` must be non-null, properly aligned, and point to a heap-pinned `OVERLAPPED` whose
+///   associated I/O buffer (up to `max_len` bytes) stays live and unaliased until this function
+///   establishes `NativeOpState::TerminallyCompleted`.
+pub(super) unsafe fn query_overlapped_raw(
+    pipe: HANDLE,
+    ov_ptr: *mut OVERLAPPED,
+    wait: bool,
+    max_len: usize,
+) -> (NativeOpState, OverlappedCompletion) {
+    let mut transferred: u32 = 0;
+    // SAFETY: Caller guarantees live `pipe`, pinned `ov_ptr`, and live active I/O buffer.
+    let ok =
+        unsafe { GetOverlappedResult(pipe, ov_ptr, &mut transferred, if wait { 1 } else { 0 }) };
+    let gle = if ok != 0 {
+        0
+    } else {
+        // SAFETY: `GetLastError` immediately follows `GetOverlappedResult == FALSE`.
+        unsafe { GetLastError() }
+    };
+    classify_overlapped_result(ok != 0, gle, transferred, wait, max_len)
+}
+
+/// Requests cancellation via `CancelIoEx` and unconditionally drains kernel settlement via
+/// blocking `GetOverlappedResult(..., TRUE)`. Neither `CancelIoEx == TRUE` nor
+/// `ERROR_NOT_FOUND` alone establishes settlement.
+///
+/// # Safety
+/// - Identical handle, `OVERLAPPED`, and active I/O buffer lifetime contract as `query_overlapped_raw`.
+pub(super) unsafe fn cancel_and_drain_overlapped_raw(
+    pipe: HANDLE,
+    ov_ptr: *mut OVERLAPPED,
+    op_state: NativeOpState,
+    max_len: usize,
+) -> (NativeOpState, OverlappedCompletion) {
+    if matches!(
+        op_state,
+        NativeOpState::NotSubmitted | NativeOpState::TerminallyCompleted
+    ) {
+        return (op_state, OverlappedCompletion::Aborted);
+    }
+    if op_state == NativeOpState::CompletionUncertain {
+        return (
+            NativeOpState::CompletionUncertain,
+            OverlappedCompletion::Uncertain(0),
+        );
+    }
+
+    // SAFETY: Caller guarantees live `pipe` and pinned `ov_ptr`.
+    let cancel_ok = unsafe { CancelIoEx(pipe, ov_ptr) };
+    if cancel_ok == 0 {
+        // Capture immediately; even `ERROR_NOT_FOUND` only indicates `CancelIoEx` saw
+        // no queued request — unconditional `query_overlapped_raw(wait = true)` below
+        // establishes kernel settlement or enters `CompletionUncertain`.
+        // SAFETY: `GetLastError` immediately follows failed `CancelIoEx`.
+        let gle = unsafe { GetLastError() };
+        let _raced_or_not_found = gle == ERROR_NOT_FOUND;
+    }
+
+    // SAFETY: Caller guarantees resources stay live until terminal settlement.
+    unsafe { query_overlapped_raw(pipe, ov_ptr, true, max_len) }
+}
+
 /// Exclusive native owner thread resource holder guaranteeing pointer validity,
 /// explicit operation state transitions, panic unwind drain, and sticky leak
 /// fallback when terminal kernel completion cannot be proven.
@@ -833,26 +1011,8 @@ impl NativeIoSession {
         if self.test_force_wait_failed {
             return DualWaitOutcome::Failed(6);
         }
-        let Ok(bounded_ms) = validate_finite_timeout_ms(timeout_ms) else {
-            return DualWaitOutcome::Failed(87);
-        };
-        let handles = [
-            self.io_event.as_ref().expect("live io_event").as_handle(),
-            self.ctrl_event.as_handle(),
-        ];
-        // SAFETY: Both event handles remain valid for `&self` and `bounded_ms` is
-        // verified in `1..u32::MAX` (`< INFINITE`) with `bWaitAll = FALSE`.
-        let wait = unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, bounded_ms) };
-        if wait == WAIT_OBJECT_0 {
-            DualWaitOutcome::IoReady
-        } else if wait == WAIT_OBJECT_0 + 1 {
-            DualWaitOutcome::Cancelled
-        } else if wait == WAIT_TIMEOUT {
-            DualWaitOutcome::Timeout
-        } else {
-            // SAFETY: `GetLastError` immediately follows `WAIT_FAILED` / unexpected status.
-            DualWaitOutcome::Failed(unsafe { GetLastError() })
-        }
+        let io_event = self.io_event.as_ref().expect("live io_event");
+        wait_io_or_cancel_raw(io_event, &self.ctrl_event, timeout_ms)
     }
 
     pub(super) fn query_nonblocking_completion(&mut self, max_len: usize) -> OverlappedCompletion {
@@ -876,22 +1036,24 @@ impl NativeIoSession {
             self.settled_cleanly = false;
             return OverlappedCompletion::Uncertain(0);
         }
+        #[cfg(test)]
+        if self.test_force_uncertain_settlement {
+            self.op_state = NativeOpState::CompletionUncertain;
+            self.settled_cleanly = false;
+            return OverlappedCompletion::Uncertain(6);
+        }
 
         let pipe_raw = self.pipe.as_ref().expect("live pipe").as_handle();
         let ov_ptr = self.overlapped_ptr.expect("live overlapped").as_ptr();
         // SAFETY: `pipe_raw` and `ov_ptr` belong exclusively to `&mut self` and
         // remain live across both `CancelIoEx` and blocking `GetOverlappedResult`.
-        let cancel_ok = unsafe { CancelIoEx(pipe_raw, ov_ptr) };
-        if cancel_ok == 0 {
-            // Capture immediate `GetLastError`; even when `ERROR_NOT_FOUND` indicates
-            // the IRP already raced to completion or vanished, unconditional
-            // `query_overlapped_internal(true, max_len)` below verifies kernel settlement.
-            // SAFETY: `GetLastError` immediately follows failed `CancelIoEx`.
-            let gle = unsafe { GetLastError() };
-            let _raced_or_not_found = gle == ERROR_NOT_FOUND;
+        let (next_state, completion) =
+            unsafe { cancel_and_drain_overlapped_raw(pipe_raw, ov_ptr, self.op_state, max_len) };
+        self.op_state = next_state;
+        if next_state == NativeOpState::CompletionUncertain {
+            self.settled_cleanly = false;
         }
-
-        self.query_overlapped_internal(true, max_len)
+        completion
     }
 
     fn query_overlapped_internal(&mut self, wait: bool, max_len: usize) -> OverlappedCompletion {
@@ -904,71 +1066,15 @@ impl NativeIoSession {
 
         let pipe_raw = self.pipe.as_ref().expect("live pipe").as_handle();
         let ov_ptr = self.overlapped_ptr.expect("live overlapped").as_ptr();
-        let mut transferred: u32 = 0;
-
-        // SAFETY: `pipe_raw` and `ov_ptr` remain live and unaliased until `GetOverlappedResult`
-        // establishes settlement; `transferred` points to an initialized stack `u32`.
-        let ok = unsafe {
-            GetOverlappedResult(pipe_raw, ov_ptr, &mut transferred, if wait { 1 } else { 0 })
-        };
-
-        if ok != 0 {
-            let Ok(bytes) = usize::try_from(transferred) else {
-                self.op_state = NativeOpState::TerminallyCompleted;
-                return OverlappedCompletion::InvalidByteCount;
-            };
-            if bytes > max_len {
-                self.op_state = NativeOpState::TerminallyCompleted;
-                return OverlappedCompletion::InvalidByteCount;
-            }
-            self.op_state = NativeOpState::TerminallyCompleted;
-            return OverlappedCompletion::Complete(bytes);
+        // SAFETY: `pipe_raw` and `ov_ptr` remain live and unaliased inside `&mut self`
+        // until `query_overlapped_raw` settles or transitions to `CompletionUncertain`.
+        let (next_state, completion) =
+            unsafe { query_overlapped_raw(pipe_raw, ov_ptr, wait, max_len) };
+        self.op_state = next_state;
+        if next_state == NativeOpState::CompletionUncertain {
+            self.settled_cleanly = false;
         }
-
-        // SAFETY: `GetLastError` immediately follows `GetOverlappedResult == FALSE`.
-        let gle = unsafe { GetLastError() };
-        match gle {
-            ERROR_IO_INCOMPLETE => {
-                // `ERROR_IO_INCOMPLETE` explicitly means the operation is still pending.
-                // If `bWait == TRUE` unexpectedly returned `ERROR_IO_INCOMPLETE`, refuse to
-                // pretend settlement occurred and enter `CompletionUncertain`.
-                if wait {
-                    self.op_state = NativeOpState::CompletionUncertain;
-                    self.settled_cleanly = false;
-                    OverlappedCompletion::Uncertain(gle)
-                } else {
-                    self.op_state = NativeOpState::Pending;
-                    OverlappedCompletion::StillPending
-                }
-            }
-            ERROR_MORE_DATA => {
-                let Ok(bytes) = usize::try_from(transferred) else {
-                    self.op_state = NativeOpState::TerminallyCompleted;
-                    return OverlappedCompletion::InvalidByteCount;
-                };
-                if bytes > max_len {
-                    self.op_state = NativeOpState::TerminallyCompleted;
-                    return OverlappedCompletion::InvalidByteCount;
-                }
-                self.op_state = NativeOpState::TerminallyCompleted;
-                OverlappedCompletion::MoreData(bytes)
-            }
-            ERROR_OPERATION_ABORTED => {
-                self.op_state = NativeOpState::TerminallyCompleted;
-                OverlappedCompletion::Aborted
-            }
-            c if is_pipe_termination_error(c) => {
-                self.op_state = NativeOpState::TerminallyCompleted;
-                OverlappedCompletion::BrokenOrDisconnected(c)
-            }
-            other => {
-                // Arbitrary failed `GetOverlappedResult` calls do NOT establish safe
-                // buffer settlement; mark `CompletionUncertain` fail-closed.
-                self.op_state = NativeOpState::CompletionUncertain;
-                self.settled_cleanly = false;
-                OverlappedCompletion::Uncertain(other)
-            }
-        }
+        completion
     }
 
     /// Reads copied bytes strictly AFTER `op_state` settled as `TerminallyCompleted`.
@@ -1040,7 +1146,7 @@ impl NativeIoSession {
                 let _leaked_pipe_raw = pipe.into_raw_forget();
             }
             if let Some(io_ev) = self.io_event.take() {
-                let _leaked_event_raw = io_ev.handle.into_raw_handle();
+                let _leaked_event_raw = io_ev.leak_handle();
             }
             let _ = self.overlapped_ptr.take();
             let _ = self.read_dma.take();
@@ -1147,5 +1253,76 @@ mod tests {
         assert_eq!(wb.len, 3);
         // SAFETY: `wb` was never handed to Win32 I/O.
         unsafe { wb.reclaim_and_drop() };
+    }
+
+    #[test]
+    fn classify_overlapped_result_distinguishes_pending_terminal_and_uncertain_states() {
+        use super::{NativeOpState, OverlappedCompletion, classify_overlapped_result};
+        use windows_sys::Win32::Foundation::{
+            ERROR_ACCESS_DENIED, ERROR_BROKEN_PIPE, ERROR_IO_INCOMPLETE, ERROR_MORE_DATA,
+            ERROR_OPERATION_ABORTED,
+        };
+
+        assert_eq!(
+            classify_overlapped_result(true, 0, 5, false, 64),
+            (
+                NativeOpState::TerminallyCompleted,
+                OverlappedCompletion::Complete(5)
+            )
+        );
+        assert_eq!(
+            classify_overlapped_result(true, 0, 65, true, 64),
+            (
+                NativeOpState::TerminallyCompleted,
+                OverlappedCompletion::InvalidByteCount
+            )
+        );
+        assert_eq!(
+            classify_overlapped_result(false, ERROR_IO_INCOMPLETE, 0, false, 64),
+            (NativeOpState::Pending, OverlappedCompletion::StillPending)
+        );
+        assert_eq!(
+            classify_overlapped_result(false, ERROR_IO_INCOMPLETE, 0, true, 64),
+            (
+                NativeOpState::CompletionUncertain,
+                OverlappedCompletion::Uncertain(ERROR_IO_INCOMPLETE)
+            )
+        );
+        assert_eq!(
+            classify_overlapped_result(false, ERROR_MORE_DATA, 16, false, 64),
+            (
+                NativeOpState::TerminallyCompleted,
+                OverlappedCompletion::MoreData(16)
+            )
+        );
+        assert_eq!(
+            classify_overlapped_result(false, ERROR_MORE_DATA, 65, true, 64),
+            (
+                NativeOpState::TerminallyCompleted,
+                OverlappedCompletion::InvalidByteCount
+            )
+        );
+        assert_eq!(
+            classify_overlapped_result(false, ERROR_OPERATION_ABORTED, 0, true, 64),
+            (
+                NativeOpState::TerminallyCompleted,
+                OverlappedCompletion::Aborted
+            )
+        );
+        assert_eq!(
+            classify_overlapped_result(false, ERROR_BROKEN_PIPE, 0, true, 64),
+            (
+                NativeOpState::TerminallyCompleted,
+                OverlappedCompletion::BrokenOrDisconnected(ERROR_BROKEN_PIPE)
+            )
+        );
+        // Arbitrary Win32 failure on completion query MUST fail closed into CompletionUncertain:
+        assert_eq!(
+            classify_overlapped_result(false, ERROR_ACCESS_DENIED, 0, true, 64),
+            (
+                NativeOpState::CompletionUncertain,
+                OverlappedCompletion::Uncertain(ERROR_ACCESS_DENIED)
+            )
+        );
     }
 }
