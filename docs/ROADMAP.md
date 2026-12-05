@@ -1,6 +1,6 @@
 # Development roadmap
 
-The M0 documentation has been approved, the reviewed M1 engineering foundation passed native hosted CI, and M2 portable protocol implementation is complete on `feat/m2-protocol` pending independent review, pull request CI, and human acceptance. M3 through M10 remain proposed and require scope authorization when reached. Save gate evidence with a revision, command, environment, and result. See [M1 qualification](../PLANS.md#hosted-qualification), [quality gates](QUALITY_GATES.md) for release-wide commands, and [testing](TESTING.md) for suite names or invocations.
+The M0 documentation has been approved, the reviewed M1 engineering foundation passed native hosted CI, and M2 portable protocol implementation completed local verification, independent review, and hosted PR CI qualification on `feat/m2-protocol` ([PR #1](https://github.com/beaterlabs/soundpad-rs/pull/1)) awaiting human acceptance and merge authorization. M3 through M10 remain proposed and require scope authorization when reached. Save gate evidence with a revision, command, environment, and result. See [M1 qualification](../PLANS.md#hosted-qualification), [quality gates](QUALITY_GATES.md) for release-wide commands, and [testing](TESTING.md) for suite names or invocations.
 
 | Milestone | Objective and scope | Dependencies and implementation tasks | Deliverables | Verification and exit gate | Known risks |
 | --- | --- | --- | --- | --- | --- |
