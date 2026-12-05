@@ -1,0 +1,1425 @@
+//! Safe Windows named-pipe exchange engine running on a dedicated OS owner thread.
+
+#![forbid(unsafe_code)]
+
+use core::ops::ControlFlow;
+#[cfg(test)]
+use core::sync::atomic::AtomicUsize;
+use core::time::Duration;
+use std::sync::Arc;
+use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
+use std::time::Instant;
+
+use crate::error::{
+    AvailabilityKind, DeliveryCertainty, FrameDisposition, FramingFailureKind, InputArgumentKind,
+    InputError, TransportError, TransportStage, UnsupportedInputKind,
+};
+use crate::protocol::command::Command;
+use crate::protocol::encode::encode_command;
+use crate::protocol::response::parse_response_with_control;
+use crate::protocol::xml::FnControl;
+use crate::transport::policy::{
+    DEFAULT_PIPE_NAME, ExchangeMemoryMetrics, ExchangeResult, PipeObservedInfo,
+    ResponseAccumulator, TransportConfig, checked_deadline, deadline_to_win32_ms,
+};
+use crate::transport::windows::ffi::{
+    DualWaitOutcome, ManualResetEvent, NativeIoSession, OpenPipeError, OverlappedCompletion,
+    PipeHandle, ReadStep, WaitOutcome, WidePipeNameError, WriteStep, encode_wide_pipe_name,
+    is_broken_pipe_error, is_file_not_found_error, is_pipe_readmode_message,
+    is_pipe_termination_error, is_pipe_type_message, wait_named_pipe,
+};
+use crate::transport::windows::retirement::{
+    GenerationCancelToken, OwnerSettlementTicket, PreSpawnReservation, RetirementCoordinator,
+};
+
+#[cfg(test)]
+pub(super) type TestChunkHook = (SyncSender<usize>, Arc<std::sync::Mutex<mpsc::Receiver<()>>>);
+#[cfg(test)]
+pub(super) type TestPauseHook = (SyncSender<()>, Arc<std::sync::Mutex<mpsc::Receiver<()>>>);
+
+#[cfg(test)]
+#[derive(Clone, Default)]
+pub(super) struct TestOwnerHooks {
+    pub(super) force_fail_handshake: bool,
+    pub(super) panic_on_write: bool,
+    pub(super) panic_when_read_pending: bool,
+    pub(super) panic_on_completion_processing: bool,
+    pub(super) force_uncertain_settlement: bool,
+    pub(super) force_wait_failed: bool,
+    pub(super) write_call_counter: Option<Arc<AtomicUsize>>,
+    pub(super) on_more_data_chunk: Option<TestChunkHook>,
+    pub(super) on_cancel_before_drain: Option<TestPauseHook>,
+}
+
+#[cfg(not(test))]
+#[derive(Clone, Default)]
+struct TestOwnerHooks {}
+
+enum OwnerCommand {
+    Exchange {
+        command_id: crate::protocol::command::CommandId,
+        request_bytes: Vec<u8>,
+        deadline: Instant,
+        reply: SyncSender<Result<ExchangeResult, TransportError>>,
+    },
+    Shutdown,
+}
+
+/// Safe Windows named-pipe connection wrapping a dedicated OS owner thread and
+/// bounded generation lifecycle.
+pub(crate) struct PipeConnection {
+    coordinator: Arc<RetirementCoordinator>,
+    gen_id: u64,
+    cancel_token: GenerationCancelToken,
+    cmd_tx: Option<SyncSender<OwnerCommand>>,
+    join_handle: Option<std::thread::JoinHandle<()>>,
+    config: TransportConfig,
+    retire_signaled: bool,
+    retired_settled: bool,
+}
+
+impl PipeConnection {
+    #[allow(dead_code)]
+    pub(crate) fn connect_default(config: TransportConfig) -> Result<Self, TransportError> {
+        let coordinator = RetirementCoordinator::new();
+        Self::connect_with_coordinator(DEFAULT_PIPE_NAME, config, &coordinator)
+    }
+
+    pub(crate) fn connect_with_coordinator(
+        pipe_name: &str,
+        config: TransportConfig,
+        coordinator: &Arc<RetirementCoordinator>,
+    ) -> Result<Self, TransportError> {
+        Self::connect_internal(
+            pipe_name,
+            config,
+            coordinator,
+            None,
+            TestOwnerHooks::default(),
+        )
+    }
+
+    #[cfg(test)]
+    pub(super) fn connect_for_test(
+        pipe_name: &str,
+        config: TransportConfig,
+        coordinator: &Arc<RetirementCoordinator>,
+        external_cancel: Option<&GenerationCancelToken>,
+        hooks: TestOwnerHooks,
+    ) -> Result<Self, TransportError> {
+        Self::connect_internal(pipe_name, config, coordinator, external_cancel, hooks)
+    }
+
+    fn connect_internal(
+        pipe_name: &str,
+        config: TransportConfig,
+        coordinator: &Arc<RetirementCoordinator>,
+        external_cancel: Option<&GenerationCancelToken>,
+        hooks: TestOwnerHooks,
+    ) -> Result<Self, TransportError> {
+        let config = config.validate()?;
+        let wide_name = encode_wide_pipe_name(pipe_name).map_err(|err| {
+            TransportError::InvalidInput(match err {
+                WidePipeNameError::Empty => InputError::InvalidArgument {
+                    kind: InputArgumentKind::EmptyValue,
+                    command: "connect",
+                    parameter: "pipe_name",
+                },
+                WidePipeNameError::EmbeddedNul => InputError::UnsupportedRepresentation {
+                    kind: UnsupportedInputKind::EmbeddedNul,
+                    command: "connect",
+                    parameter: "pipe_name",
+                },
+            })
+        })?;
+
+        let now = Instant::now();
+        let connect_deadline =
+            checked_deadline(now, config.connect_timeout, TransportStage::Connect)?;
+        let cleanup_deadline_budget = config.cleanup_timeout;
+
+        let reservation = coordinator.reserve_generation(connect_deadline, external_cancel)?;
+        let gen_id = reservation.gen_id();
+
+        let cancel_token =
+            GenerationCancelToken::new(gen_id).map_err(|gle| TransportError::Io {
+                stage: TransportStage::PipeSetup,
+                win32_code: Some(gle),
+                certainty: DeliveryCertainty::NotSent,
+            })?;
+
+        let (startup_tx, startup_rx) = mpsc::sync_channel::<Result<(), TransportError>>(1);
+        let (cmd_tx, cmd_rx) = mpsc::sync_channel::<OwnerCommand>(1);
+
+        let owner_cancel = cancel_token.clone();
+        let spawn_result = std::thread::Builder::new()
+            .name(format!("sp-pipe-owner-{gen_id}"))
+            .spawn(move || {
+                owner_thread_entry(
+                    reservation,
+                    wide_name,
+                    config,
+                    owner_cancel,
+                    connect_deadline,
+                    startup_tx,
+                    cmd_rx,
+                    hooks,
+                );
+            });
+
+        let join_handle = match spawn_result {
+            Ok(h) => h,
+            Err(_) => {
+                // `reservation` was consumed into the unexecuted closure and dropped cleanly,
+                // releasing `active_gen` immediately before returning.
+                return Err(TransportError::Framing {
+                    stage: TransportStage::Coordination,
+                    kind: FramingFailureKind::ThreadSpawnFailed,
+                    win32_code: None,
+                    certainty: DeliveryCertainty::NotSent,
+                });
+            }
+        };
+
+        let mut conn = Self {
+            coordinator: Arc::clone(coordinator),
+            gen_id,
+            cancel_token,
+            cmd_tx: Some(cmd_tx),
+            join_handle: Some(join_handle),
+            config,
+            retire_signaled: false,
+            retired_settled: false,
+        };
+
+        // Owner thread strictly enforces `connect_deadline`; give caller a small
+        // channel-delivery grace past `connect_deadline` so owner's `Busy` /
+        // `Timeout` classification isn't preempted on exact deadline boundaries.
+        let caller_startup_deadline = connect_deadline
+            .checked_add(Duration::from_millis(75))
+            .unwrap_or(connect_deadline);
+        let startup_res = loop {
+            if external_cancel.is_some_and(GenerationCancelToken::is_canceled) {
+                conn.cancel_token.cancel();
+                let cleanup_res = conn.retire_with_timeout(cleanup_deadline_budget);
+                if let Err(
+                    err @ TransportError::Framing {
+                        kind:
+                            FramingFailureKind::CompletionUncertain
+                            | FramingFailureKind::CoordinatorPoisoned
+                            | FramingFailureKind::CleanupTimedOut,
+                        ..
+                    },
+                ) = cleanup_res
+                {
+                    return Err(with_stage_and_certainty(
+                        err,
+                        TransportStage::Connect,
+                        DeliveryCertainty::NotSent,
+                    ));
+                }
+                return Err(TransportError::Cancelled {
+                    stage: TransportStage::Connect,
+                    certainty: DeliveryCertainty::NotSent,
+                });
+            }
+            let Some(rem_ms) = deadline_to_win32_ms(Instant::now(), caller_startup_deadline) else {
+                conn.cancel_token.cancel();
+                let cleanup_res = conn.retire_with_timeout(cleanup_deadline_budget);
+                if let Err(
+                    err @ TransportError::Framing {
+                        kind:
+                            FramingFailureKind::CompletionUncertain
+                            | FramingFailureKind::CoordinatorPoisoned
+                            | FramingFailureKind::CleanupTimedOut,
+                        ..
+                    },
+                ) = cleanup_res
+                {
+                    return Err(with_stage_and_certainty(
+                        err,
+                        TransportStage::Connect,
+                        DeliveryCertainty::NotSent,
+                    ));
+                }
+                return Err(TransportError::DeadlineExceeded {
+                    stage: TransportStage::Connect,
+                    certainty: DeliveryCertainty::NotSent,
+                });
+            };
+            let slice = Duration::from_millis(u64::from(rem_ms.min(25)));
+            match startup_rx.recv_timeout(slice) {
+                Ok(res) => break res,
+                Err(RecvTimeoutError::Timeout) => continue,
+                Err(RecvTimeoutError::Disconnected) => {
+                    let cleanup_res = conn.retire_with_timeout(cleanup_deadline_budget);
+                    return match cleanup_res {
+                        Err(
+                            err @ TransportError::Framing {
+                                kind:
+                                    FramingFailureKind::CompletionUncertain
+                                    | FramingFailureKind::CoordinatorPoisoned
+                                    | FramingFailureKind::CleanupTimedOut,
+                                ..
+                            },
+                        ) => Err(with_stage_and_certainty(
+                            err,
+                            TransportStage::Connect,
+                            DeliveryCertainty::NotSent,
+                        )),
+                        _ => Err(TransportError::Framing {
+                            stage: TransportStage::Connect,
+                            kind: FramingFailureKind::HandshakeDisconnected,
+                            win32_code: None,
+                            certainty: DeliveryCertainty::NotSent,
+                        }),
+                    };
+                }
+            }
+        };
+
+        match startup_res {
+            Ok(()) => Ok(conn),
+            Err(err) => {
+                // Reap owner cleanup cleanly before returning connect failure; surface
+                // CompletionUncertain/CleanupTimedOut if cleanup itself failed to settle.
+                if let Err(c_err) = conn.retire_with_timeout(cleanup_deadline_budget)
+                    && matches!(
+                        c_err,
+                        TransportError::Framing {
+                            kind: FramingFailureKind::CompletionUncertain
+                                | FramingFailureKind::CoordinatorPoisoned
+                                | FramingFailureKind::CleanupTimedOut,
+                            ..
+                        }
+                    )
+                {
+                    return Err(with_stage_and_certainty(
+                        c_err,
+                        TransportStage::Connect,
+                        DeliveryCertainty::NotSent,
+                    ));
+                }
+                Err(err)
+            }
+        }
+    }
+
+    pub(crate) fn cancel_token(&self) -> GenerationCancelToken {
+        self.cancel_token.clone()
+    }
+
+    /// Executes a single serialized request/response exchange on this connection.
+    pub(crate) fn exchange(
+        &mut self,
+        command: &Command<'_>,
+    ) -> Result<ExchangeResult, TransportError> {
+        if self.retire_signaled || self.retired_settled {
+            return Err(TransportError::Unavailable {
+                stage: TransportStage::Write,
+                kind: AvailabilityKind::ServerClosed,
+                win32_code: None,
+                certainty: DeliveryCertainty::NotSent,
+            });
+        }
+        if self.cancel_token.is_canceled() {
+            let retire_res = self.retire_with_timeout(self.config.cleanup_timeout);
+            if let Err(
+                err @ TransportError::Framing {
+                    kind:
+                        FramingFailureKind::CompletionUncertain
+                        | FramingFailureKind::CoordinatorPoisoned
+                        | FramingFailureKind::CleanupTimedOut,
+                    ..
+                },
+            ) = retire_res
+            {
+                return Err(with_stage_and_certainty(
+                    err,
+                    TransportStage::Write,
+                    DeliveryCertainty::NotSent,
+                ));
+            }
+            return Err(TransportError::Cancelled {
+                stage: TransportStage::Write,
+                certainty: DeliveryCertainty::NotSent,
+            });
+        }
+
+        let start = Instant::now();
+        let deadline = checked_deadline(start, self.config.request_timeout, TransportStage::Write)?;
+
+        // M2 checked preflight & single allocation transferred by value to native owner.
+        let request_bytes = encode_command(command, &self.config.limits)?;
+        let command_id = command.id();
+
+        let (reply_tx, reply_rx) = mpsc::sync_channel::<Result<ExchangeResult, TransportError>>(1);
+        let Some(cmd_tx) = &self.cmd_tx else {
+            return Err(TransportError::Unavailable {
+                stage: TransportStage::Write,
+                kind: AvailabilityKind::ServerClosed,
+                win32_code: None,
+                certainty: DeliveryCertainty::NotSent,
+            });
+        };
+
+        if cmd_tx
+            .send(OwnerCommand::Exchange {
+                command_id,
+                request_bytes,
+                deadline,
+                reply: reply_tx,
+            })
+            .is_err()
+        {
+            let retire_res = self.retire_with_timeout(self.config.cleanup_timeout);
+            if let Err(
+                err @ TransportError::Framing {
+                    kind:
+                        FramingFailureKind::CompletionUncertain
+                        | FramingFailureKind::CoordinatorPoisoned
+                        | FramingFailureKind::CleanupTimedOut,
+                    ..
+                },
+            ) = retire_res
+            {
+                return Err(with_stage_and_certainty(
+                    err,
+                    TransportStage::Write,
+                    DeliveryCertainty::NotSent,
+                ));
+            }
+            return Err(TransportError::Framing {
+                stage: TransportStage::Write,
+                kind: FramingFailureKind::OwnerThreadPanicked,
+                win32_code: None,
+                certainty: DeliveryCertainty::NotSent,
+            });
+        }
+
+        // Wait boundedly for the owner thread to complete (owner itself drives deadline + cancel).
+        // Add tiny scheduling grace strictly for channel delivery after owner hits deadline.
+        let wait_grace = self.config.cleanup_timeout;
+        let caller_deadline = deadline.checked_add(wait_grace).unwrap_or(deadline);
+        let result = loop {
+            let now = Instant::now();
+            if now >= caller_deadline {
+                self.cancel_token.cancel();
+                self.retire_with_timeout(self.config.cleanup_timeout)?;
+                return Err(TransportError::DeadlineExceeded {
+                    stage: TransportStage::Read,
+                    certainty: DeliveryCertainty::MayHaveExecuted,
+                });
+            }
+            let slice = caller_deadline
+                .saturating_duration_since(now)
+                .min(Duration::from_millis(50));
+            match reply_rx.recv_timeout(slice) {
+                Ok(res) => break res,
+                Err(RecvTimeoutError::Timeout) => continue,
+                Err(RecvTimeoutError::Disconnected) => {
+                    // Owner exited unexpectedly (e.g., owner panic!)
+                    self.cancel_token.cancel();
+                    let retire_res = self.retire_with_timeout(self.config.cleanup_timeout);
+                    if let Err(
+                        err @ TransportError::Framing {
+                            kind:
+                                FramingFailureKind::CompletionUncertain
+                                | FramingFailureKind::CoordinatorPoisoned
+                                | FramingFailureKind::CleanupTimedOut,
+                            ..
+                        },
+                    ) = retire_res
+                    {
+                        return Err(err);
+                    }
+                    return Err(TransportError::Framing {
+                        stage: TransportStage::Read,
+                        kind: FramingFailureKind::OwnerThreadPanicked,
+                        win32_code: None,
+                        certainty: DeliveryCertainty::MayHaveExecuted,
+                    });
+                }
+            }
+        };
+
+        if let Err(ref err) = result
+            && err.invalidates_connection()
+        {
+            let _ = self.retire_with_timeout(self.config.cleanup_timeout);
+        }
+        result
+    }
+
+    pub(crate) fn shutdown(mut self) -> Result<(), TransportError> {
+        let res = self.retire_with_timeout(self.config.cleanup_timeout);
+        if res.is_ok()
+            && self.retired_settled
+            && let Some(jh) = self.join_handle.take()
+        {
+            let _ = jh.join();
+        }
+        res
+    }
+
+    fn retire_with_timeout(&mut self, cleanup_timeout: Duration) -> Result<(), TransportError> {
+        if self.retired_settled {
+            return Ok(());
+        }
+        if !self.retire_signaled {
+            self.retire_signaled = true;
+            self.cancel_token.cancel();
+            self.coordinator.begin_retire(self.gen_id);
+            if let Some(tx) = self.cmd_tx.take() {
+                let _ = tx.try_send(OwnerCommand::Shutdown);
+            }
+        }
+        let deadline = checked_deadline(Instant::now(), cleanup_timeout, TransportStage::Cleanup)
+            .unwrap_or_else(|_| Instant::now());
+        self.coordinator.wait_until_retired(self.gen_id, deadline)?;
+        self.retired_settled = true;
+        Ok(())
+    }
+}
+
+impl Drop for PipeConnection {
+    fn drop(&mut self) {
+        if !self.retire_signaled {
+            self.retire_signaled = true;
+            self.cancel_token.cancel();
+            self.coordinator.begin_retire(self.gen_id);
+            if let Some(tx) = self.cmd_tx.take() {
+                let _ = tx.try_send(OwnerCommand::Shutdown);
+            }
+            // Last-handle drop signals owner non-blockingly per CONNECTION_LIFECYCLE.md;
+            // `JoinHandle` detaches safely while owner thread preserves all native
+            // resources until kernel completion and clears `retiring_gen` via
+            // `OwnerSettlementTicket`.
+        }
+    }
+}
+
+struct OwnerLifecycle {
+    session: Option<NativeIoSession>,
+    ticket: Option<OwnerSettlementTicket>,
+}
+
+impl OwnerLifecycle {
+    fn new(ticket: OwnerSettlementTicket) -> Self {
+        Self {
+            session: None,
+            ticket: Some(ticket),
+        }
+    }
+
+    fn attach_session(&mut self, session: NativeIoSession) {
+        self.session = Some(session);
+    }
+}
+
+impl Drop for OwnerLifecycle {
+    fn drop(&mut self) {
+        let settled_cleanly = match self.session.take() {
+            Some(sess) => sess.settle_and_dispose(),
+            None => true,
+        };
+        if let Some(ticket) = self.ticket.take() {
+            ticket.finish(settled_cleanly);
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn owner_thread_entry(
+    reservation: PreSpawnReservation,
+    wide_name: Vec<u16>,
+    config: TransportConfig,
+    cancel_token: GenerationCancelToken,
+    connect_deadline: Instant,
+    startup_tx: SyncSender<Result<(), TransportError>>,
+    cmd_rx: mpsc::Receiver<OwnerCommand>,
+    hooks: TestOwnerHooks,
+) {
+    // Line 1 of spawned thread: transfer generation settlement ownership strictly to owner!
+    let ticket = reservation.enter_owner_thread();
+    let mut lifecycle = OwnerLifecycle::new(ticket);
+
+    #[cfg(test)]
+    if hooks.force_fail_handshake {
+        drop(startup_tx);
+        return;
+    }
+
+    let (pipe, pipe_info) =
+        match connect_and_configure_pipe(&wide_name, config, &cancel_token, connect_deadline) {
+            Ok(pair) => pair,
+            Err(err) => {
+                let _ = startup_tx.send(Err(err));
+                return;
+            }
+        };
+
+    let io_event = match ManualResetEvent::new_unsignaled() {
+        Ok(ev) => ev,
+        Err(gle) => {
+            drop(pipe);
+            let _ = startup_tx.send(Err(TransportError::Io {
+                stage: TransportStage::PipeSetup,
+                win32_code: Some(gle),
+                certainty: DeliveryCertainty::NotSent,
+            }));
+            return;
+        }
+    };
+
+    #[cfg(test)]
+    let mut session = NativeIoSession::new(
+        pipe,
+        io_event,
+        cancel_token.ctrl_event_arc(),
+        config.read_chunk_bytes,
+        hooks.write_call_counter.clone(),
+    );
+    #[cfg(not(test))]
+    let session = NativeIoSession::new(
+        pipe,
+        io_event,
+        cancel_token.ctrl_event_arc(),
+        config.read_chunk_bytes,
+    );
+    #[cfg(test)]
+    session.set_test_force_uncertain_settlement(hooks.force_uncertain_settlement);
+    #[cfg(test)]
+    session.set_test_force_wait_failed(hooks.force_wait_failed);
+
+    lifecycle.attach_session(session);
+
+    if startup_tx.send(Ok(())).is_err() {
+        // Caller dropped startup receiver early; `lifecycle` still drains/retires safely on drop.
+        return;
+    }
+
+    while let Ok(cmd) = cmd_rx.recv() {
+        match cmd {
+            OwnerCommand::Shutdown => break,
+            OwnerCommand::Exchange {
+                command_id,
+                request_bytes,
+                deadline,
+                reply,
+            } => {
+                let res = {
+                    let sess = lifecycle.session.as_mut().expect("attached session");
+                    run_single_exchange(
+                        sess,
+                        &pipe_info,
+                        &config,
+                        &cancel_token,
+                        command_id,
+                        request_bytes,
+                        deadline,
+                        &hooks,
+                    )
+                };
+                let invalidate = match &res {
+                    Ok(_) => false,
+                    Err(e) => e.invalidates_connection(),
+                };
+                if reply.send(res).is_err() || invalidate || cancel_token.is_canceled() {
+                    break;
+                }
+            }
+        }
+    }
+}
+
+fn connect_and_configure_pipe(
+    wide_name: &[u16],
+    config: TransportConfig,
+    cancel_token: &GenerationCancelToken,
+    connect_deadline: Instant,
+) -> Result<(PipeHandle, PipeObservedInfo), TransportError> {
+    let mut backoff_ms: u32 = 10;
+    let mut last_busy_gle: Option<u32> = None;
+
+    let pipe = loop {
+        if cancel_token.is_canceled() || cancel_token.ctrl_event_signaled().unwrap_or(false) {
+            return Err(TransportError::Cancelled {
+                stage: TransportStage::Connect,
+                certainty: DeliveryCertainty::NotSent,
+            });
+        }
+        let Some(rem_ms) = deadline_to_win32_ms(Instant::now(), connect_deadline) else {
+            return Err(if let Some(gle) = last_busy_gle {
+                TransportError::Unavailable {
+                    stage: TransportStage::Connect,
+                    kind: AvailabilityKind::Busy,
+                    win32_code: Some(gle),
+                    certainty: DeliveryCertainty::NotSent,
+                }
+            } else {
+                TransportError::DeadlineExceeded {
+                    stage: TransportStage::Connect,
+                    certainty: DeliveryCertainty::NotSent,
+                }
+            });
+        };
+
+        match PipeHandle::open(wide_name, config.qos) {
+            Ok(p) => break p,
+            Err(OpenPipeError::Absent(gle)) => {
+                return Err(TransportError::Unavailable {
+                    stage: TransportStage::Connect,
+                    kind: AvailabilityKind::Absent,
+                    win32_code: Some(gle),
+                    certainty: DeliveryCertainty::NotSent,
+                });
+            }
+            Err(OpenPipeError::AccessDenied(gle)) => {
+                return Err(TransportError::Unavailable {
+                    stage: TransportStage::Connect,
+                    kind: AvailabilityKind::AccessDenied,
+                    win32_code: Some(gle),
+                    certainty: DeliveryCertainty::NotSent,
+                });
+            }
+            Err(OpenPipeError::Other(gle)) => {
+                return Err(TransportError::Io {
+                    stage: TransportStage::Connect,
+                    win32_code: Some(gle),
+                    certainty: DeliveryCertainty::NotSent,
+                });
+            }
+            Err(OpenPipeError::Busy(busy_gle)) => {
+                last_busy_gle = Some(busy_gle);
+                let wait_slice = rem_ms.clamp(1, 50);
+                match wait_named_pipe(wide_name, wait_slice) {
+                    Ok(()) => {
+                        // Recheck cancel/deadline immediately upon waking
+                        if cancel_token.is_canceled() {
+                            return Err(TransportError::Cancelled {
+                                stage: TransportStage::Connect,
+                                certainty: DeliveryCertainty::NotSent,
+                            });
+                        }
+                        if Instant::now() >= connect_deadline {
+                            return Err(TransportError::Unavailable {
+                                stage: TransportStage::Connect,
+                                kind: AvailabilityKind::Busy,
+                                win32_code: Some(busy_gle),
+                                certainty: DeliveryCertainty::NotSent,
+                            });
+                        }
+                        continue;
+                    }
+                    Err(wait_gle) if is_file_not_found_error(wait_gle) => {
+                        return Err(TransportError::Unavailable {
+                            stage: TransportStage::Connect,
+                            kind: AvailabilityKind::Absent,
+                            win32_code: Some(wait_gle),
+                            certainty: DeliveryCertainty::NotSent,
+                        });
+                    }
+                    Err(_) => {
+                        let Some(after_ms) = deadline_to_win32_ms(Instant::now(), connect_deadline)
+                        else {
+                            return Err(TransportError::Unavailable {
+                                stage: TransportStage::Connect,
+                                kind: AvailabilityKind::Busy,
+                                win32_code: Some(busy_gle),
+                                certainty: DeliveryCertainty::NotSent,
+                            });
+                        };
+                        let sleep_ms = backoff_ms.min(after_ms).max(1);
+                        let cancel_ev = cancel_token.ctrl_event_arc();
+                        match cancel_ev.wait_bounded(sleep_ms) {
+                            WaitOutcome::Signaled => {
+                                return Err(TransportError::Cancelled {
+                                    stage: TransportStage::Connect,
+                                    certainty: DeliveryCertainty::NotSent,
+                                });
+                            }
+                            WaitOutcome::Timeout => {
+                                backoff_ms = (backoff_ms.saturating_mul(2)).min(50);
+                            }
+                            WaitOutcome::Failed(gle) => {
+                                return Err(TransportError::Framing {
+                                    stage: TransportStage::Connect,
+                                    kind: FramingFailureKind::UnexpectedWaitFailure,
+                                    win32_code: Some(gle),
+                                    certainty: DeliveryCertainty::NotSent,
+                                });
+                            }
+                        }
+                        if Instant::now() >= connect_deadline {
+                            return Err(TransportError::Unavailable {
+                                stage: TransportStage::Connect,
+                                kind: AvailabilityKind::Busy,
+                                win32_code: Some(busy_gle),
+                                certainty: DeliveryCertainty::NotSent,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    };
+
+    // Recheck cancellation and deadline cleanly across PipeSetup
+    if cancel_token.is_canceled() || cancel_token.ctrl_event_signaled().unwrap_or(false) {
+        return Err(TransportError::Cancelled {
+            stage: TransportStage::PipeSetup,
+            certainty: DeliveryCertainty::NotSent,
+        });
+    }
+    if Instant::now() >= connect_deadline {
+        return Err(TransportError::DeadlineExceeded {
+            stage: TransportStage::PipeSetup,
+            certainty: DeliveryCertainty::NotSent,
+        });
+    }
+
+    // Query and verify pipe type == PIPE_TYPE_MESSAGE strictly before submitting writes
+    let (pipe_flags, server_out_buffer_size, server_in_buffer_size, max_instances) =
+        pipe.query_info().map_err(|gle| TransportError::Io {
+            stage: TransportStage::PipeSetup,
+            win32_code: Some(gle),
+            certainty: DeliveryCertainty::NotSent,
+        })?;
+
+    if !is_pipe_type_message(pipe_flags) {
+        return Err(TransportError::Unavailable {
+            stage: TransportStage::PipeSetup,
+            kind: AvailabilityKind::UnsupportedPipeMode,
+            win32_code: None,
+            certainty: DeliveryCertainty::NotSent,
+        });
+    }
+
+    if cancel_token.is_canceled() || cancel_token.ctrl_event_signaled().unwrap_or(false) {
+        return Err(TransportError::Cancelled {
+            stage: TransportStage::PipeSetup,
+            certainty: DeliveryCertainty::NotSent,
+        });
+    }
+    if Instant::now() >= connect_deadline {
+        return Err(TransportError::DeadlineExceeded {
+            stage: TransportStage::PipeSetup,
+            certainty: DeliveryCertainty::NotSent,
+        });
+    }
+
+    let (read_mode_flags, current_instances) =
+        pipe.set_message_wait_mode()
+            .map_err(|gle| TransportError::Io {
+                stage: TransportStage::PipeSetup,
+                win32_code: Some(gle),
+                certainty: DeliveryCertainty::NotSent,
+            })?;
+
+    if !is_pipe_readmode_message(read_mode_flags) {
+        return Err(TransportError::Unavailable {
+            stage: TransportStage::PipeSetup,
+            kind: AvailabilityKind::UnsupportedPipeMode,
+            win32_code: None,
+            certainty: DeliveryCertainty::NotSent,
+        });
+    }
+
+    Ok((
+        pipe,
+        PipeObservedInfo {
+            pipe_flags,
+            server_out_buffer_size,
+            server_in_buffer_size,
+            max_instances,
+            read_mode_flags,
+            current_instances,
+            read_chunks: 0,
+            qos_used: config.qos,
+        },
+    ))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_single_exchange(
+    session: &mut NativeIoSession,
+    base_info: &PipeObservedInfo,
+    config: &TransportConfig,
+    cancel_token: &GenerationCancelToken,
+    command_id: crate::protocol::command::CommandId,
+    request_bytes: Vec<u8>,
+    deadline: Instant,
+    hooks: &TestOwnerHooks,
+) -> Result<ExchangeResult, TransportError> {
+    let request_len = request_bytes.len();
+    let _ = hooks;
+
+    // Step 1: Pre-write cancel/deadline + observational PeekNamedPipe
+    if cancel_token.is_canceled() || cancel_token.ctrl_event_signaled().unwrap_or(false) {
+        return Err(TransportError::Cancelled {
+            stage: TransportStage::PreflightPeek,
+            certainty: DeliveryCertainty::NotSent,
+        });
+    }
+    if Instant::now() >= deadline {
+        return Err(TransportError::DeadlineExceeded {
+            stage: TransportStage::PreflightPeek,
+            certainty: DeliveryCertainty::NotSent,
+        });
+    }
+
+    {
+        let pipe = session.pipe().expect("live pipe");
+        match pipe.peek_available() {
+            Ok((total_avail, bytes_left)) if total_avail > 0 || bytes_left > 0 => {
+                return Err(TransportError::Framing {
+                    stage: TransportStage::PreflightPeek,
+                    kind: FramingFailureKind::UnexpectedUnsolicitedMessage,
+                    win32_code: None,
+                    certainty: DeliveryCertainty::NotSent,
+                });
+            }
+            Ok(_) => {}
+            Err(gle) if is_pipe_termination_error(gle) => {
+                return Err(TransportError::Unavailable {
+                    stage: TransportStage::PreflightPeek,
+                    kind: AvailabilityKind::ServerClosed,
+                    win32_code: Some(gle),
+                    certainty: DeliveryCertainty::NotSent,
+                });
+            }
+            Err(gle) => {
+                return Err(TransportError::Io {
+                    stage: TransportStage::PreflightPeek,
+                    win32_code: Some(gle),
+                    certainty: DeliveryCertainty::NotSent,
+                });
+            }
+        }
+    }
+
+    // Step 2: Mandatory immediate pre-submission recheck of both cancel and deadline
+    if cancel_token.is_canceled() || cancel_token.ctrl_event_signaled().unwrap_or(false) {
+        return Err(TransportError::Cancelled {
+            stage: TransportStage::Write,
+            certainty: DeliveryCertainty::NotSent,
+        });
+    }
+    if Instant::now() >= deadline {
+        return Err(TransportError::DeadlineExceeded {
+            stage: TransportStage::Write,
+            certainty: DeliveryCertainty::NotSent,
+        });
+    }
+
+    #[cfg(test)]
+    if hooks.panic_on_write {
+        panic!("intentional owner panic at pre-write checkpoint");
+    }
+
+    // Step 3: Single native WriteFile submission
+    match session.start_write(request_bytes) {
+        WriteStep::Complete(n) => {
+            if n != request_len {
+                return Err(TransportError::Framing {
+                    stage: TransportStage::Write,
+                    kind: FramingFailureKind::ShortWrite,
+                    win32_code: None,
+                    certainty: DeliveryCertainty::MayHaveExecuted,
+                });
+            }
+        }
+        WriteStep::RequestLengthInvalid => {
+            return Err(TransportError::Framing {
+                stage: TransportStage::Write,
+                kind: FramingFailureKind::InvalidByteCount,
+                win32_code: None,
+                certainty: DeliveryCertainty::NotSent,
+            });
+        }
+        WriteStep::InvalidByteCount => {
+            return Err(TransportError::Framing {
+                stage: TransportStage::Write,
+                kind: FramingFailureKind::InvalidByteCount,
+                win32_code: None,
+                certainty: DeliveryCertainty::MayHaveExecuted,
+            });
+        }
+        WriteStep::Aborted => {
+            return Err(TransportError::Cancelled {
+                stage: TransportStage::Write,
+                certainty: DeliveryCertainty::MayHaveExecuted,
+            });
+        }
+        WriteStep::Uncertain(gle) => {
+            return Err(TransportError::Framing {
+                stage: TransportStage::Write,
+                kind: FramingFailureKind::CompletionUncertain,
+                win32_code: (gle != 0).then_some(gle),
+                certainty: DeliveryCertainty::MayHaveExecuted,
+            });
+        }
+        WriteStep::BrokenOrDisconnected(gle) => {
+            return Err(TransportError::Io {
+                stage: TransportStage::Write,
+                win32_code: Some(gle),
+                certainty: DeliveryCertainty::MayHaveExecuted,
+            });
+        }
+        WriteStep::Failed(gle) => {
+            return Err(TransportError::Io {
+                stage: TransportStage::Write,
+                win32_code: Some(gle),
+                certainty: DeliveryCertainty::MayHaveExecuted,
+            });
+        }
+        WriteStep::Pending => loop {
+            let Some(rem_ms) = deadline_to_win32_ms(Instant::now(), deadline) else {
+                let outcome = session.cancel_and_drain(request_len);
+                session.release_active_write_after_settlement();
+                return match outcome {
+                    OverlappedCompletion::Uncertain(gle) => Err(TransportError::Framing {
+                        stage: TransportStage::Write,
+                        kind: FramingFailureKind::CompletionUncertain,
+                        win32_code: Some(gle),
+                        certainty: DeliveryCertainty::MayHaveExecuted,
+                    }),
+                    _ => Err(TransportError::DeadlineExceeded {
+                        stage: TransportStage::Write,
+                        certainty: DeliveryCertainty::MayHaveExecuted,
+                    }),
+                };
+            };
+
+            match session.wait_io_or_cancel(rem_ms) {
+                DualWaitOutcome::IoReady => {
+                    match session.query_nonblocking_completion(request_len) {
+                        OverlappedCompletion::StillPending => continue,
+                        OverlappedCompletion::Complete(n) => {
+                            session.release_active_write_after_settlement();
+                            if n != request_len {
+                                return Err(TransportError::Framing {
+                                    stage: TransportStage::Write,
+                                    kind: FramingFailureKind::ShortWrite,
+                                    win32_code: None,
+                                    certainty: DeliveryCertainty::MayHaveExecuted,
+                                });
+                            }
+                            break;
+                        }
+                        OverlappedCompletion::InvalidByteCount => {
+                            session.release_active_write_after_settlement();
+                            return Err(TransportError::Framing {
+                                stage: TransportStage::Write,
+                                kind: FramingFailureKind::InvalidByteCount,
+                                win32_code: None,
+                                certainty: DeliveryCertainty::MayHaveExecuted,
+                            });
+                        }
+                        OverlappedCompletion::Aborted => {
+                            session.release_active_write_after_settlement();
+                            return Err(TransportError::Cancelled {
+                                stage: TransportStage::Write,
+                                certainty: DeliveryCertainty::MayHaveExecuted,
+                            });
+                        }
+                        OverlappedCompletion::BrokenOrDisconnected(gle) => {
+                            session.release_active_write_after_settlement();
+                            return Err(TransportError::Io {
+                                stage: TransportStage::Write,
+                                win32_code: Some(gle),
+                                certainty: DeliveryCertainty::MayHaveExecuted,
+                            });
+                        }
+                        OverlappedCompletion::MoreData(_) | OverlappedCompletion::Uncertain(0) => {
+                            return Err(TransportError::Framing {
+                                stage: TransportStage::Write,
+                                kind: FramingFailureKind::CompletionUncertain,
+                                win32_code: None,
+                                certainty: DeliveryCertainty::MayHaveExecuted,
+                            });
+                        }
+                        OverlappedCompletion::Uncertain(gle) => {
+                            return Err(TransportError::Framing {
+                                stage: TransportStage::Write,
+                                kind: FramingFailureKind::CompletionUncertain,
+                                win32_code: Some(gle),
+                                certainty: DeliveryCertainty::MayHaveExecuted,
+                            });
+                        }
+                    }
+                }
+                DualWaitOutcome::Cancelled => {
+                    let outcome = session.cancel_and_drain(request_len);
+                    session.release_active_write_after_settlement();
+                    return match outcome {
+                        OverlappedCompletion::Uncertain(gle) => Err(TransportError::Framing {
+                            stage: TransportStage::Write,
+                            kind: FramingFailureKind::CompletionUncertain,
+                            win32_code: Some(gle),
+                            certainty: DeliveryCertainty::MayHaveExecuted,
+                        }),
+                        _ => Err(TransportError::Cancelled {
+                            stage: TransportStage::Write,
+                            certainty: DeliveryCertainty::MayHaveExecuted,
+                        }),
+                    };
+                }
+                DualWaitOutcome::Timeout => {
+                    let outcome = session.cancel_and_drain(request_len);
+                    session.release_active_write_after_settlement();
+                    return match outcome {
+                        OverlappedCompletion::Uncertain(gle) => Err(TransportError::Framing {
+                            stage: TransportStage::Write,
+                            kind: FramingFailureKind::CompletionUncertain,
+                            win32_code: Some(gle),
+                            certainty: DeliveryCertainty::MayHaveExecuted,
+                        }),
+                        _ => Err(TransportError::DeadlineExceeded {
+                            stage: TransportStage::Write,
+                            certainty: DeliveryCertainty::MayHaveExecuted,
+                        }),
+                    };
+                }
+                DualWaitOutcome::Failed(gle) => {
+                    let drain = session.cancel_and_drain(request_len);
+                    session.release_active_write_after_settlement();
+                    if let OverlappedCompletion::Uncertain(u_gle) = drain {
+                        return Err(TransportError::Framing {
+                            stage: TransportStage::Write,
+                            kind: FramingFailureKind::CompletionUncertain,
+                            win32_code: (u_gle != 0).then_some(u_gle),
+                            certainty: DeliveryCertainty::MayHaveExecuted,
+                        });
+                    }
+                    return Err(TransportError::Framing {
+                        stage: TransportStage::Write,
+                        kind: FramingFailureKind::UnexpectedWaitFailure,
+                        win32_code: Some(gle),
+                        certainty: DeliveryCertainty::MayHaveExecuted,
+                    });
+                }
+            }
+        },
+    }
+
+    // Step 4: Message-mode read loop bounded strictly by `max_response_bytes`,
+    // `max_response_capacity_bytes`, and monotonic deadline.
+    let dma_len = session.read_dma_len();
+    let mut accum = ResponseAccumulator::new(
+        config.limits.max_response_bytes,
+        config.max_response_capacity_bytes,
+        dma_len,
+    );
+    let mut read_chunks = 0usize;
+
+    loop {
+        if cancel_token.is_canceled() || cancel_token.ctrl_event_signaled().unwrap_or(false) {
+            return Err(TransportError::Cancelled {
+                stage: TransportStage::Read,
+                certainty: DeliveryCertainty::MayHaveExecuted,
+            });
+        }
+        if Instant::now() >= deadline {
+            return Err(TransportError::DeadlineExceeded {
+                stage: TransportStage::Read,
+                certainty: DeliveryCertainty::MayHaveExecuted,
+            });
+        }
+
+        let chunk_outcome = match session.start_read() {
+            ReadStep::Complete(n) => (n, true),
+            ReadStep::MoreData(n) => (n, false),
+            ReadStep::BrokenOrDisconnected(gle) => {
+                accum.release();
+                return Err(broken_pipe_read_error(read_chunks, gle));
+            }
+            ReadStep::InvalidByteCount => {
+                accum.release();
+                return Err(TransportError::Framing {
+                    stage: TransportStage::Read,
+                    kind: FramingFailureKind::InvalidByteCount,
+                    win32_code: None,
+                    certainty: DeliveryCertainty::MayHaveExecuted,
+                });
+            }
+            ReadStep::Aborted => {
+                accum.release();
+                return Err(TransportError::Cancelled {
+                    stage: TransportStage::Read,
+                    certainty: DeliveryCertainty::MayHaveExecuted,
+                });
+            }
+            ReadStep::Uncertain(gle) => {
+                accum.release();
+                return Err(TransportError::Framing {
+                    stage: TransportStage::Read,
+                    kind: FramingFailureKind::CompletionUncertain,
+                    win32_code: (gle != 0).then_some(gle),
+                    certainty: DeliveryCertainty::MayHaveExecuted,
+                });
+            }
+            ReadStep::Failed(gle) => {
+                accum.release();
+                return Err(TransportError::Io {
+                    stage: TransportStage::Read,
+                    win32_code: Some(gle),
+                    certainty: DeliveryCertainty::MayHaveExecuted,
+                });
+            }
+            ReadStep::Pending => {
+                #[cfg(test)]
+                if hooks.panic_when_read_pending {
+                    panic!("intentional owner panic while Win32 ReadFile IRP is pending");
+                }
+
+                loop {
+                    let Some(rem_ms) = deadline_to_win32_ms(Instant::now(), deadline) else {
+                        accum.release();
+                        return match session.cancel_and_drain(dma_len) {
+                            OverlappedCompletion::Uncertain(gle) => Err(TransportError::Framing {
+                                stage: TransportStage::Read,
+                                kind: FramingFailureKind::CompletionUncertain,
+                                win32_code: Some(gle),
+                                certainty: DeliveryCertainty::MayHaveExecuted,
+                            }),
+                            _ => Err(TransportError::DeadlineExceeded {
+                                stage: TransportStage::Read,
+                                certainty: DeliveryCertainty::MayHaveExecuted,
+                            }),
+                        };
+                    };
+
+                    match session.wait_io_or_cancel(rem_ms) {
+                        DualWaitOutcome::IoReady => {
+                            match session.query_nonblocking_completion(dma_len) {
+                                OverlappedCompletion::StillPending => continue,
+                                OverlappedCompletion::Complete(n) => break (n, true),
+                                OverlappedCompletion::MoreData(n) => break (n, false),
+                                OverlappedCompletion::InvalidByteCount => {
+                                    accum.release();
+                                    return Err(TransportError::Framing {
+                                        stage: TransportStage::Read,
+                                        kind: FramingFailureKind::InvalidByteCount,
+                                        win32_code: None,
+                                        certainty: DeliveryCertainty::MayHaveExecuted,
+                                    });
+                                }
+                                OverlappedCompletion::Aborted => {
+                                    accum.release();
+                                    return Err(TransportError::Cancelled {
+                                        stage: TransportStage::Read,
+                                        certainty: DeliveryCertainty::MayHaveExecuted,
+                                    });
+                                }
+                                OverlappedCompletion::BrokenOrDisconnected(gle) => {
+                                    accum.release();
+                                    return Err(broken_pipe_read_error(read_chunks, gle));
+                                }
+                                OverlappedCompletion::Uncertain(gle) => {
+                                    accum.release();
+                                    return Err(TransportError::Framing {
+                                        stage: TransportStage::Read,
+                                        kind: FramingFailureKind::CompletionUncertain,
+                                        win32_code: Some(gle),
+                                        certainty: DeliveryCertainty::MayHaveExecuted,
+                                    });
+                                }
+                            }
+                        }
+                        DualWaitOutcome::Cancelled => {
+                            accum.release();
+                            #[cfg(test)]
+                            if let Some((tx, rx)) = &hooks.on_cancel_before_drain {
+                                let _ = tx.send(());
+                                if let Ok(guard) = rx.lock() {
+                                    let _ = guard.recv_timeout(Duration::from_secs(2));
+                                }
+                            }
+                            return match session.cancel_and_drain(dma_len) {
+                                OverlappedCompletion::Uncertain(gle) => {
+                                    Err(TransportError::Framing {
+                                        stage: TransportStage::Read,
+                                        kind: FramingFailureKind::CompletionUncertain,
+                                        win32_code: Some(gle),
+                                        certainty: DeliveryCertainty::MayHaveExecuted,
+                                    })
+                                }
+                                _ => Err(TransportError::Cancelled {
+                                    stage: TransportStage::Read,
+                                    certainty: DeliveryCertainty::MayHaveExecuted,
+                                }),
+                            };
+                        }
+                        DualWaitOutcome::Timeout => {
+                            accum.release();
+                            return match session.cancel_and_drain(dma_len) {
+                                OverlappedCompletion::Uncertain(gle) => {
+                                    Err(TransportError::Framing {
+                                        stage: TransportStage::Read,
+                                        kind: FramingFailureKind::CompletionUncertain,
+                                        win32_code: Some(gle),
+                                        certainty: DeliveryCertainty::MayHaveExecuted,
+                                    })
+                                }
+                                _ => Err(TransportError::DeadlineExceeded {
+                                    stage: TransportStage::Read,
+                                    certainty: DeliveryCertainty::MayHaveExecuted,
+                                }),
+                            };
+                        }
+                        DualWaitOutcome::Failed(gle) => {
+                            accum.release();
+                            let drain = session.cancel_and_drain(dma_len);
+                            if let OverlappedCompletion::Uncertain(u_gle) = drain {
+                                return Err(TransportError::Framing {
+                                    stage: TransportStage::Read,
+                                    kind: FramingFailureKind::CompletionUncertain,
+                                    win32_code: (u_gle != 0).then_some(u_gle),
+                                    certainty: DeliveryCertainty::MayHaveExecuted,
+                                });
+                            }
+                            return Err(TransportError::Framing {
+                                stage: TransportStage::Read,
+                                kind: FramingFailureKind::UnexpectedWaitFailure,
+                                win32_code: Some(gle),
+                                certainty: DeliveryCertainty::MayHaveExecuted,
+                            });
+                        }
+                    }
+                }
+            }
+        };
+
+        let (transferred, is_final) = chunk_outcome;
+        read_chunks += 1;
+
+        #[cfg(test)]
+        if hooks.panic_on_completion_processing {
+            panic!("intentional owner panic while processing settled native completion");
+        }
+
+        session.read_settled_chunk(transferred, |chunk| accum.push_chunk(chunk))?;
+
+        #[cfg(test)]
+        if !is_final && let Some((tx, rx)) = &hooks.on_more_data_chunk {
+            let _ = tx.send(transferred);
+            if let Ok(guard) = rx.lock() {
+                let _ = guard.recv_timeout(Duration::from_secs(2));
+            }
+        }
+
+        if !is_final {
+            // Exact-cap rule: if `accum.logical_len() == max_response_bytes` while Win32
+            // still reports `ERROR_MORE_DATA`, fail immediately without issuing another read.
+            if accum.logical_len() >= config.limits.max_response_bytes {
+                accum.release();
+                return Err(TransportError::Framing {
+                    stage: TransportStage::Read,
+                    kind: FramingFailureKind::ResponseTooLarge,
+                    win32_code: None,
+                    certainty: DeliveryCertainty::MayHaveExecuted,
+                });
+            }
+            continue;
+        }
+
+        // Complete message received cleanly! Parse cooperatively with both cancel
+        // and deadline checks, then release the accumulator buffer immediately.
+        let mut parse_ctrl = FnControl(|| {
+            if cancel_token.is_canceled() || Instant::now() >= deadline {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        });
+        let parsed_res = parse_response_with_control(
+            command_id,
+            accum.as_slice(),
+            &config.limits,
+            &mut parse_ctrl,
+        );
+
+        let metrics = ExchangeMemoryMetrics {
+            request_bytes: request_len,
+            logical_response_len: accum.logical_len(),
+            requested_response_capacity: accum.requested_capacity(),
+            actual_response_capacity: accum.actual_capacity(),
+            peak_response_capacity: accum.peak_capacity(),
+            read_dma_bytes: dma_len,
+        };
+        accum.release();
+
+        let mut final_info = *base_info;
+        final_info.read_chunks = read_chunks;
+
+        return match parsed_res {
+            Ok(parsed) => Ok(ExchangeResult {
+                command_id,
+                parsed,
+                metrics,
+                pipe_info: final_info,
+            }),
+            Err(error) => {
+                if matches!(error, crate::error::ProtocolError::DeadlineExceeded { .. })
+                    && cancel_token.is_canceled()
+                {
+                    return Err(TransportError::Cancelled {
+                        stage: TransportStage::Parse,
+                        certainty: DeliveryCertainty::MayHaveExecuted,
+                    });
+                }
+                // Complete delimited response frame was malformed or application-rejected;
+                // distinguish cleanly from lost framing (`IncompleteMessage` / `ResponseTooLarge`).
+                let disposition = match &error {
+                    crate::error::ProtocolError::ResponseTooLarge { .. }
+                    | crate::error::ProtocolError::DeadlineExceeded { .. } => {
+                        FrameDisposition::InvalidateConnection
+                    }
+                    _ => FrameDisposition::CompleteFrame,
+                };
+                Err(TransportError::Protocol {
+                    error,
+                    disposition,
+                    certainty: DeliveryCertainty::MayHaveExecuted,
+                })
+            }
+        };
+    }
+}
+
+const fn with_stage_and_certainty(
+    err: TransportError,
+    stage: TransportStage,
+    certainty: DeliveryCertainty,
+) -> TransportError {
+    match err {
+        TransportError::Framing {
+            kind, win32_code, ..
+        } => TransportError::Framing {
+            stage,
+            kind,
+            win32_code,
+            certainty,
+        },
+        other => other,
+    }
+}
+
+fn broken_pipe_read_error(chunks_already_read: usize, gle: u32) -> TransportError {
+    if chunks_already_read > 0 || is_broken_pipe_error(gle) {
+        TransportError::Framing {
+            stage: TransportStage::Read,
+            kind: FramingFailureKind::IncompleteMessage,
+            win32_code: Some(gle),
+            certainty: DeliveryCertainty::MayHaveExecuted,
+        }
+    } else {
+        TransportError::Io {
+            stage: TransportStage::Read,
+            win32_code: Some(gle),
+            certainty: DeliveryCertainty::MayHaveExecuted,
+        }
+    }
+}

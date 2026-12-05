@@ -1,0 +1,940 @@
+//! Audited Win32 overlapped named-pipe FFI boundary (ADR-0003).
+//!
+//! This module and its test-only sibling (`tests/ffi.rs`) are the ONLY source
+//! files in `soundpad-sdk` permitted to invoke `unsafe` Win32 bindings. Safe
+//! sibling state machines cannot construct raw `HANDLE`s, access `OVERLAPPED`,
+//! or view active DMA buffers directly while an operation is pending or
+//! potentially submitted.
+
+#![allow(
+    unsafe_code,
+    reason = "Audited Win32 overlapped named-pipe FFI boundary (ADR-0003)"
+)]
+#![deny(unsafe_op_in_unsafe_fn)]
+
+use core::ffi::c_void;
+use core::mem::{self, ManuallyDrop};
+use core::ptr::{self, NonNull};
+#[cfg(test)]
+use core::sync::atomic::{AtomicUsize, Ordering};
+use std::os::windows::ffi::OsStrExt;
+use std::os::windows::io::{AsRawHandle, FromRawHandle, IntoRawHandle, OwnedHandle};
+use std::sync::Arc;
+
+use windows_sys::Win32::Foundation::{
+    CloseHandle, ERROR_ACCESS_DENIED, ERROR_BAD_PIPE, ERROR_BROKEN_PIPE, ERROR_FILE_NOT_FOUND,
+    ERROR_IO_INCOMPLETE, ERROR_IO_PENDING, ERROR_MORE_DATA, ERROR_NO_DATA, ERROR_NOT_FOUND,
+    ERROR_OPERATION_ABORTED, ERROR_PIPE_BUSY, ERROR_PIPE_NOT_CONNECTED, GENERIC_READ,
+    GENERIC_WRITE, GetLastError, HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0, WAIT_TIMEOUT,
+};
+use windows_sys::Win32::Storage::FileSystem::{
+    CreateFileW, FILE_FLAG_OVERLAPPED, OPEN_EXISTING, ReadFile, SECURITY_ANONYMOUS,
+    SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT, WriteFile,
+};
+use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
+use windows_sys::Win32::System::Pipes::{
+    GetNamedPipeHandleStateW, GetNamedPipeInfo, PIPE_TYPE_MESSAGE, PeekNamedPipe,
+    SetNamedPipeHandleState, WaitNamedPipeW,
+};
+use windows_sys::Win32::System::Threading::{
+    CreateEventW, ResetEvent, SetEvent, WaitForMultipleObjects, WaitForSingleObject,
+};
+
+use crate::transport::policy::SecurityQosMode;
+
+/// Explicit native overlapped operation lifecycle tracking kernel ownership of
+/// `OVERLAPPED` and DMA buffer raw pointers.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum NativeOpState {
+    /// No kernel operation is using `OVERLAPPED` or DMA buffers.
+    NotSubmitted,
+    /// Armed directly prior to `ReadFile` / `WriteFile` so unwind guards drain or
+    /// retain pointers even if an unexpected fault occurs at submission.
+    PotentiallySubmitted,
+    /// `ReadFile` / `WriteFile` returned `ERROR_IO_PENDING` (or `GetOverlappedResult`
+    /// returned `ERROR_IO_INCOMPLETE`).
+    Pending,
+    /// Kernel settlement has been positively established via immediate synchronous
+    /// completion, verified synchronous error, or terminal `GetOverlappedResult`.
+    TerminallyCompleted,
+    /// Settlement could not be verified; native storage and handle MUST NOT be
+    /// freed or reused and the owning coordinator is permanently poisoned.
+    CompletionUncertain,
+}
+
+/// Safe wrapper over a Win32 manual-reset event (`OwnedHandle`), shared solely
+/// as a generation-scoped cancellation trigger.
+#[derive(Debug)]
+pub(super) struct ManualResetEvent {
+    handle: OwnedHandle,
+}
+
+impl ManualResetEvent {
+    pub(super) fn new_unsignaled() -> Result<Self, u32> {
+        // SAFETY: Passing null security attributes and null name creates an unnamed
+        // manual-reset (`bManualReset = 1`) initially unsignaled (`bInitialState = 0`)
+        // event object with default handle ownership transferred to `OwnedHandle`
+        // only after validating non-null / non-invalid handle return.
+        let raw = unsafe { CreateEventW(ptr::null(), 1, 0, ptr::null()) };
+        if raw.is_null() || raw == INVALID_HANDLE_VALUE {
+            // SAFETY: `GetLastError` immediately follows the failed `CreateEventW`.
+            return Err(unsafe { GetLastError() });
+        }
+        // SAFETY: `raw` is a newly created valid Win32 event `HANDLE`.
+        let owned = unsafe { OwnedHandle::from_raw_handle(raw.cast::<c_void>()) };
+        Ok(Self { handle: owned })
+    }
+
+    pub(super) fn signal(&self) -> Result<(), u32> {
+        let raw = self.handle.as_raw_handle() as HANDLE;
+        // SAFETY: `raw` points to a live `OwnedHandle` event kept alive by `&self`.
+        let ok = unsafe { SetEvent(raw) };
+        if ok == 0 {
+            // SAFETY: `GetLastError` immediately follows failed `SetEvent`.
+            return Err(unsafe { GetLastError() });
+        }
+        Ok(())
+    }
+
+    pub(super) fn reset(&self) -> Result<(), u32> {
+        let raw = self.handle.as_raw_handle() as HANDLE;
+        // SAFETY: `raw` points to a live `OwnedHandle` event kept alive by `&self`.
+        let ok = unsafe { ResetEvent(raw) };
+        if ok == 0 {
+            // SAFETY: `GetLastError` immediately follows failed `ResetEvent`.
+            return Err(unsafe { GetLastError() });
+        }
+        Ok(())
+    }
+
+    pub(super) fn is_signaled(&self) -> Result<bool, u32> {
+        let raw = self.handle.as_raw_handle() as HANDLE;
+        // SAFETY: `raw` points to a live `OwnedHandle` event; `0` ms performs a
+        // non-blocking status poll without mutating event state.
+        let wait = unsafe { WaitForSingleObject(raw, 0) };
+        if wait == WAIT_OBJECT_0 {
+            Ok(true)
+        } else if wait == WAIT_TIMEOUT {
+            Ok(false)
+        } else {
+            // SAFETY: `GetLastError` immediately follows `WAIT_FAILED` / unexpected status.
+            Err(unsafe { GetLastError() })
+        }
+    }
+
+    /// Waits boundedly `[1..=MAX_WIN32_FINITE_TIMEOUT_MS]` for this event to signal.
+    pub(super) fn wait_bounded(&self, timeout_ms: u32) -> WaitOutcome {
+        debug_assert!((1..u32::MAX).contains(&timeout_ms));
+        let raw = self.handle.as_raw_handle() as HANDLE;
+        // SAFETY: `raw` is owned by `&self` and `timeout_ms` is finite (`< INFINITE`).
+        let wait = unsafe { WaitForSingleObject(raw, timeout_ms) };
+        if wait == WAIT_OBJECT_0 {
+            WaitOutcome::Signaled
+        } else if wait == WAIT_TIMEOUT {
+            WaitOutcome::Timeout
+        } else {
+            // SAFETY: `GetLastError` immediately follows `WAIT_FAILED`.
+            WaitOutcome::Failed(unsafe { GetLastError() })
+        }
+    }
+
+    pub(super) fn as_handle(&self) -> HANDLE {
+        self.handle.as_raw_handle() as HANDLE
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum WaitOutcome {
+    Signaled,
+    Timeout,
+    Failed(u32),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum DualWaitOutcome {
+    IoReady,
+    Cancelled,
+    Timeout,
+    Failed(u32),
+}
+
+/// Safe wrapper for the Win32 `CreateFileW` result mapped cleanly to OS codes.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum OpenPipeError {
+    Absent(u32),
+    Busy(u32),
+    AccessDenied(u32),
+    Other(u32),
+}
+
+/// Owned named-pipe client handle guaranteed closed only after I/O settlement.
+#[derive(Debug)]
+pub(super) struct PipeHandle {
+    handle: OwnedHandle,
+}
+
+impl PipeHandle {
+    pub(super) fn open(wide_name: &[u16], qos: SecurityQosMode) -> Result<Self, OpenPipeError> {
+        debug_assert!(wide_name.last() == Some(&0));
+        let qos_flag = match qos {
+            SecurityQosMode::Identification => SECURITY_IDENTIFICATION,
+            SecurityQosMode::Anonymous => SECURITY_ANONYMOUS,
+        };
+        let flags = FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | qos_flag;
+        // SAFETY: `wide_name` is a NUL-terminated UTF-16 slice valid for the
+        // duration of `CreateFileW`, `lpsecurityattributes` is null, and
+        // `htemplatefile` is null (`0 as HANDLE`).
+        let raw = unsafe {
+            CreateFileW(
+                wide_name.as_ptr(),
+                GENERIC_READ | GENERIC_WRITE,
+                0,
+                ptr::null(),
+                OPEN_EXISTING,
+                flags,
+                ptr::null_mut(),
+            )
+        };
+        if raw == INVALID_HANDLE_VALUE || raw.is_null() {
+            // SAFETY: `GetLastError` immediately follows failed `CreateFileW`.
+            let err = unsafe { GetLastError() };
+            return Err(match err {
+                ERROR_FILE_NOT_FOUND => OpenPipeError::Absent(err),
+                ERROR_PIPE_BUSY => OpenPipeError::Busy(err),
+                ERROR_ACCESS_DENIED => OpenPipeError::AccessDenied(err),
+                _ => OpenPipeError::Other(err),
+            });
+        }
+        // SAFETY: `CreateFileW` succeeded and returned a unique live kernel pipe handle.
+        let handle = unsafe { OwnedHandle::from_raw_handle(raw.cast::<c_void>()) };
+        Ok(Self { handle })
+    }
+
+    pub(super) fn query_info(&self) -> Result<(u32, u32, u32, u32), u32> {
+        let mut flags: u32 = 0;
+        let mut out_buf: u32 = 0;
+        let mut in_buf: u32 = 0;
+        let mut max_inst: u32 = 0;
+        // SAFETY: Handle is live for `&self`; all out pointers point to distinct stack `u32`s.
+        let ok = unsafe {
+            GetNamedPipeInfo(
+                self.as_handle(),
+                &mut flags,
+                &mut out_buf,
+                &mut in_buf,
+                &mut max_inst,
+            )
+        };
+        if ok == 0 {
+            // SAFETY: `GetLastError` immediately follows failed `GetNamedPipeInfo`.
+            return Err(unsafe { GetLastError() });
+        }
+        Ok((flags, out_buf, in_buf, max_inst))
+    }
+
+    pub(super) fn set_message_wait_mode(&self) -> Result<(u32, u32), u32> {
+        let mode = windows_sys::Win32::System::Pipes::PIPE_READMODE_MESSAGE
+            | windows_sys::Win32::System::Pipes::PIPE_WAIT;
+        // SAFETY: Handle is live for `&self`; `mode` points to a valid initialized `u32`;
+        // optional collection pointers are null per Win32 docs.
+        let ok =
+            unsafe { SetNamedPipeHandleState(self.as_handle(), &mode, ptr::null(), ptr::null()) };
+        if ok == 0 {
+            // SAFETY: `GetLastError` immediately follows failed `SetNamedPipeHandleState`.
+            return Err(unsafe { GetLastError() });
+        }
+
+        let mut observed_state: u32 = 0;
+        let mut cur_instances: u32 = 0;
+        // SAFETY: Handle is live for `&self`; `lpstate` and `lpcurinstances` are distinct stack locals.
+        let ok_state = unsafe {
+            GetNamedPipeHandleStateW(
+                self.as_handle(),
+                &mut observed_state,
+                &mut cur_instances,
+                ptr::null_mut(),
+                ptr::null_mut(),
+                ptr::null_mut(),
+                0,
+            )
+        };
+        if ok_state == 0 {
+            // SAFETY: `GetLastError` immediately follows failed `GetNamedPipeHandleStateW`.
+            return Err(unsafe { GetLastError() });
+        }
+        Ok((observed_state, cur_instances))
+    }
+
+    pub(super) fn peek_available(&self) -> Result<(u32, u32), u32> {
+        let mut total_avail: u32 = 0;
+        let mut bytes_left: u32 = 0;
+        // SAFETY: Handle is live for `&self`; buffer is null (`0` size) to observe
+        // buffered byte counts non-destructively without reading payload bytes.
+        let ok = unsafe {
+            PeekNamedPipe(
+                self.as_handle(),
+                ptr::null_mut(),
+                0,
+                ptr::null_mut(),
+                &mut total_avail,
+                &mut bytes_left,
+            )
+        };
+        if ok == 0 {
+            // SAFETY: `GetLastError` immediately follows failed `PeekNamedPipe`.
+            return Err(unsafe { GetLastError() });
+        }
+        Ok((total_avail, bytes_left))
+    }
+
+    pub(super) fn as_handle(&self) -> HANDLE {
+        self.handle.as_raw_handle() as HANDLE
+    }
+
+    fn into_raw_forget(self) -> HANDLE {
+        self.handle.into_raw_handle() as HANDLE
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum WidePipeNameError {
+    Empty,
+    EmbeddedNul,
+}
+
+/// Encodes a local pipe path into NUL-terminated UTF-16 while rejecting empty
+/// strings and embedded NULs distinctly.
+pub(super) fn encode_wide_pipe_name(pipe_name: &str) -> Result<Vec<u16>, WidePipeNameError> {
+    if pipe_name.is_empty() {
+        return Err(WidePipeNameError::Empty);
+    }
+    if pipe_name.contains('\0') {
+        return Err(WidePipeNameError::EmbeddedNul);
+    }
+    let mut wide: Vec<u16> = std::ffi::OsStr::new(pipe_name).encode_wide().collect();
+    wide.push(0);
+    Ok(wide)
+}
+
+pub(super) fn is_pipe_type_message(pipe_flags: u32) -> bool {
+    (pipe_flags & PIPE_TYPE_MESSAGE) == PIPE_TYPE_MESSAGE
+}
+
+pub(super) fn is_pipe_readmode_message(state_flags: u32) -> bool {
+    (state_flags & windows_sys::Win32::System::Pipes::PIPE_READMODE_MESSAGE)
+        == windows_sys::Win32::System::Pipes::PIPE_READMODE_MESSAGE
+}
+
+/// Invokes `WaitNamedPipeW` with a strictly positive finite timeout (`1..=u32::MAX - 1`).
+pub(super) fn wait_named_pipe(wide_name: &[u16], timeout_ms: u32) -> Result<(), u32> {
+    debug_assert!(wide_name.last() == Some(&0));
+    debug_assert!((1..u32::MAX).contains(&timeout_ms));
+    // SAFETY: `wide_name` is valid NUL-terminated UTF-16 and `timeout_ms` is in
+    // `1..=MAX_WIN32_FINITE_TIMEOUT_MS` (neither `NMPWAIT_USE_DEFAULT_WAIT` nor `NMPWAIT_WAIT_FOREVER`).
+    let ok = unsafe { WaitNamedPipeW(wide_name.as_ptr(), timeout_ms) };
+    if ok == 0 {
+        // SAFETY: `GetLastError` immediately follows failed `WaitNamedPipeW`.
+        return Err(unsafe { GetLastError() });
+    }
+    Ok(())
+}
+
+/// Raw write allocation transferred by move from `Vec<u8>` without copying or
+/// assuming `len == capacity`.
+struct RawWriteBuffer {
+    ptr: NonNull<u8>,
+    len: usize,
+    capacity: usize,
+}
+
+impl RawWriteBuffer {
+    fn from_vec(vec: Vec<u8>) -> Result<Self, ()> {
+        let len = vec.len();
+        let capacity = vec.capacity();
+        if u32::try_from(len).is_err() {
+            return Err(());
+        }
+        let mut manual = ManuallyDrop::new(vec);
+        let raw = manual.as_mut_ptr();
+        let ptr = NonNull::new(raw).ok_or(())?;
+        Ok(Self { ptr, len, capacity })
+    }
+
+    unsafe fn reclaim_and_drop(self) {
+        // SAFETY: Caller guarantees no Win32 IRP retains pointers to `self.ptr`
+        // and `self.ptr`/`len`/`capacity` came directly from `Vec<u8>` via
+        // `ManuallyDrop` in `from_vec`.
+        unsafe {
+            drop(Vec::from_raw_parts(
+                self.ptr.as_ptr(),
+                self.len,
+                self.capacity,
+            ));
+        }
+    }
+}
+
+/// Raw read DMA buffer allocated once per connection generation via `Box::into_raw`
+/// so struct moves never retag or invalidate raw pointer provenance.
+struct RawReadBuffer {
+    ptr: NonNull<u8>,
+    len: usize,
+}
+
+impl RawReadBuffer {
+    fn new(chunk_bytes: usize) -> Self {
+        let slice = vec![0u8; chunk_bytes].into_boxed_slice();
+        let len = slice.len();
+        let raw = Box::into_raw(slice) as *mut u8;
+        let ptr = NonNull::new(raw).expect("non-empty boxed slice allocation is non-null");
+        Self { ptr, len }
+    }
+
+    fn len(&self) -> usize {
+        self.len
+    }
+
+    unsafe fn reclaim_and_drop(self) {
+        // SAFETY: Caller guarantees no pending Win32 IRP holds `self.ptr` and no
+        // Rust slices borrow `self.ptr`. Reconstructs the exact boxed slice `[u8]`.
+        unsafe {
+            let slice_ptr = ptr::slice_from_raw_parts_mut(self.ptr.as_ptr(), self.len);
+            drop(Box::from_raw(slice_ptr));
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum ReadStep {
+    Complete(usize),
+    MoreData(usize),
+    Pending,
+    Aborted,
+    BrokenOrDisconnected(u32),
+    InvalidByteCount,
+    Uncertain(u32),
+    Failed(u32),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum WriteStep {
+    Complete(usize),
+    Pending,
+    Aborted,
+    RequestLengthInvalid,
+    BrokenOrDisconnected(u32),
+    InvalidByteCount,
+    Uncertain(u32),
+    Failed(u32),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum OverlappedCompletion {
+    Complete(usize),
+    MoreData(usize),
+    Aborted,
+    StillPending,
+    BrokenOrDisconnected(u32),
+    InvalidByteCount,
+    Uncertain(u32),
+}
+
+/// Exclusive native owner thread resource holder guaranteeing pointer validity,
+/// explicit operation state transitions, panic unwind drain, and sticky leak
+/// fallback when terminal kernel completion cannot be proven.
+pub(super) struct NativeIoSession {
+    pipe: Option<PipeHandle>,
+    io_event: Option<ManualResetEvent>,
+    ctrl_event: Arc<ManualResetEvent>,
+    overlapped_ptr: Option<NonNull<OVERLAPPED>>,
+    read_dma: Option<RawReadBuffer>,
+    active_write: Option<RawWriteBuffer>,
+    op_state: NativeOpState,
+    settled_cleanly: bool,
+    #[cfg(test)]
+    write_call_counter: Option<Arc<AtomicUsize>>,
+    #[cfg(test)]
+    test_force_uncertain_settlement: bool,
+    #[cfg(test)]
+    test_force_wait_failed: bool,
+}
+
+impl NativeIoSession {
+    pub(super) fn new(
+        pipe: PipeHandle,
+        io_event: ManualResetEvent,
+        ctrl_event: Arc<ManualResetEvent>,
+        read_chunk_bytes: usize,
+        #[cfg(test)] write_call_counter: Option<Arc<AtomicUsize>>,
+    ) -> Self {
+        let ov_box = Box::new(OVERLAPPED {
+            Internal: 0,
+            InternalHigh: 0,
+            Anonymous: unsafe {
+                // SAFETY: All-zeros `OVERLAPPED_0` union is valid per Win32 `OVERLAPPED` definition.
+                mem::zeroed()
+            },
+            hEvent: io_event.as_handle(),
+        });
+        let overlapped_ptr = NonNull::new(Box::into_raw(ov_box));
+        let read_dma = Some(RawReadBuffer::new(read_chunk_bytes));
+        Self {
+            pipe: Some(pipe),
+            io_event: Some(io_event),
+            ctrl_event,
+            overlapped_ptr,
+            read_dma,
+            active_write: None,
+            op_state: NativeOpState::NotSubmitted,
+            settled_cleanly: true,
+            #[cfg(test)]
+            write_call_counter,
+            #[cfg(test)]
+            test_force_uncertain_settlement: false,
+            #[cfg(test)]
+            test_force_wait_failed: false,
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_test_force_wait_failed(&mut self, force: bool) {
+        self.test_force_wait_failed = force;
+    }
+
+    pub(super) fn pipe(&self) -> Option<&PipeHandle> {
+        self.pipe.as_ref()
+    }
+
+    pub(super) fn read_dma_len(&self) -> usize {
+        self.read_dma.as_ref().map_or(0, RawReadBuffer::len)
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_test_force_uncertain_settlement(&mut self, force: bool) {
+        self.test_force_uncertain_settlement = force;
+    }
+
+    /// Resets the manual-reset I/O event and prepares `OVERLAPPED` before a new submission.
+    fn prepare_submission(&mut self) -> Result<(HANDLE, *mut OVERLAPPED), u32> {
+        if !matches!(
+            self.op_state,
+            NativeOpState::NotSubmitted | NativeOpState::TerminallyCompleted
+        ) {
+            return Err(ERROR_IO_INCOMPLETE);
+        }
+        let io_event = self.io_event.as_ref().expect("live io_event");
+        io_event.reset()?;
+        let io_raw = io_event.as_handle();
+        let pipe_raw = self.pipe.as_ref().expect("live pipe").as_handle();
+        let ov_ptr = self.overlapped_ptr.expect("live overlapped").as_ptr();
+        // SAFETY: `op_state` is `NotSubmitted` or `TerminallyCompleted`, so no
+        // kernel IRP holds `ov_ptr`, and zero Rust references exist to `ov_ptr`.
+        unsafe {
+            let mut ov: OVERLAPPED = mem::zeroed();
+            ov.hEvent = io_raw;
+            ptr::write(ov_ptr, ov);
+        }
+        self.op_state = NativeOpState::NotSubmitted;
+        Ok((pipe_raw, ov_ptr))
+    }
+
+    /// Submits one complete encoded request `Vec<u8>` without copying or reallocating.
+    pub(super) fn start_write(&mut self, request: Vec<u8>) -> WriteStep {
+        let len = request.len();
+        let Ok(dword_len) = u32::try_from(len) else {
+            return WriteStep::RequestLengthInvalid;
+        };
+        let Ok(raw_write) = RawWriteBuffer::from_vec(request) else {
+            return WriteStep::RequestLengthInvalid;
+        };
+        let (pipe_raw, ov_ptr) = match self.prepare_submission() {
+            Ok(pair) => pair,
+            Err(gle) => {
+                // SAFETY: Failed before submission (`NotSubmitted`).
+                unsafe { raw_write.reclaim_and_drop() };
+                return WriteStep::Failed(gle);
+            }
+        };
+
+        let buf_ptr = raw_write.ptr.as_ptr() as *const u8;
+        self.active_write = Some(raw_write);
+        #[cfg(test)]
+        if let Some(counter) = &self.write_call_counter {
+            counter.fetch_add(1, Ordering::Relaxed);
+        }
+
+        // CRITICAL INVARIANT: Arm `PotentiallySubmitted` directly prior to
+        // `WriteFile` with zero panic-capable calls between arming and FFI.
+        self.op_state = NativeOpState::PotentiallySubmitted;
+        // SAFETY: `pipe_raw` is an open overlapped pipe handle; `buf_ptr` stays
+        // allocated and unmodified inside `self.active_write` (`ManuallyDrop`)
+        // until terminal completion; `ov_ptr` stays pinned and valid via
+        // `NativeIoSession` drop guard; `lpNumberOfBytesWritten` is null.
+        let ok = unsafe { WriteFile(pipe_raw, buf_ptr, dword_len, ptr::null_mut(), ov_ptr) };
+
+        if ok != 0 {
+            match self.query_overlapped_internal(false, len) {
+                OverlappedCompletion::Complete(n) => {
+                    self.release_active_write_after_settlement();
+                    WriteStep::Complete(n)
+                }
+                OverlappedCompletion::StillPending => WriteStep::Pending,
+                OverlappedCompletion::BrokenOrDisconnected(c) => {
+                    self.release_active_write_after_settlement();
+                    WriteStep::BrokenOrDisconnected(c)
+                }
+                OverlappedCompletion::InvalidByteCount => {
+                    self.release_active_write_after_settlement();
+                    WriteStep::InvalidByteCount
+                }
+                OverlappedCompletion::Aborted => {
+                    self.release_active_write_after_settlement();
+                    WriteStep::Aborted
+                }
+                OverlappedCompletion::Uncertain(gle) => WriteStep::Uncertain(gle),
+                OverlappedCompletion::MoreData(_) => {
+                    self.op_state = NativeOpState::CompletionUncertain;
+                    self.settled_cleanly = false;
+                    WriteStep::Uncertain(0)
+                }
+            }
+        } else {
+            // SAFETY: `GetLastError` immediately follows failed `WriteFile`.
+            let gle = unsafe { GetLastError() };
+            if gle == ERROR_IO_PENDING {
+                self.op_state = NativeOpState::Pending;
+                WriteStep::Pending
+            } else if is_pipe_termination_error(gle) {
+                self.op_state = NativeOpState::TerminallyCompleted;
+                self.release_active_write_after_settlement();
+                WriteStep::BrokenOrDisconnected(gle)
+            } else {
+                self.op_state = NativeOpState::TerminallyCompleted;
+                self.release_active_write_after_settlement();
+                WriteStep::Failed(gle)
+            }
+        }
+    }
+
+    pub(super) fn release_active_write_after_settlement(&mut self) {
+        if matches!(
+            self.op_state,
+            NativeOpState::NotSubmitted | NativeOpState::TerminallyCompleted
+        ) && let Some(write_buf) = self.active_write.take()
+        {
+            // SAFETY: `op_state` proves kernel I/O on `write_buf` is settled.
+            unsafe { write_buf.reclaim_and_drop() };
+        }
+    }
+
+    /// Starts one overlapped `ReadFile` into the fixed-address DMA buffer.
+    pub(super) fn start_read(&mut self) -> ReadStep {
+        let (buf_ptr, dma_len) = {
+            let dma = self.read_dma.as_ref().expect("live read_dma");
+            (dma.ptr.as_ptr(), dma.len())
+        };
+        let Ok(dword_len) = u32::try_from(dma_len) else {
+            return ReadStep::InvalidByteCount;
+        };
+        let (pipe_raw, ov_ptr) = match self.prepare_submission() {
+            Ok(pair) => pair,
+            Err(gle) => return ReadStep::Failed(gle),
+        };
+
+        // CRITICAL INVARIANT: Arm `PotentiallySubmitted` right before `ReadFile`
+        // with `lpNumberOfBytesRead = NULL` per Microsoft overlapped I/O rules.
+        self.op_state = NativeOpState::PotentiallySubmitted;
+        // SAFETY: `pipe_raw` is live; `buf_ptr` points to pinned heap allocation
+        // `[0..dword_len]` unaliased by Rust references while pending; `ov_ptr`
+        // points to initialized `OVERLAPPED`; `lpNumberOfBytesRead` is null.
+        let ok = unsafe { ReadFile(pipe_raw, buf_ptr, dword_len, ptr::null_mut(), ov_ptr) };
+
+        if ok != 0 {
+            match self.query_overlapped_internal(false, dma_len) {
+                OverlappedCompletion::Complete(n) => ReadStep::Complete(n),
+                OverlappedCompletion::MoreData(n) => ReadStep::MoreData(n),
+                OverlappedCompletion::StillPending => ReadStep::Pending,
+                OverlappedCompletion::BrokenOrDisconnected(c) => ReadStep::BrokenOrDisconnected(c),
+                OverlappedCompletion::InvalidByteCount => ReadStep::InvalidByteCount,
+                OverlappedCompletion::Aborted => ReadStep::Aborted,
+                OverlappedCompletion::Uncertain(c) => ReadStep::Uncertain(c),
+            }
+        } else {
+            // SAFETY: `GetLastError` immediately follows failed `ReadFile`.
+            let gle = unsafe { GetLastError() };
+            if gle == ERROR_IO_PENDING {
+                self.op_state = NativeOpState::Pending;
+                ReadStep::Pending
+            } else if gle == ERROR_MORE_DATA {
+                // Synchronous partial chunk: use `GetOverlappedResult(..., FALSE)`
+                // to obtain the valid byte count safely.
+                match self.query_overlapped_internal(false, dma_len) {
+                    OverlappedCompletion::MoreData(n) => ReadStep::MoreData(n),
+                    OverlappedCompletion::Complete(n) => ReadStep::Complete(n),
+                    OverlappedCompletion::StillPending => ReadStep::Pending,
+                    OverlappedCompletion::BrokenOrDisconnected(c) => {
+                        ReadStep::BrokenOrDisconnected(c)
+                    }
+                    OverlappedCompletion::InvalidByteCount => ReadStep::InvalidByteCount,
+                    OverlappedCompletion::Aborted => ReadStep::Aborted,
+                    OverlappedCompletion::Uncertain(c) => ReadStep::Uncertain(c),
+                }
+            } else if is_pipe_termination_error(gle) {
+                self.op_state = NativeOpState::TerminallyCompleted;
+                ReadStep::BrokenOrDisconnected(gle)
+            } else {
+                self.op_state = NativeOpState::TerminallyCompleted;
+                ReadStep::Failed(gle)
+            }
+        }
+    }
+
+    /// Waits for either `io_event`, `ctrl_event`, or bounded finite timeout.
+    pub(super) fn wait_io_or_cancel(&self, timeout_ms: u32) -> DualWaitOutcome {
+        #[cfg(test)]
+        if self.test_force_wait_failed {
+            return DualWaitOutcome::Failed(6);
+        }
+        debug_assert!((1..u32::MAX).contains(&timeout_ms));
+        let handles = [
+            self.io_event.as_ref().expect("live io_event").as_handle(),
+            self.ctrl_event.as_handle(),
+        ];
+        // SAFETY: Both event handles remain valid for `&self` and `timeout_ms` is
+        // strictly `< INFINITE` with `bWaitAll = FALSE`.
+        let wait = unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, timeout_ms) };
+        if wait == WAIT_OBJECT_0 {
+            DualWaitOutcome::IoReady
+        } else if wait == WAIT_OBJECT_0 + 1 {
+            DualWaitOutcome::Cancelled
+        } else if wait == WAIT_TIMEOUT {
+            DualWaitOutcome::Timeout
+        } else {
+            // SAFETY: `GetLastError` immediately follows `WAIT_FAILED` / unexpected status.
+            DualWaitOutcome::Failed(unsafe { GetLastError() })
+        }
+    }
+
+    pub(super) fn query_nonblocking_completion(&mut self, max_len: usize) -> OverlappedCompletion {
+        self.query_overlapped_internal(false, max_len)
+    }
+
+    /// Requests cancellation via `CancelIoEx` and unconditionally executes a
+    /// blocking `GetOverlappedResult(..., TRUE)` terminal settlement drain.
+    ///
+    /// Note: Neither `CancelIoEx == TRUE` nor `ERROR_NOT_FOUND` establishes
+    /// settlement on its own; only terminal `GetOverlappedResult` classification
+    /// transitions `op_state` back to `TerminallyCompleted`.
+    pub(super) fn cancel_and_drain(&mut self, max_len: usize) -> OverlappedCompletion {
+        if matches!(
+            self.op_state,
+            NativeOpState::NotSubmitted | NativeOpState::TerminallyCompleted
+        ) {
+            return OverlappedCompletion::Aborted;
+        }
+        if self.op_state == NativeOpState::CompletionUncertain {
+            self.settled_cleanly = false;
+            return OverlappedCompletion::Uncertain(0);
+        }
+
+        let pipe_raw = self.pipe.as_ref().expect("live pipe").as_handle();
+        let ov_ptr = self.overlapped_ptr.expect("live overlapped").as_ptr();
+        // SAFETY: `pipe_raw` and `ov_ptr` belong exclusively to `&mut self` and
+        // remain live across both `CancelIoEx` and blocking `GetOverlappedResult`.
+        let cancel_ok = unsafe { CancelIoEx(pipe_raw, ov_ptr) };
+        if cancel_ok == 0 {
+            // Capture immediate `GetLastError`; ignore only `ERROR_NOT_FOUND`
+            // (already raced or missing IRP) and still drain below via `bWait = TRUE`.
+            // SAFETY: `GetLastError` immediately follows failed `CancelIoEx`.
+            let _gle = unsafe { GetLastError() };
+        }
+
+        self.query_overlapped_internal(true, max_len)
+    }
+
+    fn query_overlapped_internal(&mut self, wait: bool, max_len: usize) -> OverlappedCompletion {
+        #[cfg(test)]
+        if wait && self.test_force_uncertain_settlement {
+            self.op_state = NativeOpState::CompletionUncertain;
+            self.settled_cleanly = false;
+            return OverlappedCompletion::Uncertain(6);
+        }
+
+        let pipe_raw = self.pipe.as_ref().expect("live pipe").as_handle();
+        let ov_ptr = self.overlapped_ptr.expect("live overlapped").as_ptr();
+        let mut transferred: u32 = 0;
+
+        // SAFETY: `pipe_raw` and `ov_ptr` remain live and unaliased until `GetOverlappedResult`
+        // establishes settlement; `transferred` points to an initialized stack `u32`.
+        let ok = unsafe {
+            GetOverlappedResult(pipe_raw, ov_ptr, &mut transferred, if wait { 1 } else { 0 })
+        };
+
+        if ok != 0 {
+            let Ok(bytes) = usize::try_from(transferred) else {
+                self.op_state = NativeOpState::TerminallyCompleted;
+                return OverlappedCompletion::InvalidByteCount;
+            };
+            if bytes > max_len {
+                self.op_state = NativeOpState::TerminallyCompleted;
+                return OverlappedCompletion::InvalidByteCount;
+            }
+            self.op_state = NativeOpState::TerminallyCompleted;
+            return OverlappedCompletion::Complete(bytes);
+        }
+
+        // SAFETY: `GetLastError` immediately follows `GetOverlappedResult == FALSE`.
+        let gle = unsafe { GetLastError() };
+        match gle {
+            ERROR_IO_INCOMPLETE => {
+                // `ERROR_IO_INCOMPLETE` explicitly means the operation is still pending.
+                // If `bWait == TRUE` unexpectedly returned `ERROR_IO_INCOMPLETE`, refuse to
+                // pretend settlement occurred and enter `CompletionUncertain`.
+                if wait {
+                    self.op_state = NativeOpState::CompletionUncertain;
+                    self.settled_cleanly = false;
+                    OverlappedCompletion::Uncertain(gle)
+                } else {
+                    self.op_state = NativeOpState::Pending;
+                    OverlappedCompletion::StillPending
+                }
+            }
+            ERROR_MORE_DATA => {
+                let Ok(bytes) = usize::try_from(transferred) else {
+                    self.op_state = NativeOpState::TerminallyCompleted;
+                    return OverlappedCompletion::InvalidByteCount;
+                };
+                if bytes > max_len {
+                    self.op_state = NativeOpState::TerminallyCompleted;
+                    return OverlappedCompletion::InvalidByteCount;
+                }
+                self.op_state = NativeOpState::TerminallyCompleted;
+                OverlappedCompletion::MoreData(bytes)
+            }
+            ERROR_OPERATION_ABORTED => {
+                self.op_state = NativeOpState::TerminallyCompleted;
+                OverlappedCompletion::Aborted
+            }
+            c if is_pipe_termination_error(c) => {
+                self.op_state = NativeOpState::TerminallyCompleted;
+                OverlappedCompletion::BrokenOrDisconnected(c)
+            }
+            other => {
+                // Arbitrary failed `GetOverlappedResult` calls do NOT establish safe
+                // buffer settlement; mark `CompletionUncertain` fail-closed.
+                self.op_state = NativeOpState::CompletionUncertain;
+                self.settled_cleanly = false;
+                OverlappedCompletion::Uncertain(other)
+            }
+        }
+    }
+
+    /// Reads copied bytes strictly AFTER `op_state` settled as `TerminallyCompleted`.
+    pub(super) fn read_settled_chunk<F, R>(&self, len: usize, f: F) -> R
+    where
+        F: FnOnce(&[u8]) -> R,
+    {
+        assert!(matches!(self.op_state, NativeOpState::TerminallyCompleted));
+        let dma = self.read_dma.as_ref().expect("live read_dma");
+        assert!(len <= dma.len());
+        // SAFETY: `op_state == TerminallyCompleted` proves Windows finished touching
+        // `dma.ptr`, `len <= dma.len()`, and `&[u8]` is scoped solely inside `f`.
+        let slice = unsafe { core::slice::from_raw_parts(dma.ptr.as_ptr(), len) };
+        f(slice)
+    }
+
+    /// Drains any pending operation safely and destroys resources if and only if
+    /// terminal settlement is verified. Returns `true` when cleanly settled, or
+    /// `false` if completion remained uncertain and resources were intentionally
+    /// retained (bounded fail-closed leak).
+    pub(super) fn settle_and_dispose(mut self) -> bool {
+        self.settle_in_place();
+        self.settled_cleanly
+    }
+
+    fn settle_in_place(&mut self) {
+        if matches!(
+            self.op_state,
+            NativeOpState::PotentiallySubmitted | NativeOpState::Pending
+        ) {
+            let max_len = self
+                .active_write
+                .as_ref()
+                .map_or_else(|| self.read_dma_len(), |w| w.len);
+            let outcome = self.cancel_and_drain(max_len);
+            if matches!(outcome, OverlappedCompletion::Uncertain(_)) {
+                self.settled_cleanly = false;
+            }
+        } else if self.op_state == NativeOpState::CompletionUncertain {
+            self.settled_cleanly = false;
+        }
+
+        if self.settled_cleanly
+            && matches!(
+                self.op_state,
+                NativeOpState::NotSubmitted | NativeOpState::TerminallyCompleted
+            )
+        {
+            if let Some(write_buf) = self.active_write.take() {
+                // SAFETY: Verified terminal settlement via `op_state`.
+                unsafe { write_buf.reclaim_and_drop() };
+            }
+            if let Some(read_buf) = self.read_dma.take() {
+                // SAFETY: Verified terminal settlement via `op_state`.
+                unsafe { read_buf.reclaim_and_drop() };
+            }
+            if let Some(ov_ptr) = self.overlapped_ptr.take() {
+                // SAFETY: Verified terminal settlement via `op_state`.
+                unsafe { drop(Box::from_raw(ov_ptr.as_ptr())) };
+            }
+            drop(self.io_event.take());
+            drop(self.pipe.take());
+        } else {
+            // Bounded emergency fail-closed retention: do NOT close `pipe`/`io_event`
+            // and do NOT free `OVERLAPPED` or DMA allocations while kernel ownership
+            // remains uncertain. Reclaim only nothing and prevent destructor drop.
+            self.settled_cleanly = false;
+            if let Some(pipe) = self.pipe.take() {
+                let _leaked_pipe_raw = pipe.into_raw_forget();
+            }
+            if let Some(io_ev) = self.io_event.take() {
+                let _leaked_event_raw = io_ev.handle.into_raw_handle();
+            }
+            let _ = self.overlapped_ptr.take();
+            let _ = self.read_dma.take();
+            let _ = self.active_write.take();
+        }
+    }
+}
+
+impl Drop for NativeIoSession {
+    fn drop(&mut self) {
+        self.settle_in_place();
+    }
+}
+
+pub(super) fn is_pipe_termination_error(gle: u32) -> bool {
+    matches!(
+        gle,
+        ERROR_BROKEN_PIPE | ERROR_PIPE_NOT_CONNECTED | ERROR_NO_DATA | ERROR_BAD_PIPE
+    )
+}
+
+pub(super) fn is_file_not_found_error(gle: u32) -> bool {
+    gle == ERROR_FILE_NOT_FOUND
+}
+
+pub(super) fn is_broken_pipe_error(gle: u32) -> bool {
+    gle == ERROR_BROKEN_PIPE
+}
+
+#[allow(dead_code)]
+fn _close_handle_raw(h: HANDLE) {
+    // SAFETY: Internal sanity helper signature anchor for `CloseHandle`.
+    unsafe {
+        let _ = CloseHandle(h);
+    }
+}
+
+#[allow(dead_code)]
+const _ERR_NOT_FOUND_ANCHOR: u32 = ERROR_NOT_FOUND;

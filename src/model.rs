@@ -4,6 +4,8 @@
 //! index origins, idle sentinels, and XML schemas will be promoted to the
 //! public API only in their owning client/API milestones after Windows probes.
 
+#![forbid(unsafe_code)]
+
 use core::time::Duration;
 
 use crate::error::{InputArgumentKind, InputError};
