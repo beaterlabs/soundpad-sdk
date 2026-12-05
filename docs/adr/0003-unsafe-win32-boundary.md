@@ -1,0 +1,27 @@
+# ADR 0003 · Narrowly audited Windows unsafe FFI boundary and native ownership
+
+**Status** Accepted for M3 local transport implementation (independent review recorded). **Date** 2026-12-05.
+
+## Context
+
+`soundpad-sdk` 0.1.0 is structured as a single unpublished Rust library crate targeting edition 2024 with MSRV 1.88.0 (`pub(crate)` internal layers in M2/M3). M3 framing requirements under [ADR 0002](0002-response-framing.md) cannot be met cleanly with byte-oriented wrappers such as `tokio::net::windows::named_pipe`, which collapse Win32 `ERROR_MORE_DATA` message framing into byte read lengths and tie I/O completion to caller runtime lifetimes. Direct Win32 overlapped named-pipe calls (`CreateFileW`, `ReadFile`, `WriteFile`, `CancelIoEx`, `GetOverlappedResult`, `PeekNamedPipe`, `WaitForMultipleObjects`) require `unsafe` FFI bindings.
+
+At M1–M2, `src/lib.rs` enforced `#![forbid(unsafe_code)]`. Rust does not permit descendant modules to relax `#![forbid(unsafe_code)]`, so placing FFI code inside the single crate requires shifting the root and intermediate aggregator modules from `forbid` to `deny` while preserving `forbid(unsafe_code)` on portable and safe state-machine sibling modules, or splitting a separate FFI crate.
+
+## Decision
+
+Retain the single-crate package (`Option U2`) with a compiler-enforced lint hierarchy and strict ownership invariants:
+
+1. **Lint hierarchy:**
+   - Crate root [`src/lib.rs`](../../src/lib.rs) and intermediate aggregator modules (`src/transport/mod.rs`, `src/transport/windows/mod.rs`, `src/transport/windows/tests/mod.rs`) declare `#![deny(unsafe_code)]` with zero `unsafe` blocks or relaxations.
+   - All portable modules and safe sibling native logic (`src/error.rs`, `src/model.rs`, `src/protocol/mod.rs`, `src/transport/policy.rs`, `src/transport/audit.rs`, `src/transport/stub.rs`, `src/transport/windows/engine.rs`, `src/transport/windows/retirement.rs`, `policy_audit.rs`, `fake_server.rs`, `pipe_exchange.rs`, `probes.rs`) declare `#![forbid(unsafe_code)]`.
+   - Only `src/transport/windows/ffi.rs` (production) and `src/transport/windows/tests/ffi.rs` (fake-server, handle count, and subprocess-isolated impersonation test helpers) may declare `#![allow(unsafe_code, reason = ...)]` alongside `#![deny(unsafe_op_in_unsafe_fn)]`.
+2. **Supplementary source audit:** `src/transport/audit.rs` tokenizes Rust comments, doc comments, raw/regular string literals, and byte/char literals and fails `cargo test --locked transport` if any `unsafe` token or unapproved `unsafe_code` attribute appears outside the two audited FFI files. Both compiler lints and this tokenizer are supplementary checks and never replace independent review.
+3. **Operation state & raw pointer provenance:** `ffi::NativeIoSession` owns heap-pinned raw `NonNull` pointers (`Box::into_raw` for `OVERLAPPED` and read DMA chunks, `ManuallyDrop<Vec<u8>>` for zero-copy write ownership) and manual-reset Win32 events + `OwnedHandle`s exclusively on one dedicated OS thread. No Rust `&`/`&mut` references into `OVERLAPPED` or DMA slices exist across `PotentiallySubmitted` or `Pending` states. Every manual-reset event is reset explicitly prior to arming `PotentiallySubmitted` directly before `ReadFile`/`WriteFile` with `lpNumberOfBytes* = NULL`.
+4. **Settlement & unwind fallback:** Neither `CancelIoEx` success nor `ERROR_NOT_FOUND` proves buffer settlement. Only verified terminal Win32 `GetOverlappedResult` states (`TRUE`, `ERROR_MORE_DATA` partial chunk, `ERROR_OPERATION_ABORTED`, or pipe termination errors) release buffers; `ERROR_IO_INCOMPLETE` stays pending; arbitrary failed `GetOverlappedResult` results enter `CompletionUncertain`. Both `NativeIoSession::drop` and `OwnerSettlementTicket::drop` execute unwind cancellation/settlement on owner panics and fail closed into bounded resource retention + sticky `RetirementCoordinator` poisoning if completion remains unverified. An indefinitely blocked Win32 kernel drain keeps the owner thread and native resources pinned cleanly without running post-drain fallback code.
+
+## Consequences
+
+- Non-Windows targets (`ubuntu-24.04`, `macos-15`) compile zero `windows-sys` crates and zero `unsafe` files.
+- A second helper crate is avoided prior to M4–M10 public stabilization.
+- Any modification to `src/transport/windows/ffi.rs` or `src/transport/windows/tests/ffi.rs` requires independent safety review ([M3 review](../reviews/M3_WINDOWS_TRANSPORT_REVIEW.md)).

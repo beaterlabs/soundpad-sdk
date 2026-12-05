@@ -41,6 +41,10 @@ The workflow grants read-only repository contents, pins checkout to its full com
 
 M2 retains all M1 local gates (`cargo metadata`, `cargo fmt --all -- --check`, `cargo check`, `cargo clippy -- -D warnings`, `cargo doc` with `RUSTDOCFLAGS=-D warnings`, Rust `1.88.0` MSRV checks, `cargo deny --locked check`, `cargo package --list --locked`, `actionlint`, and `git diff --check`) and adds non-zero verification of `cargo test --locked protocol` alongside `cargo test --locked --all-targets --all-features` and `cargo test --locked --doc`. Actual M2 run outputs are recorded in [PLANS.md](../PLANS.md) and [M2 protocol review](reviews/M2_PROTOCOL_REVIEW.md).
 
+## M3 local verification
+
+M3 retains all M1/M2 local gates across Rust `1.100.1` and MSRV Rust `1.88.0`, adds `cargo test --locked transport` (covering portable source-policy lexical auditing, checked monotonic deadlines, `ResponseAccumulator` budget checks, redacted `TransportError` tests, and Windows fake-pipe tests including subprocess-isolated handle baseline and impersonation checks), enforces zero warnings with `RUSTFLAGS="-D warnings"` and `RUSTDOCFLAGS="-D warnings"`, verifies zero dependency-policy exceptions on `windows-sys` `0.101.0` via `cargo-deny 0.22.3 --locked check`, and records an independent review of all `unsafe` Win32 FFI, ownership, cancellation, and framing paths in [M3 Windows transport review](reviews/M3_WINDOWS_TRANSPORT_REVIEW.md).
+
 ## Release gates
 
 | Gate | Measurable requirement | Evidence |
