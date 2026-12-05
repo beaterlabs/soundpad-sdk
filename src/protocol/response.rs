@@ -1,5 +1,7 @@
 //! Command-specific portable response parsing for complete candidate frames.
 
+use core::ops::ControlFlow;
+
 use crate::error::{
     ApplicationStatus, InvalidStatusKind, MalformedKind, ProtocolError, UnknownValueKind,
 };
@@ -46,8 +48,9 @@ pub(crate) fn parse_response(
     parse_response_with_control(command_id, frame, limits, &mut no_deadline)
 }
 
-/// Parses a complete candidate response frame while periodically consulting a
-/// cooperative deadline/cancellation hook during bounded XML parsing.
+/// Parses a complete candidate response frame while consulting a cooperative
+/// deadline/cancellation hook before and after all response shapes (including
+/// non-XML replies) as well as between bounded XML parser events.
 pub(crate) fn parse_response_with_control(
     command_id: CommandId,
     frame: &[u8],
@@ -56,6 +59,13 @@ pub(crate) fn parse_response_with_control(
 ) -> Result<ParsedResponse, ProtocolError> {
     let desc = command_id.descriptor();
     let command = desc.wire_name;
+
+    if matches!(control.check(), ControlFlow::Break(())) {
+        return Err(ProtocolError::DeadlineExceeded {
+            command,
+            events_processed: 0,
+        });
+    }
 
     if frame.len() > limits.max_response_bytes {
         return Err(ProtocolError::ResponseTooLarge {
@@ -70,7 +80,7 @@ pub(crate) fn parse_response_with_control(
         valid_up_to: err.valid_up_to(),
     })?;
 
-    match desc.response_shape {
+    let parsed = match desc.response_shape {
         ResponseShape::Ack => parse_ack_response(command, text),
         ResponseShape::FreeText => parse_free_text_response(command, text),
         ResponseShape::UnsignedU64 => {
@@ -170,7 +180,16 @@ pub(crate) fn parse_response_with_control(
             let cat = parse_single_category(command, text, limits, control)?;
             Ok(ParsedResponse::Category(cat))
         }
+    }?;
+
+    if matches!(control.check(), ControlFlow::Break(())) {
+        return Err(ProtocolError::DeadlineExceeded {
+            command,
+            events_processed: 0,
+        });
     }
+
+    Ok(parsed)
 }
 
 enum StatusTokenOutcome {

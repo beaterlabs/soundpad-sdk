@@ -14,13 +14,13 @@
 
 use core::ffi::c_void;
 use core::mem;
-use core::ptr;
+use core::ptr::{self, NonNull};
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 
 use windows_sys::Win32::Foundation::{
     ERROR_ACCESS_DENIED, ERROR_BROKEN_PIPE, ERROR_IO_PENDING, ERROR_MORE_DATA, ERROR_NO_DATA,
-    ERROR_NOT_FOUND, ERROR_PIPE_CONNECTED, ERROR_PIPE_LISTENING, ERROR_PIPE_NOT_CONNECTED, HANDLE,
+    ERROR_PIPE_CONNECTED, ERROR_PIPE_LISTENING, ERROR_PIPE_NOT_CONNECTED, HANDLE,
     INVALID_HANDLE_VALUE, LocalFree, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::Security::Authorization::ConvertStringSecurityDescriptorToSecurityDescriptorW;
@@ -44,7 +44,9 @@ use windows_sys::Win32::System::Threading::{
     WaitForMultipleObjects,
 };
 
-use crate::transport::windows::ffi::{ManualResetEvent, encode_wide_pipe_name};
+use crate::transport::windows::ffi::{
+    ManualResetEvent, WidePipeName, validate_finite_timeout_ms, validate_nul_terminated_utf16,
+};
 
 const SDDL_REVISION_1: u32 = 1;
 
@@ -82,16 +84,21 @@ struct SecurityDescriptorBox {
 
 impl SecurityDescriptorBox {
     fn from_sddl(sddl: &str) -> Result<Self, u32> {
+        if sddl.is_empty() || sddl.contains('\0') {
+            return Err(87);
+        }
         let wide: Vec<u16> = std::ffi::OsStr::new(sddl)
             .encode_wide()
             .chain(core::iter::once(0))
             .collect();
+        let wide_ptr = validate_nul_terminated_utf16(&wide).map_err(|_| 87_u32)?;
         let mut sd: PSECURITY_DESCRIPTOR = ptr::null_mut();
-        // SAFETY: `wide` is valid NUL-terminated UTF-16; `sd` receives a LocalAlloc
+        // SAFETY: `wide_ptr` is runtime-verified non-empty, interior-NUL-free,
+        // and NUL-terminated UTF-16 backed by `wide`; `sd` receives a LocalAlloc
         // security descriptor freed unconditionally via `LocalFree` in `Drop`.
         let ok = unsafe {
             ConvertStringSecurityDescriptorToSecurityDescriptorW(
-                wide.as_ptr(),
+                wide_ptr,
                 SDDL_REVISION_1,
                 &mut sd,
                 ptr::null_mut(),
@@ -117,6 +124,72 @@ impl Drop for SecurityDescriptorBox {
     }
 }
 
+/// Heap-pinned `OVERLAPPED` wrapper for test fake-server operations preserving
+/// pointer stability (`Box::into_raw`) and draining active I/O on drop if an
+/// unwind occurs prior to explicit settlement.
+struct TestOverlappedGuard {
+    pipe: HANDLE,
+    ov_ptr: Option<NonNull<OVERLAPPED>>,
+    in_flight: bool,
+}
+
+impl TestOverlappedGuard {
+    fn new(pipe: HANDLE, io_event: &ManualResetEvent) -> Self {
+        let ov_box = Box::new(OVERLAPPED {
+            Internal: 0,
+            InternalHigh: 0,
+            // SAFETY: Zero union is valid.
+            Anonymous: unsafe { mem::zeroed() },
+            hEvent: io_event.as_handle(),
+        });
+        Self {
+            pipe,
+            ov_ptr: NonNull::new(Box::into_raw(ov_box)),
+            in_flight: false,
+        }
+    }
+
+    fn as_mut_ptr(&self) -> *mut OVERLAPPED {
+        self.ov_ptr.expect("live OVERLAPPED").as_ptr()
+    }
+
+    fn mark_in_flight(&mut self) {
+        self.in_flight = true;
+    }
+
+    fn cancel_and_drain(&mut self) {
+        if self.in_flight
+            && let Some(ov_ptr) = self.ov_ptr
+        {
+            // SAFETY: `self.pipe` and `ov_ptr` remain live until blocking
+            // `GetOverlappedResult(..., 1)` completes kernel settlement.
+            unsafe {
+                let _ = CancelIoEx(self.pipe, ov_ptr.as_ptr());
+                let mut dummy = 0u32;
+                let _ = GetOverlappedResult(self.pipe, ov_ptr.as_ptr(), &mut dummy, 1);
+            }
+            self.in_flight = false;
+        }
+    }
+
+    fn mark_settled(&mut self) {
+        self.in_flight = false;
+    }
+}
+
+impl Drop for TestOverlappedGuard {
+    fn drop(&mut self) {
+        self.cancel_and_drain();
+        if let Some(ov_ptr) = self.ov_ptr.take() {
+            // SAFETY: `self.in_flight` was cleared cleanly via `cancel_and_drain`
+            // or `mark_settled` prior to reclaiming the `Box<OVERLAPPED>`.
+            unsafe {
+                drop(Box::from_raw(ov_ptr.as_ptr()));
+            }
+        }
+    }
+}
+
 pub(super) struct TestPipeServer {
     handle: OwnedHandle,
     io_event: ManualResetEvent,
@@ -124,7 +197,8 @@ pub(super) struct TestPipeServer {
 
 impl TestPipeServer {
     pub(super) fn create(pipe_name: &str, spec: ServerPipeSpec) -> Result<Self, u32> {
-        let wide = encode_wide_pipe_name(pipe_name).map_err(|_| 87_u32)?;
+        let wide = WidePipeName::from_str(pipe_name).map_err(|_| 87_u32)?;
+        let wide_ptr = wide.as_validated_c_ptr().map_err(|_| 87_u32)?;
         let io_event = ManualResetEvent::new_unsignaled()?;
 
         let mut open_mode = if spec.deny_client_writes_and_access {
@@ -164,11 +238,11 @@ impl TestPipeServer {
         });
         let sa_ptr = sa.as_ref().map_or(ptr::null(), ptr::from_ref);
 
-        // SAFETY: `wide` is valid NUL-terminated UTF-16; `sa_ptr` stays valid
-        // alongside `sd_guard` across `CreateNamedPipeW`.
+        // SAFETY: `wide_ptr` is release-verified NUL-terminated UTF-16 backed by `wide`;
+        // `sa_ptr` stays valid alongside `sd_guard` across `CreateNamedPipeW`.
         let raw = unsafe {
             CreateNamedPipeW(
-                wide.as_ptr(),
+                wide_ptr,
                 open_mode,
                 pipe_mode,
                 spec.max_instances,
@@ -192,38 +266,38 @@ impl TestPipeServer {
         cancel_ev: &ManualResetEvent,
         timeout_ms: u32,
     ) -> Result<bool, u32> {
+        let bounded_ms = validate_finite_timeout_ms(timeout_ms)?;
         self.io_event.reset()?;
         let raw = self.as_handle();
-        let mut ov = Box::new(OVERLAPPED {
-            Internal: 0,
-            InternalHigh: 0,
-            // SAFETY: Zero union is valid.
-            Anonymous: unsafe { mem::zeroed() },
-            hEvent: self.io_event.as_handle(),
-        });
-        let ov_ptr = (&mut *ov) as *mut OVERLAPPED;
-        // SAFETY: `raw` is live and `ov_ptr` points to boxed `OVERLAPPED` settled
-        // before `ov` drops below.
+        let mut ov = TestOverlappedGuard::new(raw, &self.io_event);
+        let ov_ptr = ov.as_mut_ptr();
+        ov.mark_in_flight();
+        // SAFETY: `raw` is live and `ov_ptr` points to heap-pinned `OVERLAPPED`
+        // settled unconditionally via `ov` before drop.
         let ok = unsafe { ConnectNamedPipe(raw, ov_ptr) };
         if ok != 0 {
+            ov.mark_settled();
             return Ok(true);
         }
         // SAFETY: `GetLastError` immediately follows failed `ConnectNamedPipe`.
         let gle = unsafe { windows_sys::Win32::Foundation::GetLastError() };
         if gle == ERROR_PIPE_CONNECTED {
+            ov.mark_settled();
             return Ok(true);
         }
         if gle != ERROR_IO_PENDING {
+            ov.mark_settled();
             return Err(gle);
         }
 
         let handles = [self.io_event.as_handle(), cancel_ev.as_handle()];
-        // SAFETY: Both event handles belong to `&self` / `&cancel_ev` during wait.
-        let w = unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, timeout_ms) };
+        // SAFETY: Both event handles belong to `&self` / `&cancel_ev` and `bounded_ms < INFINITE`.
+        let w = unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, bounded_ms) };
         if w == WAIT_OBJECT_0 {
             let mut transferred = 0u32;
             // SAFETY: Event signaled; drain overlapped status.
             let gr = unsafe { GetOverlappedResult(raw, ov_ptr, &mut transferred, 1) };
+            ov.mark_settled();
             if gr != 0 {
                 return Ok(true);
             }
@@ -243,13 +317,7 @@ impl TestPipeServer {
             unsafe { windows_sys::Win32::Foundation::GetLastError() }
         };
 
-        // Cancel pending ConnectNamedPipe before returning or dropping `ov`!
-        // SAFETY: `raw` and `ov_ptr` stay valid until blocking `GetOverlappedResult(..., 1)` returns.
-        unsafe {
-            let _ = CancelIoEx(raw, ov_ptr);
-            let mut transferred = 0u32;
-            let _ = GetOverlappedResult(raw, ov_ptr, &mut transferred, 1);
-        }
+        ov.cancel_and_drain();
         if w == WAIT_OBJECT_0 + 1 || w == WAIT_TIMEOUT {
             Ok(false)
         } else {
@@ -263,21 +331,17 @@ impl TestPipeServer {
         max_bytes: usize,
         timeout_ms: u32,
     ) -> Result<Option<Vec<u8>>, u32> {
+        let bounded_ms = validate_finite_timeout_ms(timeout_ms)?;
         let mut msg = Vec::new();
         let mut buf = vec![0u8; max_bytes.clamp(64, 65_536)].into_boxed_slice();
         loop {
             self.io_event.reset()?;
-            let mut ov = Box::new(OVERLAPPED {
-                Internal: 0,
-                InternalHigh: 0,
-                // SAFETY: Zero union is valid.
-                Anonymous: unsafe { mem::zeroed() },
-                hEvent: self.io_event.as_handle(),
-            });
             let raw = self.as_handle();
-            let ov_ptr = (&mut *ov) as *mut OVERLAPPED;
+            let mut ov = TestOverlappedGuard::new(raw, &self.io_event);
+            let ov_ptr = ov.as_mut_ptr();
             let buf_len = u32::try_from(buf.len()).unwrap_or(4096);
-            // SAFETY: `raw`, `buf`, and `ov_ptr` stay alive and unmoved until drained below.
+            ov.mark_in_flight();
+            // SAFETY: `raw`, `buf`, and heap-pinned `ov_ptr` stay alive until settled below.
             let ok = unsafe { ReadFile(raw, buf.as_mut_ptr(), buf_len, ptr::null_mut(), ov_ptr) };
 
             let gle = if ok != 0 {
@@ -289,15 +353,10 @@ impl TestPipeServer {
 
             if ok == 0 && gle == ERROR_IO_PENDING {
                 let handles = [self.io_event.as_handle(), cancel_ev.as_handle()];
-                // SAFETY: Handles valid across wait.
-                let w = unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, timeout_ms) };
+                // SAFETY: Handles valid and `bounded_ms < INFINITE`.
+                let w = unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, bounded_ms) };
                 if w != WAIT_OBJECT_0 {
-                    // SAFETY: Cancel + mandatory blocking settlement before `ov`/`buf` drop.
-                    unsafe {
-                        let _ = CancelIoEx(raw, ov_ptr);
-                        let mut dummy = 0u32;
-                        let _ = GetOverlappedResult(raw, ov_ptr, &mut dummy, 1);
-                    }
+                    ov.cancel_and_drain();
                     return if w == WAIT_OBJECT_0 + 1 {
                         Ok(None)
                     } else {
@@ -305,6 +364,7 @@ impl TestPipeServer {
                     };
                 }
             } else if ok == 0 && gle != ERROR_MORE_DATA {
+                ov.mark_settled();
                 return if gle == ERROR_BROKEN_PIPE
                     || gle == ERROR_NO_DATA
                     || gle == ERROR_PIPE_NOT_CONNECTED
@@ -324,8 +384,14 @@ impl TestPipeServer {
                 // SAFETY: Immediate error after failed `GetOverlappedResult`.
                 unsafe { windows_sys::Win32::Foundation::GetLastError() }
             };
+            ov.mark_settled();
 
-            let n = usize::try_from(transferred).unwrap_or(0).min(buf.len());
+            let Ok(n) = usize::try_from(transferred) else {
+                return Err(87);
+            };
+            if n > buf.len() {
+                return Err(87);
+            }
             msg.extend_from_slice(&buf[..n]);
 
             if gr != 0 {
@@ -351,42 +417,35 @@ impl TestPipeServer {
         data: &[u8],
         timeout_ms: u32,
     ) -> Result<(), u32> {
+        let bounded_ms = validate_finite_timeout_ms(timeout_ms)?;
         self.io_event.reset()?;
         let pinned = data.to_vec().into_boxed_slice();
-        let mut ov = Box::new(OVERLAPPED {
-            Internal: 0,
-            InternalHigh: 0,
-            // SAFETY: Zero union is valid.
-            Anonymous: unsafe { mem::zeroed() },
-            hEvent: self.io_event.as_handle(),
-        });
         let raw = self.as_handle();
-        let ov_ptr = (&mut *ov) as *mut OVERLAPPED;
+        let mut ov = TestOverlappedGuard::new(raw, &self.io_event);
+        let ov_ptr = ov.as_mut_ptr();
         let len = u32::try_from(pinned.len()).map_err(|_| 87_u32)?;
-        // SAFETY: `pinned` and `ov` stay allocated until `GetOverlappedResult` completes.
+        ov.mark_in_flight();
+        // SAFETY: `pinned` and heap-pinned `ov_ptr` stay alive until `GetOverlappedResult` completes.
         let ok = unsafe { WriteFile(raw, pinned.as_ptr(), len, ptr::null_mut(), ov_ptr) };
         if ok == 0 {
             // SAFETY: Immediate error after failed `WriteFile`.
             let gle = unsafe { windows_sys::Win32::Foundation::GetLastError() };
             if gle != ERROR_IO_PENDING {
+                ov.mark_settled();
                 return Err(gle);
             }
             let handles = [self.io_event.as_handle(), cancel_ev.as_handle()];
-            // SAFETY: Valid handles across wait.
-            let w = unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, timeout_ms) };
+            // SAFETY: Valid handles and `bounded_ms < INFINITE`.
+            let w = unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, bounded_ms) };
             if w != WAIT_OBJECT_0 {
-                // SAFETY: Cancel + mandatory blocking settlement before drop.
-                unsafe {
-                    let _ = CancelIoEx(raw, ov_ptr);
-                    let mut dummy = 0u32;
-                    let _ = GetOverlappedResult(raw, ov_ptr, &mut dummy, 1);
-                }
+                ov.cancel_and_drain();
                 return Err(if w == WAIT_OBJECT_0 + 1 { 995 } else { 1460 });
             }
         }
         let mut transferred = 0u32;
         // SAFETY: Completion signaled; establish write result cleanly.
         let gr = unsafe { GetOverlappedResult(raw, ov_ptr, &mut transferred, 1) };
+        ov.mark_settled();
         if gr == 0 {
             // SAFETY: Immediate error after failed `GetOverlappedResult`.
             return Err(unsafe { windows_sys::Win32::Foundation::GetLastError() });
@@ -499,6 +558,3 @@ pub(super) fn current_process_handle_count() -> Result<u32, u32> {
     }
     Ok(count)
 }
-
-#[allow(dead_code)]
-const _ERR_ANCHOR: u32 = ERROR_NOT_FOUND;

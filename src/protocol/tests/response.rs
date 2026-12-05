@@ -1,3 +1,4 @@
+use core::ops::ControlFlow;
 use core::time::Duration;
 
 use crate::error::{
@@ -10,7 +11,8 @@ use crate::model::{
 };
 use crate::protocol::command::{COMMAND_DESCRIPTORS, CommandId, ResponseShape};
 use crate::protocol::limits::ProtocolLimits;
-use crate::protocol::response::{ParsedResponse, parse_response};
+use crate::protocol::response::{ParsedResponse, parse_response, parse_response_with_control};
+use crate::protocol::xml::FnControl;
 
 #[test]
 fn all_40_ack_commands_parse_r200_and_reject_invalid_statuses() {
@@ -517,4 +519,45 @@ fn status_token_boundaries_and_non_ack_status_rejection() {
             i64::MAX
         )))
     );
+}
+
+#[test]
+fn non_xml_shapes_check_cooperative_control_before_and_after_parsing() {
+    let limits = ProtocolLimits::default_provisional();
+    let cases = [
+        (CommandId::Rc41, b"R-200".as_slice()),
+        (CommandId::Rc29, b"4.0.35".as_slice()),
+        (CommandId::Rc26, b"Track Title".as_slice()),
+        (CommandId::Rc38, b"1".as_slice()),
+        (CommandId::Rc37, b"75".as_slice()),
+    ];
+
+    for (id, payload) in cases {
+        let mut break_immediately = FnControl(|| ControlFlow::Break(()));
+        assert_eq!(
+            parse_response_with_control(id, payload, &limits, &mut break_immediately),
+            Err(ProtocolError::DeadlineExceeded {
+                command: id.descriptor().wire_name,
+                events_processed: 0,
+            })
+        );
+
+        let mut checks = 0usize;
+        let mut break_after_decode = FnControl(|| {
+            checks += 1;
+            if checks >= 2 {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        });
+        assert_eq!(
+            parse_response_with_control(id, payload, &limits, &mut break_after_decode),
+            Err(ProtocolError::DeadlineExceeded {
+                command: id.descriptor().wire_name,
+                events_processed: 0,
+            })
+        );
+        assert!(checks >= 2);
+    }
 }

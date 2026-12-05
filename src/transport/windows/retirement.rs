@@ -37,6 +37,10 @@ impl GenerationCancelToken {
         self.canceled.load(Ordering::Acquire)
     }
 
+    pub(super) fn canceled_flag(&self) -> &AtomicBool {
+        &self.canceled
+    }
+
     pub(crate) fn cancel(&self) {
         self.canceled.store(true, Ordering::Release);
         let _ = self.ctrl_event.signal();

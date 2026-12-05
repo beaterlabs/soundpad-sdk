@@ -28,6 +28,11 @@ pub(crate) const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 /// Default bounded caller wait during connection retirement and shutdown.
 pub(crate) const DEFAULT_CLEANUP_TIMEOUT: Duration = Duration::from_secs(1);
 
+/// Short channel-delivery scheduling grace added past an operation deadline on
+/// the caller side so an owner thread observing timeout/cancellation can deliver
+/// its typed failure cleanly without confusing channel grace with `cleanup_timeout`.
+pub(crate) const DEFAULT_CHANNEL_DELIVERY_GRACE: Duration = Duration::from_millis(75);
+
 /// Default native fixed read DMA chunk size (bytes).
 pub(crate) const DEFAULT_READ_CHUNK_BYTES: usize = 4096;
 
@@ -484,6 +489,11 @@ mod tests {
     #[test]
     fn transport_errors_are_strictly_redacted() {
         assert_eq!(super::DEFAULT_PIPE_NAME, r"\\.\pipe\sp_remote_control");
+        assert_eq!(
+            super::DEFAULT_CHANNEL_DELIVERY_GRACE,
+            Duration::from_millis(75)
+        );
+        assert!(super::DEFAULT_CHANNEL_DELIVERY_GRACE < super::DEFAULT_CLEANUP_TIMEOUT);
         let secret_pipe = r"\\.\pipe\sp_remote_control_secret_user_clip.wav";
         let _ = secret_pipe;
         let samples = [

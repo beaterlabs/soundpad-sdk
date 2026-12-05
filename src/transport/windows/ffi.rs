@@ -16,13 +16,15 @@ use core::ffi::c_void;
 use core::mem::{self, ManuallyDrop};
 use core::ptr::{self, NonNull};
 #[cfg(test)]
-use core::sync::atomic::{AtomicUsize, Ordering};
+use core::sync::atomic::AtomicUsize;
+use core::sync::atomic::{AtomicBool, Ordering};
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, IntoRawHandle, OwnedHandle};
 use std::sync::Arc;
+use std::time::Instant;
 
 use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_ACCESS_DENIED, ERROR_BAD_PIPE, ERROR_BROKEN_PIPE, ERROR_FILE_NOT_FOUND,
+    ERROR_ACCESS_DENIED, ERROR_BAD_PIPE, ERROR_BROKEN_PIPE, ERROR_FILE_NOT_FOUND,
     ERROR_IO_INCOMPLETE, ERROR_IO_PENDING, ERROR_MORE_DATA, ERROR_NO_DATA, ERROR_NOT_FOUND,
     ERROR_OPERATION_ABORTED, ERROR_PIPE_BUSY, ERROR_PIPE_NOT_CONNECTED, GENERIC_READ,
     GENERIC_WRITE, GetLastError, HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0, WAIT_TIMEOUT,
@@ -60,6 +62,16 @@ pub(super) enum NativeOpState {
     /// Settlement could not be verified; native storage and handle MUST NOT be
     /// freed or reused and the owning coordinator is permanently poisoned.
     CompletionUncertain,
+}
+
+/// Enforces in both debug and release builds that Win32 wait timeouts stay
+/// strictly finite (`1..=u32::MAX - 1`), never passing `0` or `INFINITE`.
+pub(super) fn validate_finite_timeout_ms(timeout_ms: u32) -> Result<u32, u32> {
+    if (1..u32::MAX).contains(&timeout_ms) {
+        Ok(timeout_ms)
+    } else {
+        Err(87)
+    }
 }
 
 /// Safe wrapper over a Win32 manual-reset event (`OwnedHandle`), shared solely
@@ -124,10 +136,12 @@ impl ManualResetEvent {
 
     /// Waits boundedly `[1..=MAX_WIN32_FINITE_TIMEOUT_MS]` for this event to signal.
     pub(super) fn wait_bounded(&self, timeout_ms: u32) -> WaitOutcome {
-        debug_assert!((1..u32::MAX).contains(&timeout_ms));
+        let Ok(bounded_ms) = validate_finite_timeout_ms(timeout_ms) else {
+            return WaitOutcome::Failed(87);
+        };
         let raw = self.handle.as_raw_handle() as HANDLE;
-        // SAFETY: `raw` is owned by `&self` and `timeout_ms` is finite (`< INFINITE`).
-        let wait = unsafe { WaitForSingleObject(raw, timeout_ms) };
+        // SAFETY: `raw` is owned by `&self` and `bounded_ms` is finite (`1..u32::MAX`).
+        let wait = unsafe { WaitForSingleObject(raw, bounded_ms) };
         if wait == WAIT_OBJECT_0 {
             WaitOutcome::Signaled
         } else if wait == WAIT_TIMEOUT {
@@ -174,19 +188,24 @@ pub(super) struct PipeHandle {
 }
 
 impl PipeHandle {
-    pub(super) fn open(wide_name: &[u16], qos: SecurityQosMode) -> Result<Self, OpenPipeError> {
-        debug_assert!(wide_name.last() == Some(&0));
+    pub(super) fn open(
+        wide_name: &WidePipeName,
+        qos: SecurityQosMode,
+    ) -> Result<Self, OpenPipeError> {
+        let Ok(name_ptr) = wide_name.as_validated_c_ptr() else {
+            return Err(OpenPipeError::Other(87));
+        };
         let qos_flag = match qos {
             SecurityQosMode::Identification => SECURITY_IDENTIFICATION,
             SecurityQosMode::Anonymous => SECURITY_ANONYMOUS,
         };
         let flags = FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | qos_flag;
-        // SAFETY: `wide_name` is a NUL-terminated UTF-16 slice valid for the
-        // duration of `CreateFileW`, `lpsecurityattributes` is null, and
-        // `htemplatefile` is null (`0 as HANDLE`).
+        // SAFETY: `name_ptr` is release-verified non-empty, interior-NUL-free,
+        // and NUL-terminated UTF-16 backed by `&WidePipeName`; `lpsecurityattributes`
+        // and `htemplatefile` are null.
         let raw = unsafe {
             CreateFileW(
-                wide_name.as_ptr(),
+                name_ptr,
                 GENERIC_READ | GENERIC_WRITE,
                 0,
                 ptr::null(),
@@ -300,20 +319,64 @@ impl PipeHandle {
 pub(super) enum WidePipeNameError {
     Empty,
     EmbeddedNul,
+    MissingNulTerminator,
 }
 
-/// Encodes a local pipe path into NUL-terminated UTF-16 while rejecting empty
-/// strings and embedded NULs distinctly.
-pub(super) fn encode_wide_pipe_name(pipe_name: &str) -> Result<Vec<u16>, WidePipeNameError> {
-    if pipe_name.is_empty() {
+/// Validates unconditionally at runtime that a UTF-16 slice contains at least one
+/// non-NUL code unit, ends cleanly with a single trailing NUL, and contains zero
+/// embedded NUL code units prior to the terminator.
+pub(super) fn validate_nul_terminated_utf16(
+    units: &[u16],
+) -> Result<*const u16, WidePipeNameError> {
+    if units.is_empty() || (units.len() == 1 && units[0] == 0) {
         return Err(WidePipeNameError::Empty);
     }
-    if pipe_name.contains('\0') {
+    let Some((&last, prefix)) = units.split_last() else {
+        return Err(WidePipeNameError::Empty);
+    };
+    if last != 0 {
+        return Err(WidePipeNameError::MissingNulTerminator);
+    }
+    if prefix.contains(&0) {
         return Err(WidePipeNameError::EmbeddedNul);
     }
-    let mut wide: Vec<u16> = std::ffi::OsStr::new(pipe_name).encode_wide().collect();
-    wide.push(0);
-    Ok(wide)
+    Ok(units.as_ptr())
+}
+
+/// Release-enforced NUL-terminated UTF-16 local endpoint / pipe string.
+///
+/// The wrapped buffer cannot be constructed empty, unterminated, or with
+/// interior NULs, guaranteeing every pointer passed into `CreateFileW`,
+/// `WaitNamedPipeW`, or `CreateNamedPipeW` satisfies Win32 C-string invariants in
+/// both debug and release builds.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(super) struct WidePipeName {
+    units: Vec<u16>,
+}
+
+impl WidePipeName {
+    /// Encodes a local pipe path into a verified NUL-terminated UTF-16 buffer.
+    pub(super) fn from_str(pipe_name: &str) -> Result<Self, WidePipeNameError> {
+        if pipe_name.is_empty() {
+            return Err(WidePipeNameError::Empty);
+        }
+        if pipe_name.contains('\0') {
+            return Err(WidePipeNameError::EmbeddedNul);
+        }
+        let mut wide: Vec<u16> = std::ffi::OsStr::new(pipe_name).encode_wide().collect();
+        wide.push(0);
+        Self::from_utf16_with_nul(wide)
+    }
+
+    /// Validates an already-encoded UTF-16 buffer unconditionally in debug & release.
+    pub(super) fn from_utf16_with_nul(units: Vec<u16>) -> Result<Self, WidePipeNameError> {
+        validate_nul_terminated_utf16(&units)?;
+        Ok(Self { units })
+    }
+
+    pub(super) fn as_validated_c_ptr(&self) -> Result<*const u16, WidePipeNameError> {
+        validate_nul_terminated_utf16(&self.units)
+    }
 }
 
 pub(super) fn is_pipe_type_message(pipe_flags: u32) -> bool {
@@ -326,12 +389,15 @@ pub(super) fn is_pipe_readmode_message(state_flags: u32) -> bool {
 }
 
 /// Invokes `WaitNamedPipeW` with a strictly positive finite timeout (`1..=u32::MAX - 1`).
-pub(super) fn wait_named_pipe(wide_name: &[u16], timeout_ms: u32) -> Result<(), u32> {
-    debug_assert!(wide_name.last() == Some(&0));
-    debug_assert!((1..u32::MAX).contains(&timeout_ms));
-    // SAFETY: `wide_name` is valid NUL-terminated UTF-16 and `timeout_ms` is in
-    // `1..=MAX_WIN32_FINITE_TIMEOUT_MS` (neither `NMPWAIT_USE_DEFAULT_WAIT` nor `NMPWAIT_WAIT_FOREVER`).
-    let ok = unsafe { WaitNamedPipeW(wide_name.as_ptr(), timeout_ms) };
+pub(super) fn wait_named_pipe(wide_name: &WidePipeName, timeout_ms: u32) -> Result<(), u32> {
+    let Ok(name_ptr) = wide_name.as_validated_c_ptr() else {
+        return Err(87);
+    };
+    let bounded_ms = validate_finite_timeout_ms(timeout_ms)?;
+    // SAFETY: `name_ptr` is release-verified NUL-terminated UTF-16 backed by `wide_name`
+    // and `bounded_ms` is verified in `1..=MAX_WIN32_FINITE_TIMEOUT_MS` (neither
+    // `NMPWAIT_USE_DEFAULT_WAIT` nor `NMPWAIT_WAIT_FOREVER`).
+    let ok = unsafe { WaitNamedPipeW(name_ptr, bounded_ms) };
     if ok == 0 {
         // SAFETY: `GetLastError` immediately follows failed `WaitNamedPipeW`.
         return Err(unsafe { GetLastError() });
@@ -351,12 +417,12 @@ impl RawWriteBuffer {
     fn from_vec(vec: Vec<u8>) -> Result<Self, ()> {
         let len = vec.len();
         let capacity = vec.capacity();
-        if u32::try_from(len).is_err() {
+        if len == 0 || u32::try_from(len).is_err() {
             return Err(());
         }
         let mut manual = ManuallyDrop::new(vec);
         let raw = manual.as_mut_ptr();
-        let ptr = NonNull::new(raw).ok_or(())?;
+        let ptr = NonNull::new(raw).expect("non-empty Vec buffer pointer is non-null");
         Ok(Self { ptr, len, capacity })
     }
 
@@ -375,19 +441,30 @@ impl RawWriteBuffer {
 }
 
 /// Raw read DMA buffer allocated once per connection generation via `Box::into_raw`
-/// so struct moves never retag or invalidate raw pointer provenance.
+/// storing the exact `NonNull<[u8]>` provenance so struct moves never retag or
+/// synthesize slice fat pointers.
 struct RawReadBuffer {
-    ptr: NonNull<u8>,
+    ptr: NonNull<[u8]>,
     len: usize,
 }
 
 impl RawReadBuffer {
-    fn new(chunk_bytes: usize) -> Self {
-        let slice = vec![0u8; chunk_bytes].into_boxed_slice();
+    fn try_new(chunk_bytes: usize) -> Result<Self, ()> {
+        if chunk_bytes == 0 || chunk_bytes > 65_536 || u32::try_from(chunk_bytes).is_err() {
+            return Err(());
+        }
+        let mut buf = Vec::new();
+        buf.try_reserve_exact(chunk_bytes).map_err(|_| ())?;
+        buf.resize(chunk_bytes, 0);
+        let slice = buf.into_boxed_slice();
         let len = slice.len();
-        let raw = Box::into_raw(slice) as *mut u8;
-        let ptr = NonNull::new(raw).expect("non-empty boxed slice allocation is non-null");
-        Self { ptr, len }
+        let raw: *mut [u8] = Box::into_raw(slice);
+        let ptr = NonNull::new(raw).ok_or(())?;
+        Ok(Self { ptr, len })
+    }
+
+    fn data_ptr(&self) -> *mut u8 {
+        self.ptr.as_ptr().cast::<u8>()
     }
 
     fn len(&self) -> usize {
@@ -396,10 +473,10 @@ impl RawReadBuffer {
 
     unsafe fn reclaim_and_drop(self) {
         // SAFETY: Caller guarantees no pending Win32 IRP holds `self.ptr` and no
-        // Rust slices borrow `self.ptr`. Reconstructs the exact boxed slice `[u8]`.
+        // Rust slices borrow `self.ptr`. Reclaims the exact `Box<[u8]>` pointer
+        // produced by `Box::into_raw`.
         unsafe {
-            let slice_ptr = ptr::slice_from_raw_parts_mut(self.ptr.as_ptr(), self.len);
-            drop(Box::from_raw(slice_ptr));
+            drop(Box::from_raw(self.ptr.as_ptr()));
         }
     }
 }
@@ -410,6 +487,8 @@ pub(super) enum ReadStep {
     MoreData(usize),
     Pending,
     Aborted,
+    CancelledBeforeSubmit,
+    DeadlineBeforeSubmit,
     BrokenOrDisconnected(u32),
     InvalidByteCount,
     Uncertain(u32),
@@ -421,6 +500,8 @@ pub(super) enum WriteStep {
     Complete(usize),
     Pending,
     Aborted,
+    CancelledBeforeSubmit,
+    DeadlineBeforeSubmit,
     RequestLengthInvalid,
     BrokenOrDisconnected(u32),
     InvalidByteCount,
@@ -454,19 +535,24 @@ pub(super) struct NativeIoSession {
     #[cfg(test)]
     write_call_counter: Option<Arc<AtomicUsize>>,
     #[cfg(test)]
+    post_prepare_write_hook: Option<Arc<dyn Fn() + Send + Sync>>,
+    #[cfg(test)]
+    post_prepare_read_hook: Option<Arc<dyn Fn() + Send + Sync>>,
+    #[cfg(test)]
     test_force_uncertain_settlement: bool,
     #[cfg(test)]
     test_force_wait_failed: bool,
 }
 
 impl NativeIoSession {
-    pub(super) fn new(
+    pub(super) fn try_new(
         pipe: PipeHandle,
         io_event: ManualResetEvent,
         ctrl_event: Arc<ManualResetEvent>,
         read_chunk_bytes: usize,
         #[cfg(test)] write_call_counter: Option<Arc<AtomicUsize>>,
-    ) -> Self {
+    ) -> Result<Self, ()> {
+        let read_dma = RawReadBuffer::try_new(read_chunk_bytes)?;
         let ov_box = Box::new(OVERLAPPED {
             Internal: 0,
             InternalHigh: 0,
@@ -477,23 +563,36 @@ impl NativeIoSession {
             hEvent: io_event.as_handle(),
         });
         let overlapped_ptr = NonNull::new(Box::into_raw(ov_box));
-        let read_dma = Some(RawReadBuffer::new(read_chunk_bytes));
-        Self {
+        Ok(Self {
             pipe: Some(pipe),
             io_event: Some(io_event),
             ctrl_event,
             overlapped_ptr,
-            read_dma,
+            read_dma: Some(read_dma),
             active_write: None,
             op_state: NativeOpState::NotSubmitted,
             settled_cleanly: true,
             #[cfg(test)]
             write_call_counter,
             #[cfg(test)]
+            post_prepare_write_hook: None,
+            #[cfg(test)]
+            post_prepare_read_hook: None,
+            #[cfg(test)]
             test_force_uncertain_settlement: false,
             #[cfg(test)]
             test_force_wait_failed: false,
-        }
+        })
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_test_post_prepare_hooks(
+        &mut self,
+        write_hook: Option<Arc<dyn Fn() + Send + Sync>>,
+        read_hook: Option<Arc<dyn Fn() + Send + Sync>>,
+    ) {
+        self.post_prepare_write_hook = write_hook;
+        self.post_prepare_read_hook = read_hook;
     }
 
     #[cfg(test)]
@@ -538,8 +637,15 @@ impl NativeIoSession {
         Ok((pipe_raw, ov_ptr))
     }
 
-    /// Submits one complete encoded request `Vec<u8>` without copying or reallocating.
-    pub(super) fn start_write(&mut self, request: Vec<u8>) -> WriteStep {
+    /// Submits one complete encoded request `Vec<u8>` without copying or reallocating,
+    /// checking cancellation & deadline immediately after native preparation (`ResetEvent`
+    /// + `OVERLAPPED`) prior to arming `PotentiallySubmitted` and invoking `WriteFile`.
+    pub(super) fn start_write(
+        &mut self,
+        request: Vec<u8>,
+        canceled_flag: &AtomicBool,
+        deadline: Instant,
+    ) -> WriteStep {
         let len = request.len();
         let Ok(dword_len) = u32::try_from(len) else {
             return WriteStep::RequestLengthInvalid;
@@ -555,6 +661,24 @@ impl NativeIoSession {
                 return WriteStep::Failed(gle);
             }
         };
+
+        #[cfg(test)]
+        if let Some(hook) = &self.post_prepare_write_hook {
+            hook();
+        }
+
+        // Recheck cancellation and deadline AFTER `prepare_submission` right before
+        // arming `PotentiallySubmitted` and entering `WriteFile`.
+        if canceled_flag.load(Ordering::Acquire) || self.ctrl_event.is_signaled().unwrap_or(false) {
+            // SAFETY: Still in `NotSubmitted`; `WriteFile` was never entered.
+            unsafe { raw_write.reclaim_and_drop() };
+            return WriteStep::CancelledBeforeSubmit;
+        }
+        if Instant::now() >= deadline {
+            // SAFETY: Still in `NotSubmitted`; `WriteFile` was never entered.
+            unsafe { raw_write.reclaim_and_drop() };
+            return WriteStep::DeadlineBeforeSubmit;
+        }
 
         let buf_ptr = raw_write.ptr.as_ptr() as *const u8;
         self.active_write = Some(raw_write);
@@ -627,11 +751,13 @@ impl NativeIoSession {
         }
     }
 
-    /// Starts one overlapped `ReadFile` into the fixed-address DMA buffer.
-    pub(super) fn start_read(&mut self) -> ReadStep {
+    /// Starts one overlapped `ReadFile` into the fixed-address DMA buffer, checking
+    /// cancellation & deadline again immediately after `prepare_submission` right before
+    /// arming `PotentiallySubmitted`.
+    pub(super) fn start_read(&mut self, canceled_flag: &AtomicBool, deadline: Instant) -> ReadStep {
         let (buf_ptr, dma_len) = {
             let dma = self.read_dma.as_ref().expect("live read_dma");
-            (dma.ptr.as_ptr(), dma.len())
+            (dma.data_ptr(), dma.len())
         };
         let Ok(dword_len) = u32::try_from(dma_len) else {
             return ReadStep::InvalidByteCount;
@@ -640,6 +766,18 @@ impl NativeIoSession {
             Ok(pair) => pair,
             Err(gle) => return ReadStep::Failed(gle),
         };
+
+        #[cfg(test)]
+        if let Some(hook) = &self.post_prepare_read_hook {
+            hook();
+        }
+
+        if canceled_flag.load(Ordering::Acquire) || self.ctrl_event.is_signaled().unwrap_or(false) {
+            return ReadStep::CancelledBeforeSubmit;
+        }
+        if Instant::now() >= deadline {
+            return ReadStep::DeadlineBeforeSubmit;
+        }
 
         // CRITICAL INVARIANT: Arm `PotentiallySubmitted` right before `ReadFile`
         // with `lpNumberOfBytesRead = NULL` per Microsoft overlapped I/O rules.
@@ -695,14 +833,16 @@ impl NativeIoSession {
         if self.test_force_wait_failed {
             return DualWaitOutcome::Failed(6);
         }
-        debug_assert!((1..u32::MAX).contains(&timeout_ms));
+        let Ok(bounded_ms) = validate_finite_timeout_ms(timeout_ms) else {
+            return DualWaitOutcome::Failed(87);
+        };
         let handles = [
             self.io_event.as_ref().expect("live io_event").as_handle(),
             self.ctrl_event.as_handle(),
         ];
-        // SAFETY: Both event handles remain valid for `&self` and `timeout_ms` is
-        // strictly `< INFINITE` with `bWaitAll = FALSE`.
-        let wait = unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, timeout_ms) };
+        // SAFETY: Both event handles remain valid for `&self` and `bounded_ms` is
+        // verified in `1..u32::MAX` (`< INFINITE`) with `bWaitAll = FALSE`.
+        let wait = unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, bounded_ms) };
         if wait == WAIT_OBJECT_0 {
             DualWaitOutcome::IoReady
         } else if wait == WAIT_OBJECT_0 + 1 {
@@ -743,10 +883,12 @@ impl NativeIoSession {
         // remain live across both `CancelIoEx` and blocking `GetOverlappedResult`.
         let cancel_ok = unsafe { CancelIoEx(pipe_raw, ov_ptr) };
         if cancel_ok == 0 {
-            // Capture immediate `GetLastError`; ignore only `ERROR_NOT_FOUND`
-            // (already raced or missing IRP) and still drain below via `bWait = TRUE`.
+            // Capture immediate `GetLastError`; even when `ERROR_NOT_FOUND` indicates
+            // the IRP already raced to completion or vanished, unconditional
+            // `query_overlapped_internal(true, max_len)` below verifies kernel settlement.
             // SAFETY: `GetLastError` immediately follows failed `CancelIoEx`.
-            let _gle = unsafe { GetLastError() };
+            let gle = unsafe { GetLastError() };
+            let _raced_or_not_found = gle == ERROR_NOT_FOUND;
         }
 
         self.query_overlapped_internal(true, max_len)
@@ -839,7 +981,7 @@ impl NativeIoSession {
         assert!(len <= dma.len());
         // SAFETY: `op_state == TerminallyCompleted` proves Windows finished touching
         // `dma.ptr`, `len <= dma.len()`, and `&[u8]` is scoped solely inside `f`.
-        let slice = unsafe { core::slice::from_raw_parts(dma.ptr.as_ptr(), len) };
+        let slice = unsafe { core::slice::from_raw_parts(dma.data_ptr(), len) };
         f(slice)
     }
 
@@ -928,13 +1070,82 @@ pub(super) fn is_broken_pipe_error(gle: u32) -> bool {
     gle == ERROR_BROKEN_PIPE
 }
 
-#[allow(dead_code)]
-fn _close_handle_raw(h: HANDLE) {
-    // SAFETY: Internal sanity helper signature anchor for `CloseHandle`.
-    unsafe {
-        let _ = CloseHandle(h);
+#[cfg(test)]
+mod tests {
+    use super::{
+        PipeHandle, RawReadBuffer, RawWriteBuffer, WidePipeName, WidePipeNameError,
+        validate_finite_timeout_ms, validate_nul_terminated_utf16, wait_named_pipe,
+    };
+    use crate::transport::policy::SecurityQosMode;
+
+    #[test]
+    fn wide_pipe_name_and_ffi_preconditions_reject_invalid_inputs_without_win32_calls() {
+        assert_eq!(WidePipeName::from_str(""), Err(WidePipeNameError::Empty));
+        assert_eq!(
+            WidePipeName::from_str("bad\0pipe"),
+            Err(WidePipeNameError::EmbeddedNul)
+        );
+        assert_eq!(
+            WidePipeName::from_utf16_with_nul(Vec::new()),
+            Err(WidePipeNameError::Empty)
+        );
+        assert_eq!(
+            WidePipeName::from_utf16_with_nul(vec![0]),
+            Err(WidePipeNameError::Empty)
+        );
+        assert_eq!(
+            WidePipeName::from_utf16_with_nul(vec![b'a' as u16, b'b' as u16]),
+            Err(WidePipeNameError::MissingNulTerminator)
+        );
+        assert_eq!(
+            WidePipeName::from_utf16_with_nul(vec![b'a' as u16, 0, b'b' as u16, 0]),
+            Err(WidePipeNameError::EmbeddedNul)
+        );
+        assert_eq!(
+            validate_nul_terminated_utf16(&[]),
+            Err(WidePipeNameError::Empty)
+        );
+        assert_eq!(
+            validate_nul_terminated_utf16(&[0]),
+            Err(WidePipeNameError::Empty)
+        );
+        assert_eq!(
+            validate_nul_terminated_utf16(&[b'x' as u16]),
+            Err(WidePipeNameError::MissingNulTerminator)
+        );
+        assert_eq!(
+            validate_nul_terminated_utf16(&[b'x' as u16, 0, b'y' as u16, 0]),
+            Err(WidePipeNameError::EmbeddedNul)
+        );
+
+        let malformed = WidePipeName {
+            units: vec![b'x' as u16],
+        };
+        assert_eq!(wait_named_pipe(&malformed, 10), Err(87));
+        assert!(matches!(
+            PipeHandle::open(&malformed, SecurityQosMode::Identification),
+            Err(super::OpenPipeError::Other(87))
+        ));
+
+        let valid = WidePipeName::from_str(r"\\.\pipe\sp_remote_control").unwrap();
+        assert!(valid.as_validated_c_ptr().is_ok());
+        assert_eq!(wait_named_pipe(&valid, 0), Err(87));
+        assert_eq!(wait_named_pipe(&valid, u32::MAX), Err(87));
+        assert_eq!(validate_finite_timeout_ms(0), Err(87));
+        assert_eq!(validate_finite_timeout_ms(u32::MAX), Err(87));
+        assert_eq!(validate_finite_timeout_ms(1), Ok(1));
+
+        assert!(RawReadBuffer::try_new(0).is_err());
+        assert!(RawReadBuffer::try_new(65_537).is_err());
+        let rb = RawReadBuffer::try_new(64).unwrap();
+        assert_eq!(rb.len(), 64);
+        // SAFETY: `rb` was never handed to Win32 I/O.
+        unsafe { rb.reclaim_and_drop() };
+
+        assert!(RawWriteBuffer::from_vec(Vec::new()).is_err());
+        let wb = RawWriteBuffer::from_vec(vec![b'I', b's', b'A']).unwrap();
+        assert_eq!(wb.len, 3);
+        // SAFETY: `wb` was never handed to Win32 I/O.
+        unsafe { wb.reclaim_and_drop() };
     }
 }
-
-#[allow(dead_code)]
-const _ERR_NOT_FOUND_ANCHOR: u32 = ERROR_NOT_FOUND;

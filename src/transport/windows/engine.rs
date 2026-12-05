@@ -19,12 +19,12 @@ use crate::protocol::encode::encode_command;
 use crate::protocol::response::parse_response_with_control;
 use crate::protocol::xml::FnControl;
 use crate::transport::policy::{
-    DEFAULT_PIPE_NAME, ExchangeMemoryMetrics, ExchangeResult, PipeObservedInfo,
-    ResponseAccumulator, TransportConfig, checked_deadline, deadline_to_win32_ms,
+    DEFAULT_CHANNEL_DELIVERY_GRACE, DEFAULT_PIPE_NAME, ExchangeMemoryMetrics, ExchangeResult,
+    PipeObservedInfo, ResponseAccumulator, TransportConfig, checked_deadline, deadline_to_win32_ms,
 };
 use crate::transport::windows::ffi::{
     DualWaitOutcome, ManualResetEvent, NativeIoSession, OpenPipeError, OverlappedCompletion,
-    PipeHandle, ReadStep, WaitOutcome, WidePipeNameError, WriteStep, encode_wide_pipe_name,
+    PipeHandle, ReadStep, WaitOutcome, WidePipeName, WidePipeNameError, WriteStep,
     is_broken_pipe_error, is_file_not_found_error, is_pipe_readmode_message,
     is_pipe_termination_error, is_pipe_type_message, wait_named_pipe,
 };
@@ -38,6 +38,9 @@ pub(super) type TestChunkHook = (SyncSender<usize>, Arc<std::sync::Mutex<mpsc::R
 pub(super) type TestPauseHook = (SyncSender<()>, Arc<std::sync::Mutex<mpsc::Receiver<()>>>);
 
 #[cfg(test)]
+pub(super) type TestBoundaryHook = Arc<dyn Fn(&GenerationCancelToken) + Send + Sync>;
+
+#[cfg(test)]
 #[derive(Clone, Default)]
 pub(super) struct TestOwnerHooks {
     pub(super) force_fail_handshake: bool,
@@ -49,6 +52,9 @@ pub(super) struct TestOwnerHooks {
     pub(super) write_call_counter: Option<Arc<AtomicUsize>>,
     pub(super) on_more_data_chunk: Option<TestChunkHook>,
     pub(super) on_cancel_before_drain: Option<TestPauseHook>,
+    pub(super) on_after_prepare_before_write: Option<TestBoundaryHook>,
+    pub(super) on_after_prepare_before_read: Option<TestBoundaryHook>,
+    pub(super) on_after_parse_before_commit: Option<TestBoundaryHook>,
 }
 
 #[cfg(not(test))]
@@ -82,10 +88,27 @@ impl PipeConnection {
     #[allow(dead_code)]
     pub(crate) fn connect_default(config: TransportConfig) -> Result<Self, TransportError> {
         let coordinator = RetirementCoordinator::new();
-        Self::connect_with_coordinator(DEFAULT_PIPE_NAME, config, &coordinator)
+        Self::connect_with_coordinator(config, &coordinator)
     }
 
+    /// Connects strictly to the documented fixed local Soundpad named-pipe
+    /// endpoint (`DEFAULT_PIPE_NAME`) using a shared `RetirementCoordinator`.
+    /// Arbitrary test pipe endpoints are intentionally excluded from non-test builds.
     pub(crate) fn connect_with_coordinator(
+        config: TransportConfig,
+        coordinator: &Arc<RetirementCoordinator>,
+    ) -> Result<Self, TransportError> {
+        Self::connect_internal(
+            DEFAULT_PIPE_NAME,
+            config,
+            coordinator,
+            None,
+            TestOwnerHooks::default(),
+        )
+    }
+
+    #[cfg(test)]
+    pub(super) fn connect_to_test_pipe(
         pipe_name: &str,
         config: TransportConfig,
         coordinator: &Arc<RetirementCoordinator>,
@@ -118,18 +141,20 @@ impl PipeConnection {
         hooks: TestOwnerHooks,
     ) -> Result<Self, TransportError> {
         let config = config.validate()?;
-        let wide_name = encode_wide_pipe_name(pipe_name).map_err(|err| {
+        let wide_name = WidePipeName::from_str(pipe_name).map_err(|err| {
             TransportError::InvalidInput(match err {
                 WidePipeNameError::Empty => InputError::InvalidArgument {
                     kind: InputArgumentKind::EmptyValue,
                     command: "connect",
                     parameter: "pipe_name",
                 },
-                WidePipeNameError::EmbeddedNul => InputError::UnsupportedRepresentation {
-                    kind: UnsupportedInputKind::EmbeddedNul,
-                    command: "connect",
-                    parameter: "pipe_name",
-                },
+                WidePipeNameError::EmbeddedNul | WidePipeNameError::MissingNulTerminator => {
+                    InputError::UnsupportedRepresentation {
+                        kind: UnsupportedInputKind::EmbeddedNul,
+                        command: "connect",
+                        parameter: "pipe_name",
+                    }
+                }
             })
         })?;
 
@@ -193,10 +218,11 @@ impl PipeConnection {
         };
 
         // Owner thread strictly enforces `connect_deadline`; give caller a small
-        // channel-delivery grace past `connect_deadline` so owner's `Busy` /
-        // `Timeout` classification isn't preempted on exact deadline boundaries.
+        // channel-delivery grace (`DEFAULT_CHANNEL_DELIVERY_GRACE`) distinct from
+        // `connect_timeout` and `cleanup_timeout` so owner's `Busy`/`Timeout` reply
+        // isn't preempted on exact deadline boundaries.
         let caller_startup_deadline = connect_deadline
-            .checked_add(Duration::from_millis(75))
+            .checked_add(DEFAULT_CHANNEL_DELIVERY_GRACE)
             .unwrap_or(connect_deadline);
         let startup_res = loop {
             if external_cancel.is_some_and(GenerationCancelToken::is_canceled) {
@@ -397,10 +423,11 @@ impl PipeConnection {
             });
         }
 
-        // Wait boundedly for the owner thread to complete (owner itself drives deadline + cancel).
-        // Add tiny scheduling grace strictly for channel delivery after owner hits deadline.
-        let wait_grace = self.config.cleanup_timeout;
-        let caller_deadline = deadline.checked_add(wait_grace).unwrap_or(deadline);
+        // Wait boundedly for the owner thread to complete (owner drives `deadline` + `cancel`).
+        // Keep `request_timeout`, `DEFAULT_CHANNEL_DELIVERY_GRACE`, and `cleanup_timeout` strictly distinct.
+        let caller_deadline = deadline
+            .checked_add(DEFAULT_CHANNEL_DELIVERY_GRACE)
+            .unwrap_or(deadline);
         let result = loop {
             let now = Instant::now();
             if now >= caller_deadline {
@@ -532,7 +559,7 @@ impl Drop for OwnerLifecycle {
 #[allow(clippy::too_many_arguments)]
 fn owner_thread_entry(
     reservation: PreSpawnReservation,
-    wide_name: Vec<u16>,
+    wide_name: WidePipeName,
     config: TransportConfig,
     cancel_token: GenerationCancelToken,
     connect_deadline: Instant,
@@ -573,24 +600,62 @@ fn owner_thread_entry(
     };
 
     #[cfg(test)]
-    let mut session = NativeIoSession::new(
+    let write_counter = hooks.write_call_counter.clone();
+    #[cfg(test)]
+    let session_res = NativeIoSession::try_new(
         pipe,
         io_event,
         cancel_token.ctrl_event_arc(),
         config.read_chunk_bytes,
-        hooks.write_call_counter.clone(),
+        write_counter,
     );
     #[cfg(not(test))]
-    let session = NativeIoSession::new(
+    let session_res = NativeIoSession::try_new(
         pipe,
         io_event,
         cancel_token.ctrl_event_arc(),
         config.read_chunk_bytes,
     );
     #[cfg(test)]
-    session.set_test_force_uncertain_settlement(hooks.force_uncertain_settlement);
+    let mut session = match session_res {
+        Ok(sess) => sess,
+        Err(()) => {
+            let _ = startup_tx.send(Err(TransportError::Framing {
+                stage: TransportStage::PipeSetup,
+                kind: FramingFailureKind::AllocationFailed,
+                win32_code: None,
+                certainty: DeliveryCertainty::NotSent,
+            }));
+            return;
+        }
+    };
+    #[cfg(not(test))]
+    let session = match session_res {
+        Ok(sess) => sess,
+        Err(()) => {
+            let _ = startup_tx.send(Err(TransportError::Framing {
+                stage: TransportStage::PipeSetup,
+                kind: FramingFailureKind::AllocationFailed,
+                win32_code: None,
+                certainty: DeliveryCertainty::NotSent,
+            }));
+            return;
+        }
+    };
     #[cfg(test)]
-    session.set_test_force_wait_failed(hooks.force_wait_failed);
+    {
+        session.set_test_force_uncertain_settlement(hooks.force_uncertain_settlement);
+        session.set_test_force_wait_failed(hooks.force_wait_failed);
+        let write_hook = hooks.on_after_prepare_before_write.clone().map(|h| {
+            let tok = cancel_token.clone();
+            Arc::new(move || h(&tok)) as Arc<dyn Fn() + Send + Sync>
+        });
+        let read_hook = hooks.on_after_prepare_before_read.clone().map(|h| {
+            let tok = cancel_token.clone();
+            Arc::new(move || h(&tok)) as Arc<dyn Fn() + Send + Sync>
+        });
+        session.set_test_post_prepare_hooks(write_hook, read_hook);
+    }
 
     lifecycle.attach_session(session);
 
@@ -634,7 +699,7 @@ fn owner_thread_entry(
 }
 
 fn connect_and_configure_pipe(
-    wide_name: &[u16],
+    wide_name: &WidePipeName,
     config: TransportConfig,
     cancel_token: &GenerationCancelToken,
     connect_deadline: Instant,
@@ -919,7 +984,7 @@ fn run_single_exchange(
     }
 
     // Step 3: Single native WriteFile submission
-    match session.start_write(request_bytes) {
+    match session.start_write(request_bytes, cancel_token.canceled_flag(), deadline) {
         WriteStep::Complete(n) => {
             if n != request_len {
                 return Err(TransportError::Framing {
@@ -929,6 +994,18 @@ fn run_single_exchange(
                     certainty: DeliveryCertainty::MayHaveExecuted,
                 });
             }
+        }
+        WriteStep::CancelledBeforeSubmit => {
+            return Err(TransportError::Cancelled {
+                stage: TransportStage::Write,
+                certainty: DeliveryCertainty::NotSent,
+            });
+        }
+        WriteStep::DeadlineBeforeSubmit => {
+            return Err(TransportError::DeadlineExceeded {
+                stage: TransportStage::Write,
+                certainty: DeliveryCertainty::NotSent,
+            });
         }
         WriteStep::RequestLengthInvalid => {
             return Err(TransportError::Framing {
@@ -1128,9 +1205,23 @@ fn run_single_exchange(
             });
         }
 
-        let chunk_outcome = match session.start_read() {
+        let chunk_outcome = match session.start_read(cancel_token.canceled_flag(), deadline) {
             ReadStep::Complete(n) => (n, true),
             ReadStep::MoreData(n) => (n, false),
+            ReadStep::CancelledBeforeSubmit => {
+                accum.release();
+                return Err(TransportError::Cancelled {
+                    stage: TransportStage::Read,
+                    certainty: DeliveryCertainty::MayHaveExecuted,
+                });
+            }
+            ReadStep::DeadlineBeforeSubmit => {
+                accum.release();
+                return Err(TransportError::DeadlineExceeded {
+                    stage: TransportStage::Read,
+                    certainty: DeliveryCertainty::MayHaveExecuted,
+                });
+            }
             ReadStep::BrokenOrDisconnected(gle) => {
                 accum.release();
                 return Err(broken_pipe_read_error(read_chunks, gle));
@@ -1325,10 +1416,30 @@ fn run_single_exchange(
             continue;
         }
 
-        // Complete message received cleanly! Parse cooperatively with both cancel
-        // and deadline checks, then release the accumulator buffer immediately.
+        // Complete message received cleanly! Recheck cancellation and deadline BEFORE
+        // parsing, during parsing across all response shapes, AND at the owner's
+        // success-commit boundary after parsing so expired/cancelled exchanges never
+        // report `Ok(ExchangeResult)`.
+        if cancel_token.is_canceled() || cancel_token.ctrl_event_signaled().unwrap_or(false) {
+            accum.release();
+            return Err(TransportError::Cancelled {
+                stage: TransportStage::Parse,
+                certainty: DeliveryCertainty::MayHaveExecuted,
+            });
+        }
+        if Instant::now() >= deadline {
+            accum.release();
+            return Err(TransportError::DeadlineExceeded {
+                stage: TransportStage::Parse,
+                certainty: DeliveryCertainty::MayHaveExecuted,
+            });
+        }
+
         let mut parse_ctrl = FnControl(|| {
-            if cancel_token.is_canceled() || Instant::now() >= deadline {
+            if cancel_token.is_canceled()
+                || cancel_token.ctrl_event_signaled().unwrap_or(false)
+                || Instant::now() >= deadline
+            {
                 ControlFlow::Break(())
             } else {
                 ControlFlow::Continue(())
@@ -1354,18 +1465,45 @@ fn run_single_exchange(
         let mut final_info = *base_info;
         final_info.read_chunks = read_chunks;
 
+        #[cfg(test)]
+        if let Some(hook) = &hooks.on_after_parse_before_commit {
+            hook(cancel_token);
+        }
+
         return match parsed_res {
-            Ok(parsed) => Ok(ExchangeResult {
-                command_id,
-                parsed,
-                metrics,
-                pipe_info: final_info,
-            }),
-            Err(error) => {
-                if matches!(error, crate::error::ProtocolError::DeadlineExceeded { .. })
-                    && cancel_token.is_canceled()
+            Ok(parsed) => {
+                if cancel_token.is_canceled() || cancel_token.ctrl_event_signaled().unwrap_or(false)
                 {
                     return Err(TransportError::Cancelled {
+                        stage: TransportStage::Parse,
+                        certainty: DeliveryCertainty::MayHaveExecuted,
+                    });
+                }
+                if Instant::now() >= deadline {
+                    return Err(TransportError::DeadlineExceeded {
+                        stage: TransportStage::Parse,
+                        certainty: DeliveryCertainty::MayHaveExecuted,
+                    });
+                }
+                Ok(ExchangeResult {
+                    command_id,
+                    parsed,
+                    metrics,
+                    pipe_info: final_info,
+                })
+            }
+            Err(error) => {
+                if cancel_token.is_canceled() || cancel_token.ctrl_event_signaled().unwrap_or(false)
+                {
+                    return Err(TransportError::Cancelled {
+                        stage: TransportStage::Parse,
+                        certainty: DeliveryCertainty::MayHaveExecuted,
+                    });
+                }
+                if matches!(error, crate::error::ProtocolError::DeadlineExceeded { .. })
+                    || Instant::now() >= deadline
+                {
+                    return Err(TransportError::DeadlineExceeded {
                         stage: TransportStage::Parse,
                         certainty: DeliveryCertainty::MayHaveExecuted,
                     });
@@ -1373,8 +1511,7 @@ fn run_single_exchange(
                 // Complete delimited response frame was malformed or application-rejected;
                 // distinguish cleanly from lost framing (`IncompleteMessage` / `ResponseTooLarge`).
                 let disposition = match &error {
-                    crate::error::ProtocolError::ResponseTooLarge { .. }
-                    | crate::error::ProtocolError::DeadlineExceeded { .. } => {
+                    crate::error::ProtocolError::ResponseTooLarge { .. } => {
                         FrameDisposition::InvalidateConnection
                     }
                     _ => FrameDisposition::CompleteFrame,
