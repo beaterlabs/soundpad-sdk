@@ -1783,11 +1783,17 @@ fn l48_worker_abort_during_lazy_reconnect_settles_trigger_once_not_sent() {
     mock.push_connect(ConnectStep::HoldIgnoringCancelThenOk(connect_barrier));
 
     rt.block_on(async {
-        let (client, worker, shared) =
-            Client::connect_for_abort_test(ClientConfig::default(), Arc::clone(&mock) as _)
-                .await
-                .unwrap();
-        let first = client.ping().await.unwrap_err();
+        let (client, worker, shared) = tokio::time::timeout(
+            Duration::from_secs(10),
+            Client::connect_for_abort_test(ClientConfig::default(), Arc::clone(&mock) as _),
+        )
+        .await
+        .expect("initial connection startup should settle")
+        .unwrap();
+        let first = tokio::time::timeout(Duration::from_secs(10), client.ping())
+            .await
+            .expect("first request should settle")
+            .unwrap_err();
         assert_eq!(*first.kind(), ErrorKind::ServerClosed);
         assert_eq!(
             first.delivery_certainty(),
@@ -1796,12 +1802,20 @@ fn l48_worker_abort_during_lazy_reconnect_settles_trigger_once_not_sent() {
 
         let trigger_client = client.clone();
         let trigger = tokio::spawn(async move { trigger_client.ping().await });
-        connect_controller.wait_reached().await;
+        tokio::time::timeout(Duration::from_secs(10), connect_controller.wait_reached())
+            .await
+            .expect("lazy reconnect should reach the held connect step");
         assert!(shared.accounting_snapshot().active_in_flight);
 
         worker.abort();
-        assert!(worker.await.unwrap_err().is_cancelled());
-        let trigger_err = trigger.await.unwrap().unwrap_err();
+        let worker_result = tokio::time::timeout(Duration::from_secs(10), worker)
+            .await
+            .expect("aborted worker should finish");
+        assert!(worker_result.unwrap_err().is_cancelled());
+        let trigger_result = tokio::time::timeout(Duration::from_secs(10), trigger)
+            .await
+            .expect("worker loss should settle the reconnect trigger");
+        let trigger_err = trigger_result.unwrap().unwrap_err();
         assert_eq!(*trigger_err.kind(), ErrorKind::WorkerLost);
         assert_eq!(trigger_err.delivery_certainty(), DeliveryCertainty::NotSent);
         assert_eq!(shared.lifecycle_status(), LifecycleStatus::WorkerLost);
