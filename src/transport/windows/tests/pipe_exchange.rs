@@ -627,8 +627,12 @@ fn t11_byte_mode_pipe_rejected_before_write_and_t13_unsolicited_peek_rejects() {
         message_mode: false,
         ..ServerPipeSpec::default()
     };
-    let srv_byte = spawn_fake_server("t11_byte", byte_spec, |s, cancel, _, _| {
-        let _ = s.accept_overlapped(cancel, 3000);
+    let srv_byte = spawn_fake_server("t11_byte", byte_spec, |s, cancel, stop, _| {
+        if s.accept_overlapped(cancel, 3000).unwrap_or(false) {
+            while !stop.load(Ordering::Acquire) {
+                let _ = cancel.wait_bounded(20);
+            }
+        }
     })
     .unwrap();
 
@@ -649,13 +653,16 @@ fn t11_byte_mode_pipe_rejected_before_write_and_t13_unsolicited_peek_rejects() {
     .unwrap();
     assert_eq!(write_calls.load(Ordering::Acquire), 0);
     assert_eq!(err.delivery_certainty(), DeliveryCertainty::NotSent);
-    assert!(matches!(
-        err,
-        TransportError::Unavailable {
-            kind: AvailabilityKind::UnsupportedPipeMode,
-            ..
-        }
-    ));
+    assert!(
+        matches!(
+            err,
+            TransportError::Unavailable {
+                kind: AvailabilityKind::UnsupportedPipeMode,
+                ..
+            }
+        ),
+        "expected UnsupportedPipeMode on PIPE_TYPE_BYTE endpoint, got {err:?}"
+    );
     srv_byte.stop_and_join();
 
     // T13: Server pushes unsolicited extra message before client's second write ->
@@ -1360,7 +1367,7 @@ fn t25_natural_completion_racing_cancellation_and_t26_complete_malformed_vs_lost
     let srv_race = spawn_fake_server(
         "t25_race",
         ServerPipeSpec::default(),
-        move |s, cancel, _, _| {
+        move |s, cancel, stop, _| {
             if !s.accept_overlapped(cancel, 3000).unwrap_or(false) {
                 return;
             }
@@ -1371,6 +1378,9 @@ fn t25_natural_completion_racing_cancellation_and_t26_complete_malformed_vs_lost
                 let _ = s.write_single_message(cancel, b"R-200", 3000);
                 s.flush();
                 let _ = resume_tx.send(());
+                while !stop.load(Ordering::Acquire) {
+                    let _ = cancel.wait_bounded(20);
+                }
             }
         },
     )
