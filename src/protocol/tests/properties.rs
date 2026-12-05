@@ -2,14 +2,14 @@ use std::path::Path;
 
 use proptest::prelude::*;
 
-use crate::error::ProtocolError;
+use crate::error::{InputError, ProtocolError};
 use crate::model::{
     CategoryFields, CategoryIndex, CategoryParent, CategoryPosition, CategorySelector,
     MillisecondOffset, OutputLines, RemovalMode, SeekPosition, SoundIndex, SoundRange, SoundRow,
     Volume,
 };
 use crate::protocol::command::{COMMAND_DESCRIPTORS, Command, CommandId};
-use crate::protocol::encode::{encode_command, preflight_encoded_len};
+use crate::protocol::encode::{encode_command, encode_command_into, preflight_encoded_len};
 use crate::protocol::limits::ProtocolLimits;
 use crate::protocol::response::parse_response;
 
@@ -81,10 +81,30 @@ proptest! {
             Command::SetVolume(Volume::new(vol).unwrap()),
         ];
 
+        let mut reusable = Vec::new();
         for cmd in &cmds {
             let expected_len = preflight_encoded_len(cmd, &limits).unwrap();
+            prop_assert!(expected_len <= limits.max_request_bytes);
+
             let encoded = encode_command(cmd, &limits).unwrap();
             prop_assert_eq!(expected_len, encoded.len());
+
+            reusable.clear();
+            let written = encode_command_into(cmd, &limits, &mut reusable).unwrap();
+            prop_assert_eq!(written, expected_len);
+            prop_assert_eq!(&reusable, &encoded);
+            prop_assert!(reusable.len() <= limits.max_request_bytes);
+
+            // Second encode without clearing must be rejected without mutating buffer
+            let second = encode_command_into(cmd, &limits, &mut reusable);
+            prop_assert_eq!(
+                second,
+                Err(InputError::OutputBufferNotEmpty {
+                    existing_bytes: expected_len,
+                    command: cmd.descriptor().wire_name,
+                })
+            );
+            prop_assert_eq!(&reusable, &encoded);
 
             let wire = std::str::from_utf8(&encoded).unwrap();
             prop_assert!(wire.starts_with(cmd.descriptor().wire_name));

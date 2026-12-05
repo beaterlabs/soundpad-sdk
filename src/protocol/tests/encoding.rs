@@ -7,13 +7,17 @@ use crate::model::{
     Volume,
 };
 use crate::protocol::command::{Command, CommandId};
-use crate::protocol::encode::{encode_command, encode_command_into, preflight_encoded_len};
+use crate::protocol::encode::{
+    encode_command, encode_command_into, preflight_encoded_len, test_encode_validated_into,
+};
 use crate::protocol::limits::ProtocolLimits;
 
 fn assert_wire(expected_id: CommandId, cmd: &Command<'_>, expected_wire: &str) {
     let limits = ProtocolLimits::default_provisional();
     assert_eq!(cmd.id(), expected_id);
     let preflight = preflight_encoded_len(cmd, &limits).expect("preflight must succeed");
+    assert!(preflight <= limits.max_request_bytes);
+
     let encoded = encode_command(cmd, &limits).expect("encode must succeed");
     assert_eq!(preflight, encoded.len(), "preflight length mismatch");
     assert_eq!(
@@ -21,11 +25,26 @@ fn assert_wire(expected_id: CommandId, cmd: &Command<'_>, expected_wire: &str) {
         expected_wire
     );
 
-    let mut reused = Vec::from(b"prefix:".as_slice());
-    let appended =
-        encode_command_into(cmd, &limits, &mut reused).expect("encode_into must succeed");
-    assert_eq!(appended, encoded.len());
-    assert_eq!(&reused[b"prefix:".len()..], encoded.as_slice());
+    let mut single_cmd_buf = Vec::new();
+    let written = encode_command_into(cmd, &limits, &mut single_cmd_buf)
+        .expect("encode_command_into must succeed on empty buffer");
+    assert_eq!(written, encoded.len());
+    assert_eq!(single_cmd_buf, encoded);
+
+    assert_eq!(
+        encode_command_into(cmd, &limits, &mut single_cmd_buf),
+        Err(InputError::OutputBufferNotEmpty {
+            existing_bytes: encoded.len(),
+            command: cmd.descriptor().wire_name,
+        })
+    );
+    assert_eq!(single_cmd_buf, encoded);
+
+    single_cmd_buf.clear();
+    let rewritten = encode_command_into(cmd, &limits, &mut single_cmd_buf)
+        .expect("encode_command_into must succeed on cleared reusable buffer");
+    assert_eq!(rewritten, encoded.len());
+    assert_eq!(single_cmd_buf, encoded);
 }
 
 #[test]
@@ -758,13 +777,24 @@ fn request_size_limit_boundaries_and_preflight_consistency() {
     assert_eq!(err_preflight, Err(expected));
     assert_eq!(err_encode, Err(expected));
 
-    // encode_command_into leaves existing buffer contents untouched on error
+    // encode_command_into rejects non-empty buffers without modifying existing contents
     let mut untouched = Vec::from(b"keep-me".as_slice());
+    assert_eq!(
+        encode_command_into(&Command::Search { term: &above }, &limits, &mut untouched),
+        Err(InputError::OutputBufferNotEmpty {
+            existing_bytes: 7,
+            command: "DoSearch",
+        })
+    );
+    assert_eq!(untouched, b"keep-me");
+
+    // Empty / cleared reusable buffers fail with RequestTooLarge and zero partial output
+    untouched.clear();
     assert_eq!(
         encode_command_into(&Command::Search { term: &above }, &limits, &mut untouched),
         Err(expected)
     );
-    assert_eq!(untouched, b"keep-me");
+    assert!(untouched.is_empty());
 }
 
 #[test]
@@ -843,4 +873,117 @@ fn additional_encoding_boundaries_and_dos_device_components() {
         ),
         Err(InputError::RequestTooLarge { .. })
     ));
+}
+
+#[test]
+fn encode_command_into_enforces_empty_buffer_reuse_budget_and_reservation_invariants() {
+    let limits = ProtocolLimits::default_provisional();
+
+    // 1. Empty destination succeeds and matches preflight length within budget
+    let mut buf = Vec::new();
+    let cmd_long = Command::Search {
+        term: "first search query with plenty of bytes",
+    };
+    let expected_long_len = preflight_encoded_len(&cmd_long, &limits).unwrap();
+    assert!(expected_long_len <= limits.max_request_bytes);
+    let written = encode_command_into(&cmd_long, &limits, &mut buf).unwrap();
+    assert_eq!(written, expected_long_len);
+    assert_eq!(buf.len(), expected_long_len);
+    assert_eq!(
+        buf,
+        b"DoSearch(\"first search query with plenty of bytes\")"
+    );
+
+    // 2 & 4. Consecutive encoding without clearing fails without appending a second command
+    let cmd_short = Command::ResetSearch;
+    assert_eq!(
+        encode_command_into(&cmd_short, &limits, &mut buf),
+        Err(InputError::OutputBufferNotEmpty {
+            existing_bytes: expected_long_len,
+            command: "DoResetSearch",
+        })
+    );
+    assert_eq!(
+        buf,
+        b"DoSearch(\"first search query with plenty of bytes\")"
+    );
+
+    // 2. Cleared reusable destination reuses allocated capacity and contains only the new command
+    let prior_cap = buf.capacity();
+    buf.clear();
+    let expected_short_len = preflight_encoded_len(&cmd_short, &limits).unwrap();
+    assert!(prior_cap >= expected_short_len);
+    let written_short = encode_command_into(&cmd_short, &limits, &mut buf).unwrap();
+    assert_eq!(written_short, expected_short_len);
+    assert_eq!(buf.capacity(), prior_cap);
+    assert_eq!(buf, b"DoResetSearch()");
+
+    // Growing capacity after clear still writes only the new command
+    let mut grow_buf = Vec::new();
+    let _ = encode_command_into(&Command::IsAlive, &limits, &mut grow_buf).unwrap();
+    assert_eq!(grow_buf, b"IsAlive()");
+    grow_buf.clear();
+    let grown_len = encode_command_into(&cmd_long, &limits, &mut grow_buf).unwrap();
+    assert_eq!(grown_len, expected_long_len);
+    assert_eq!(
+        grow_buf,
+        b"DoSearch(\"first search query with plenty of bytes\")"
+    );
+
+    // 3. Arbitrary non-empty destination is rejected untouched
+    let mut non_empty = Vec::from(b"existing-frame".as_slice());
+    assert_eq!(
+        encode_command_into(&Command::IsAlive, &limits, &mut non_empty),
+        Err(InputError::OutputBufferNotEmpty {
+            existing_bytes: 14,
+            command: "IsAlive",
+        })
+    );
+    assert_eq!(non_empty, b"existing-frame");
+
+    // 5 & 7. Invalid and oversized inputs on empty/cleared buffers leave zero partial output
+    let mut reused_err_buf = Vec::with_capacity(128);
+    assert_eq!(
+        encode_command_into(
+            &Command::Search { term: "bad\"quote" },
+            &limits,
+            &mut reused_err_buf,
+        ),
+        Err(InputError::UnsupportedRepresentation {
+            kind: UnsupportedInputKind::LiteralQuote,
+            command: "DoSearch",
+            parameter: "term",
+        })
+    );
+    assert!(reused_err_buf.is_empty());
+
+    let mut tight_limits = ProtocolLimits::default_provisional();
+    tight_limits.max_request_bytes = 10;
+    assert_eq!(
+        encode_command_into(&Command::ResetSearch, &tight_limits, &mut reused_err_buf),
+        Err(InputError::RequestTooLarge {
+            encoded_bytes: 15,
+            max_bytes: 10,
+            command: "DoResetSearch",
+        })
+    );
+    assert!(reused_err_buf.is_empty());
+
+    // 8. Reservation failure within max_request_bytes maps to BufferReservationFailed,
+    //    distinct from RequestTooLarge (deterministically tested via CapacityOverflow > isize::MAX).
+    let impossible_len = (isize::MAX as usize) + 1;
+    let mut reserve_buf = Vec::new();
+    assert_eq!(
+        test_encode_validated_into(
+            &Command::ResetSearch,
+            impossible_len,
+            usize::MAX,
+            &mut reserve_buf
+        ),
+        Err(InputError::BufferReservationFailed {
+            requested_bytes: impossible_len,
+            command: "DoResetSearch",
+        })
+    );
+    assert!(reserve_buf.is_empty());
 }

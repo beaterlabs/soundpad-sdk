@@ -39,6 +39,18 @@ pub(crate) enum InputError {
         max_bytes: usize,
         command: &'static str,
     },
+    /// Caller supplied a non-empty destination buffer to an encoder expecting a
+    /// cleared single-command buffer.
+    OutputBufferNotEmpty {
+        existing_bytes: usize,
+        command: &'static str,
+    },
+    /// Dynamic capacity reservation failed while preparing a command buffer
+    /// within `max_request_bytes` without exposing allocator internals.
+    BufferReservationFailed {
+        requested_bytes: usize,
+        command: &'static str,
+    },
 }
 
 /// Specific semantic argument validation failure kinds.
@@ -144,6 +156,22 @@ impl fmt::Debug for InputError {
                 .field("max_bytes", max_bytes)
                 .field("command", command)
                 .finish(),
+            Self::OutputBufferNotEmpty {
+                existing_bytes,
+                command,
+            } => f
+                .debug_struct("OutputBufferNotEmpty")
+                .field("existing_bytes", existing_bytes)
+                .field("command", command)
+                .finish(),
+            Self::BufferReservationFailed {
+                requested_bytes,
+                command,
+            } => f
+                .debug_struct("BufferReservationFailed")
+                .field("requested_bytes", requested_bytes)
+                .field("command", command)
+                .finish(),
         }
     }
 }
@@ -192,6 +220,20 @@ impl fmt::Display for InputError {
             } => write!(
                 f,
                 "encoded request for command {command} requires {encoded_bytes} bytes, exceeding limit of {max_bytes} bytes"
+            ),
+            Self::OutputBufferNotEmpty {
+                existing_bytes,
+                command,
+            } => write!(
+                f,
+                "destination buffer for command {command} must be empty (found {existing_bytes} existing bytes)"
+            ),
+            Self::BufferReservationFailed {
+                requested_bytes,
+                command,
+            } => write!(
+                f,
+                "failed to reserve {requested_bytes} bytes for command {command} output buffer"
             ),
         }
     }

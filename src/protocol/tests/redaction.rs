@@ -1,10 +1,10 @@
 use std::error::Error;
 use std::path::Path;
 
-use crate::error::ProtocolError;
+use crate::error::{InputError, ProtocolError};
 use crate::model::{CategoryIndex, CategoryParent};
 use crate::protocol::command::{Command, CommandId};
-use crate::protocol::encode::encode_command;
+use crate::protocol::encode::{encode_command, encode_command_into, test_encode_validated_into};
 use crate::protocol::limits::ProtocolLimits;
 use crate::protocol::response::parse_response;
 
@@ -123,6 +123,30 @@ fn errors_redact_paths_titles_categories_queries_responses_and_icons() {
     assert_redacted(
         &parse_response(CommandId::Rc18, bad_num.as_bytes(), &limits).unwrap_err(),
         &[resp_secret],
+    );
+
+    // Buffer contract & reservation failures must not leak buffer contents or allocator internals
+    let buf_secret = "CANARY_SECRET_BUFFER_TOKEN";
+    let mut dirty_buf = format!("DoSearch(\"{buf_secret}\")").into_bytes();
+    let err_non_empty =
+        encode_command_into(&Command::IsAlive, &limits, &mut dirty_buf).unwrap_err();
+    assert_redacted(&err_non_empty, &[buf_secret, "DoSearch"]);
+
+    let mut reserve_buf = Vec::new();
+    let err_reserve = test_encode_validated_into(
+        &Command::ResetSearch,
+        (isize::MAX as usize) + 1,
+        usize::MAX,
+        &mut reserve_buf,
+    )
+    .unwrap_err();
+    assert!(matches!(
+        err_reserve,
+        InputError::BufferReservationFailed { .. }
+    ));
+    assert_redacted(
+        &err_reserve,
+        &[buf_secret, "CapacityOverflow", "Layout", "RawVec"],
     );
 
     // Ensure non-error display of CategoryIndex sanity still works

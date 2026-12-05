@@ -46,13 +46,24 @@ pub(crate) fn encode_command(
     Ok(out)
 }
 
-/// Validates, checks the request byte cap, reserves exact capacity on `out`,
-/// and appends the encoded wire command.
+/// Validates, checks the request byte cap, reserves exact capacity on an empty
+/// destination buffer `out`, and writes one complete encoded wire command.
+///
+/// Rejects non-empty destination buffers with
+/// [`InputError::OutputBufferNotEmpty`] without modifying existing contents so
+/// one buffer can never accumulate multiple commands. Cleared buffers with
+/// existing capacity (`out.is_empty()`, e.g. after `out.clear()`) are reused.
 pub(crate) fn encode_command_into(
     command: &Command<'_>,
     limits: &ProtocolLimits,
     out: &mut Vec<u8>,
 ) -> Result<usize, InputError> {
+    if !out.is_empty() {
+        return Err(InputError::OutputBufferNotEmpty {
+            existing_bytes: out.len(),
+            command: command.descriptor().wire_name,
+        });
+    }
     let exact_len = preflight_encoded_len(command, limits)?;
     encode_validated_into(command, exact_len, limits.max_request_bytes, out)?;
     Ok(exact_len)
@@ -65,18 +76,53 @@ fn encode_validated_into(
     out: &mut Vec<u8>,
 ) -> Result<(), InputError> {
     let wire_name = command.descriptor().wire_name;
-    if out.try_reserve_exact(exact_len).is_err() {
+    if !out.is_empty() {
+        return Err(InputError::OutputBufferNotEmpty {
+            existing_bytes: out.len(),
+            command: wire_name,
+        });
+    }
+    if exact_len > max_bytes {
         return Err(InputError::RequestTooLarge {
             encoded_bytes: exact_len,
             max_bytes,
             command: wire_name,
         });
     }
-    let start_len = out.len();
+    if out.try_reserve_exact(exact_len).is_err() {
+        return Err(InputError::BufferReservationFailed {
+            requested_bytes: exact_len,
+            command: wire_name,
+        });
+    }
     let mut writer = ByteSink { buf: out };
-    visit_command(command, &mut writer)?;
-    debug_assert_eq!(out.len() - start_len, exact_len);
+    if let Err(err) = visit_command(command, &mut writer) {
+        out.clear();
+        return Err(err);
+    }
+    if out.len() != exact_len || out.len() > max_bytes {
+        out.clear();
+        debug_assert!(
+            false,
+            "encoded command output violated preflight or request-budget invariant"
+        );
+        return Err(InputError::RequestTooLarge {
+            encoded_bytes: exact_len,
+            max_bytes,
+            command: wire_name,
+        });
+    }
     Ok(())
+}
+
+#[cfg(test)]
+pub(super) fn test_encode_validated_into(
+    command: &Command<'_>,
+    exact_len: usize,
+    max_bytes: usize,
+    out: &mut Vec<u8>,
+) -> Result<(), InputError> {
+    encode_validated_into(command, exact_len, max_bytes, out)
 }
 
 trait CommandSink {
