@@ -78,3 +78,28 @@ The initial inventory contains 30 reviewed UTF-8 text files. The credential and 
 On the local Windows x64 host, the M1 development checks, explicit Rust 1.88.0 checks, cargo-deny 0.22.3, and Actionlint 1.7.12 passed again. The crate remains dependency-free and publication is disabled. Cargo-deny reported the existing unused Apache-2.0 allowance warning. The initial package check built and verified the seven-file archive and identified 19 README links to files outside the archive. These now point to the matching source paths in the private repository. The package still includes the license and changelog referenced by relative links.
 
 GitHub verified the owner, private visibility, and `main` default branch for [beaterlabs/soundpad-rs](https://github.com/beaterlabs/soundpad-rs). Cargo repository metadata and local `origin` use the verified URL. The hosted acceptance gate requires a completed CI run with results for all three runner environments.
+
+### Local verification and package inventory
+
+The checks in the [M1 verification record](#m1-verification-on-2026-12-05) were repeated on 2026-12-05. Metadata, rustfmt, development compilation, Clippy, test and doctest commands, and Rustdoc passed on Rust 1.100.1. Explicit locked compilation, tests, and doctests also passed on Rust 1.88.0. Rustdoc warnings were denied. cargo-deny 0.22.3 passed advisories, bans, licenses, and sources. Actionlint 1.7.12 passed. Each of the 30 staged blobs matched its audited working file and `git diff --cached --check` passed.
+
+After committing, `cargo package --list --locked` and `cargo package --locked --offline` passed. The unpacked package compiled. The inspected archive contains `Cargo.toml`, `Cargo.toml.orig`, `Cargo.lock`, `LICENSE`, `README.md`, `CHANGELOG.md`, `src/lib.rs`, and Cargo's generated `.cargo_vcs_info.json`. Package metadata uses the verified repository URL, both manifests set `publish = false`, and the archive contains zero runtime dependencies. The README's source-only links use canonical GitHub paths, and its relative license and changelog links resolve inside the archive.
+
+### Hosted qualification
+
+GitHub confirmed that `main` pointed to the reviewed root commit `5f7ff14d261a0d75239e7a2eb5e781b678e3b986` after the push. CI run 47521286238 tested that SHA and concluded **success** on 2026-12-05. Runner setup logs supplied the operating systems and image versions below. The Rust compiler host output supplied the architectures. [Baseline commit](https://github.com/beaterlabs/soundpad-rs/commit/5f7ff14d261a0d75239e7a2eb5e781b678e3b986) · [Completed baseline run](https://github.com/beaterlabs/soundpad-rs/actions/runs/47521286238)
+
+| Job | Observed runner | Result |
+| --- | --- | --- |
+| Windows | Windows Server 2025 Datacenter 10.0.26100, `x86_64-pc-windows-msvc`, image `windows-2025-vs2026` version `20261129.326.1` | Development and MSRV checks passed. [Job](https://github.com/beaterlabs/soundpad-rs/actions/runs/47521286238/job/145678012977) |
+| Linux | Ubuntu 24.04.5 LTS, `x86_64-unknown-linux-gnu`, image `ubuntu-24.04` version `20261129.29.1` | Development and MSRV checks passed. [Job](https://github.com/beaterlabs/soundpad-rs/actions/runs/47521286238/job/145678012885) |
+| macOS | macOS 15.8.2 build `24H232`, `aarch64-apple-darwin`, image `macos-15-arm64` version `20261130.0572.1` | Development and MSRV checks passed. [Job](https://github.com/beaterlabs/soundpad-rs/actions/runs/47521286238/job/145678012870) |
+| Dependency policy | Ubuntu 24.04.5 LTS, image `ubuntu-24.04` version `20261129.29.1` | Pinned cargo-deny 0.22.3 passed advisories, bans, licenses, and sources. The approved Apache-2.0 allowance was unused on the current graph. [Job](https://github.com/beaterlabs/soundpad-rs/actions/runs/47521286238/job/145678012691) |
+
+All three Rust jobs reported rustc 1.100.1 (`20ddd0171`) and Cargo 1.100.1 (`3acc79c0c`) for development, and rustc 1.88.0 (`6b00bc388`) and Cargo 1.88.0 (`873a06493`) for the MSRV. Metadata, formatting, compilation, Clippy, unit and doc test commands, and Rustdoc succeeded. The test harnesses ran zero cases. The workflow used checkout revision `3d3c42e5aac5ba805825da76410c181273ba90b1` with credential persistence disabled. All setup logs reported read-only contents and metadata permissions.
+
+### Repository protection and acceptance
+
+GitHub reports `main` as unprotected. The protection and ruleset APIs returned HTTP 403 with a plan restriction. Private vulnerability reporting was unavailable. Repository defaults grant read-only workflow permissions and disallow workflow PR approvals. Use pull requests with independent review, check all four CI jobs before merging, prohibit force pushes and deletion of `main` by policy, and use the maintainer's private reporting channel. If branch protection becomes available, enforce those merge and branch safeguards on GitHub. [GitHub branch protection availability](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches)
+
+**M1 acceptance passed on the reviewed baseline.** The existing independent review has no unresolved Critical or High findings. The hosted jobs required no corrective implementation changes. The evidence update contains documentation only and uses the same CI on `main`. M2 requires separate authorization. [Independent M1 review](docs/reviews/M1_ENGINEERING_FOUNDATION_REVIEW.md) · [Main branch CI history](https://github.com/beaterlabs/soundpad-rs/actions/workflows/ci.yml?query=branch%3Amain)

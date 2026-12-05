@@ -6,6 +6,8 @@ An independent Rust SDK design for Leppsoft Soundpad's official Remote Control A
 
 The unpublished Cargo foundation is `soundpad-sdk` 0.1.0, imported as `soundpad_sdk`. It uses Rust edition 2024, targets Rust 1.88.0 or newer, and has zero dependencies. The crate currently exposes no Soundpad operations. [MIT license](LICENSE) · [Changelog](CHANGELOG.md)
 
+The M1 engineering foundation passed hosted CI on Windows Server 2025 x64, Ubuntu 24.04 x64, and macOS 15 ARM64. [Qualification evidence](https://github.com/beaterlabs/soundpad-rs/blob/main/PLANS.md#hosted-qualification)
+
 M0 covers research and engineering specifications. The first stable release targets current Soundpad 4.x on Windows across Steam paid, standalone paid, and standalone trial. Supported builds will be listed after integration testing. The SDK's intended license is MIT.
 
 ## Development
