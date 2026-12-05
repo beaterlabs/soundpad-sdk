@@ -989,7 +989,9 @@ fn l28_shutdown_racing_active_cancel_token_publication() {
             }
             let startup_res = rx.await.unwrap();
             if startup_res.is_err() {
-                assert_eq!(mock.snapshot().live_or_retiring_sessions, 0);
+                mock.wait_until_settled_by(tokio::time::Instant::now() + Duration::from_secs(2))
+                    .await
+                    .expect("startup failure must retain and settle any opened session");
             } else {
                 while mock.snapshot().completed_retires == 0 {
                     tokio::task::yield_now().await;
