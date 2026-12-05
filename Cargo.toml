@@ -1,0 +1,16 @@
+[package]
+name = "soundpad-sdk"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88.0"
+description = "Foundational crate for an independent Rust SDK for Leppsoft Soundpad's Remote Control API"
+license = "MIT"
+repository = "https://github.com/beaterlabs/soundpad-rs"
+readme = "README.md"
+publish = false
+include = [
+    "/src/**/*.rs",
+    "/README.md",
+    "/CHANGELOG.md",
+    "/LICENSE",
+]

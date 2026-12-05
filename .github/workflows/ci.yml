@@ -1,0 +1,94 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  RUSTDOCFLAGS: "-D warnings"
+
+jobs:
+  rust:
+    name: Rust (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, windows-2025, macos-15]
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install pinned Rust toolchains
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
+          rustup toolchain install 1.88.0 --profile minimal
+          rustc +1.100.1 -Vv
+          cargo +1.100.1 -V
+          rustc +1.88.0 -Vv
+          cargo +1.88.0 -V
+
+      - name: Metadata and formatting
+        run: |
+          cargo +1.100.1 metadata --locked --no-deps --format-version 1
+          cargo +1.100.1 fmt --all -- --check
+
+      - name: Compile and lint
+        run: |
+          cargo +1.100.1 check --locked --all-targets --all-features
+          cargo +1.100.1 clippy --locked --all-targets --all-features -- -D warnings
+
+      - name: Test and build documentation
+        run: |
+          cargo +1.100.1 test --locked --all-targets --all-features
+          cargo +1.100.1 test --locked --doc
+          cargo +1.100.1 doc --locked --no-deps --all-features
+
+      - name: Verify Rust 1.88.0 MSRV
+        run: |
+          cargo +1.88.0 check --locked --all-targets --all-features
+          cargo +1.88.0 test --locked --all-targets --all-features
+          cargo +1.88.0 test --locked --doc
+
+  dependencies:
+    name: Dependency policy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
+
+      - name: Check dependencies with cargo-deny 0.22.3
+        run: |
+          scanner_dir="$(mktemp -d)"
+          archive="$scanner_dir/cargo-deny.tar.gz"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 3 \
+            --output "$archive" \
+            https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.3/cargo-deny-0.22.3-x86_64-unknown-linux-musl.tar.gz
+          printf '%s  %s\n' 'f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c' "$archive" \
+            | sha256sum --check
+          tar -xzf "$archive" -C "$scanner_dir" --strip-components=1
+          export PATH="$scanner_dir:$PATH"
+          cargo deny --version
+          cargo +1.100.1 deny --locked check

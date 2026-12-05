@@ -1,0 +1,27 @@
+# SDK architecture
+
+The SDK is a single Rust library with an async typed client and one private Windows transport implementation. Applications own the async runtime, application UI, and policy for responding to Soundpad availability. See the [public API](PUBLIC_API.md) and [platform policy](PLATFORM_SUPPORT.md).
+
+## Responsibilities and dependency direction
+
+| Area | Responsibilities and dependencies |
+| --- | --- |
+| Public client and configuration | Preflight typed input without allocating, reserve bounded session capacity, then encode and submit the owned request. Receive the command-specific bounded model or error from the session. Depends on protocol, session, models, and errors. |
+| Session worker | Own the transport, queue, deadlines, and per-connection state. Read/write one exchange at a time, apply shutdown, and report delivery certainty. Uses the protocol response parser and the private transport boundary. |
+| Protocol | Encode commands and verify command-specific reply shapes. Parse bytes into models using checked conversion and bounded XML parsing. Depends only on portable models, errors, and the selected XML reader. |
+| Models and errors | Represent Soundpad data and caller-visible outcomes without taking a dependency on an async runtime or Windows types. |
+| Platform transport | Open and configure the fixed local pipe, preserve message boundaries, report bytes plus completion, and own OS resources. Windows-specific dependencies and unsafe operations live here. Test-only fakes supply scripted I/O outcomes and phase barriers. |
+| Windows discovery | Inspect installed candidates and their provenance. Report evidence independently of pipe availability. Capability checks belong to the client and use the documented queries. |
+
+Keep the seam at the level needed for the worker to exercise transport outcomes in tests. An internal trait is warranted only if the Windows backend and mock need the same interface. No public transport plugin API is required. Keep connection policy in the session worker and handle/wait mechanics in the platform backend. [Connection ownership ADR](adr/0001-connection-ownership.md) · [Framing ADR](adr/0002-response-framing.md)
+
+## Protocol and model boundaries
+
+- Check typed input and calculate the bounded encoded length before taking a queue permit. Encode into an owned buffer only after capacity is reserved. A command descriptor supplies reply shape and side-effect classification to the worker. Reuse descriptors with matrix-form tests to keep casing, arity, and types consistent.
+- Collect a complete bounded frame, decode UTF-8 once the probe confirms it, and parse based on the command's expected response. Never guess a reply boundary from successful XML parsing. Keep transport metadata separate from application status and typed values.
+- Use an event reader for XML so the SDK can enforce depth, counts, attributes, and field length before inserting into the model. Initial probe budgets are depth 64, 100,000 elements, 32 attributes per element, and 64 KiB per text/attribute value. The encoded icon field alone has a 2 MiB field cap. Apply the total response budget to every frame. Reject DTDs, external references and structural corruption. Interpret verified schema extensions explicitly and retain exact string metadata where normalization would alter meaning. Re-evaluate defaults with P04/P10 before publishing.
+- Retain icon payloads as bounded encoded data with no image decoding in the SDK. Keep filenames, tags, or titles out of default diagnostics. Test empty, singleton, and nested fixtures, plus cap boundaries and delayed Windows completions.
+
+## Decision status
+
+Connection ownership and conservative dispatch/replay policy are design decisions. Message-mode interoperability, strict encoding, text and status disambiguation, and stable model field sets depend on [Windows probes](PROTOCOL.md#open-questions-and-probes). Provisional queue and I/O defaults are described in [budgets](CONNECTION_LIFECYCLE.md#budgets).

@@ -1,0 +1,22 @@
+# Error handling
+
+Proposed error categories are stable enough for callers to branch on without parsing a message. Exact variants and types are finalized after the protocol and transport probes. Include the command identifier and stage where useful. Expose safe OS codes and meaningful source errors.
+
+| Category | Examples | Dispatch certainty |
+| --- | --- | --- |
+| Input | Invalid index/range, string or path rejected, time out of wire range, oversized encoded request, invalid configuration | Definitely unsent |
+| Platform and configuration | Unsupported platform, unavailable runtime for Windows, invalid adapter configuration | Definitely unsent |
+| Availability and contention | Absent pipe, busy pipe, access denied, unsupported capability confirmed before issuing a command, queue full, client shut down | Definitely unsent for a request that has not entered dispatch |
+| Transport | Open/setup failures, disconnect, incomplete write or read, deadline, cancellation, worker loss | Distinguish failure proven before submission from an operation that may have reached Soundpad |
+| Protocol | Response exceeds limit, malformed frame, invalid UTF-8, XML, numeric or enum values, ambiguous status | Request may have executed. Invalidate the connection on incomplete, oversized, or otherwise untrustworthy framing. A complete, reliably delimited payload shape error can keep the connection. |
+| Application | Command response contains a recognized Soundpad error status | A server response was observed. Side-effect outcome follows the documented or verified semantics of that status. |
+
+## Delivery and status handling
+
+Use two delivery outcomes on failures without an attributable valid reply, `NotSent` and `MayHaveExecuted`. The worker marks the dispatch boundary before issuing the OS write. A native result proving zero submission can justify `NotSent`. A timeout, cancellation, broken pipe, incomplete write, or malformed reply after dispatch is conservative until the transport can establish stronger evidence. Application errors retain the verified numeric code and a sanitized classification. Unknown codes retain a numeric indication when the envelope is valid and use an unknown application status.
+
+Parse a status only in a command-specific context with verified token boundaries from P07. Inputs such as unexpected numeric tails, invalid UTF-8, or future enum values must have deterministic results. A standalone `R-404` in a text field can be ambiguous. Let the probes define a safe public outcome. App messages, raw responses, paths, and XML snippets remain excluded from default `Debug`, `Display`, error chaining, and event output.
+
+## Recovery and caller action
+
+The worker drops a connection whose exchange boundary is uncertain, then fails the pending backlog as unsent. A fresh call can reopen the pipe and issue a new command. The caller may issue a new read-only query after availability recovers, or reconcile a possibly executed mutation through read-only queries or UI observation. Queued mutations never cross a broken connection automatically. An unsupported-platform outcome requires a caller fallback. An application rejection prompts the documented corrective action for that code when applicable. [Connection lifecycle](CONNECTION_LIFECYCLE.md) · [Coverage matrix](API_COVERAGE.md)
