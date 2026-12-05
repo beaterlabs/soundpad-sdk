@@ -36,3 +36,7 @@ Planned invocation after the suite exists is `cargo test --locked --test soundpa
 ## Performance and resource measurements
 
 Use `cargo bench --locked --bench sdk` once the harness exists. Benchmark protocol parse throughput at small, typical and cap-adjacent sizes, Tokio queue wait under concurrent load, the Windows fake-pipe round trip, and optional real-Soundpad latency. Record p50/p95/p99, throughput, peak bytes/allocations, CPU, live handles/tasks, run length, concurrency, hardware, OS, and exact fixture sizes. Use warm-up and multiple samples under the same workload for release comparisons. Separate application server latency from SDK costs. Baselines and results are pending implementation.
+
+## M2 portable protocol test suite
+
+M2 adds 37 deterministic unit and `proptest` suites inside `src/protocol/tests/` (`descriptors`, `encoding`, `response`, `xml`, `redaction`, and `properties`), executed by `cargo test --locked protocol` and `cargo test --locked --all-targets --all-features` on Rust `1.100.1` and Rust `1.88.0`. Tests verify all 58 `U-01`..`U-58` byte-level command fixtures, non-allocating preflight parity, empty single-command destination buffer and reservation error contracts, control/quote/path rejections, request (`64 KiB`) and response (`16 MiB`) limits, ambiguous status/text handling, XML depth/element/attribute/cumulative-field/icon/model-memory bounds, cooperative deadline expiry, diagnostic redaction, and bounded property invariants. Real-Soundpad `I-01`..`I-58` suites and Windows fake-pipe tests remain planned for M3–M8.

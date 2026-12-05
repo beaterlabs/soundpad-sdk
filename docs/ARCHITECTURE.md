@@ -25,3 +25,12 @@ Keep the seam at the level needed for the worker to exercise transport outcomes 
 ## Decision status
 
 Connection ownership and conservative dispatch/replay policy are design decisions. Message-mode interoperability, strict encoding, text and status disambiguation, and stable model field sets depend on [Windows probes](PROTOCOL.md#open-questions-and-probes). Provisional queue and I/O defaults are described in [budgets](CONNECTION_LIFECYCLE.md#budgets).
+
+## M2 portable protocol layout
+
+M2 implements the crate-private (`pub(crate)`) protocol foundation in `src/error.rs`, `src/model.rs`, and `src/protocol/`:
+
+- `protocol::command`: 58 typed `Command<'a>` variants, `CommandId`, `COMMAND_DESCRIPTORS`, and per-form `ResponseShape` / `SideEffect` metadata.
+- `protocol::limits`: `ProtocolLimits` enforcing provisional caps (`64 KiB` request, `16 MiB` response, depth `64`, `100,000` elements, `32` attributes/element, `64 KiB` field, `2 MiB` encoded `icon`, `32 MiB` aggregate model budget).
+- `protocol::validate` and `protocol::encode`: shared traversal (`visit_command`) guaranteeing zero divergence between zero-allocation `preflight_encoded_len` and `encode_command` / `encode_command_into`.
+- `protocol::response` and `protocol::xml`: command-specific response parsing and `quick-xml` streaming parsing with `MemoryBudget` (separating borrowed raw frame bytes, bounded parser stack, and accounted model/string/icon allocations without claiming OS RSS guarantees) and cooperative `ParseControl` deadline checks (non-real-time bounded work checks without Tokio).

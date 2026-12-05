@@ -25,3 +25,7 @@ Callers retain authority over scarce or destructive operations. Make recording, 
 ## Compatibility and documentation
 
 Use constructors for validated values and non-exhaustive public enums where future cases are plausible. Avoid exposing parser, Windows, runtime, or dependency types in model and error signatures. Document units, capabilities, errors, state effects, retries, and cancellation for every method. Changes to these contracts and to stable support require a SemVer review. [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/) · [Quality gates](QUALITY_GATES.md)
+
+## M2 visibility boundary
+
+During M2, the crate exposes **no public operations, models, or error types** (`src/error.rs`, `src/model.rs`, and `src/protocol/` are compiled unconditionally in library builds as `pub(crate)`). Even verified domain types (`Volume`, `MillisecondOffset`, `OutputLines`, `CategoryFields`, `RemovalMode`, `PlayStatus`) remain crate-private until client/API milestones wire transport and verify remaining semantics (`OutputLines` empty combination, `CategoryFields` schema, `RemovalMode` dialog timing, `PlayStatus` runtime transitions). Narrow, documented `#[expect(dead_code, reason = ...)]` annotations guard intentionally unconnected M2 internal surfaces without artificial public exports.

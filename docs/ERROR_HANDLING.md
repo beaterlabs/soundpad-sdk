@@ -20,3 +20,12 @@ Parse a status only in a command-specific context with verified token boundaries
 ## Recovery and caller action
 
 The worker drops a connection whose exchange boundary is uncertain, then fails the pending backlog as unsent. A fresh call can reopen the pipe and issue a new command. The caller may issue a new read-only query after availability recovers, or reconcile a possibly executed mutation through read-only queries or UI observation. Queued mutations never cross a broken connection automatically. An unsupported-platform outcome requires a caller fallback. An application rejection prompts the documented corrective action for that code when applicable. [Connection lifecycle](CONNECTION_LIFECYCLE.md) · [Coverage matrix](API_COVERAGE.md)
+
+## M2 portable error implementation
+
+M2 implements the crate-private portable split in `src/error.rs` without external error-macro or parser types:
+
+- `InputError`: `InvalidArgument`, `UnsupportedRepresentation`, `NumericRange`, `RequestTooLarge`, `OutputBufferNotEmpty`, and `BufferReservationFailed`.
+- `ProtocolError`: `ResponseTooLarge`, `InvalidEncoding`, `MalformedResponse`, `InvalidStatus`, `AmbiguousResponse`, `UnknownValue`, `InvalidXml`, `XmlLimitExceeded`, `DeadlineExceeded`, and `ApplicationRejected` (with sanitized `ApplicationStatus` preserving the numeric code and `ApplicationStatusKind::Unknown` without unverified HTTP-style classifications).
+
+Both types implement manual `Debug`, `Display`, and `std::error::Error` and store only static `&'static str` identifiers, numeric metadata, and typed reason enums so raw paths, titles, category names, search terms, raw frames, XML snippets, and icon payloads cannot appear in diagnostics. Transport and client delivery outcomes (`NotSent` / `MayHaveExecuted`) remain deferred to M3–M4.

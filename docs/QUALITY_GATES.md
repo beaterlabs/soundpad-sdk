@@ -37,6 +37,10 @@ The [CI workflow](../.github/workflows/ci.yml) configures Ubuntu 24.04 x64, Wind
 
 The workflow grants read-only repository contents, pins checkout to its full commit, disables credential persistence, and cancels superseded runs. The M1 implementation gate requires local evidence and independent review. Full M1 acceptance also requires actual native-runner logs from all three platforms. [Milestone evidence](../PLANS.md)
 
+## M2 local verification
+
+M2 retains all M1 local gates (`cargo metadata`, `cargo fmt --all -- --check`, `cargo check`, `cargo clippy -- -D warnings`, `cargo doc` with `RUSTDOCFLAGS=-D warnings`, Rust `1.88.0` MSRV checks, `cargo deny --locked check`, `cargo package --list --locked`, `actionlint`, and `git diff --check`) and adds non-zero verification of `cargo test --locked protocol` alongside `cargo test --locked --all-targets --all-features` and `cargo test --locked --doc`. Actual M2 run outputs are recorded in [PLANS.md](../PLANS.md) and [M2 protocol review](reviews/M2_PROTOCOL_REVIEW.md).
+
 ## Release gates
 
 | Gate | Measurable requirement | Evidence |
