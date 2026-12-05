@@ -2,14 +2,21 @@
 
 #![forbid(unsafe_code)]
 
+use core::future::Future;
+use core::pin::Pin;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use core::time::Duration;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 
+use crate::error::TransportError;
+use crate::transport::policy::TransportConfig;
+use crate::transport::windows::engine::{AsyncPipeConnection, TestOwnerHooks};
 use crate::transport::windows::ffi::ManualResetEvent;
+use crate::transport::windows::retirement::RetirementCoordinator;
 use crate::transport::windows::tests::ffi::{
-    ObservedImpersonation, ServerPipeSpec, TestPipeServer,
+    ObservedImpersonation, ServerPipeSpec, TestPipeServer, current_process_handle_count,
 };
+use crate::transport::{AsyncTransportBackend, CancelSignal, TransportSession};
 
 static NEXT_PIPE_SEQ: AtomicU64 = AtomicU64::new(1);
 
@@ -25,7 +32,7 @@ pub(super) struct RecordedServerObservation {
     pub(super) impersonation_outcome: Option<Result<ObservedImpersonation, u32>>,
 }
 
-pub(super) struct FakeServerHandle {
+pub(crate) struct FakeServerHandle {
     pipe_name: String,
     cancel_ev: Arc<ManualResetEvent>,
     stop_flag: Arc<AtomicBool>,
@@ -34,7 +41,7 @@ pub(super) struct FakeServerHandle {
 }
 
 impl FakeServerHandle {
-    pub(super) fn pipe_name(&self) -> &str {
+    pub(crate) fn pipe_name(&self) -> &str {
         &self.pipe_name
     }
 
@@ -43,7 +50,7 @@ impl FakeServerHandle {
     }
 
     /// Signals server shutdown cleanly without deadlocking even if a test assertion panics.
-    pub(super) fn stop_and_join(mut self) {
+    pub(crate) fn stop_and_join(mut self) {
         self.signal_stop();
         if let Some(j) = self.join.take() {
             let _ = j.join();
@@ -113,4 +120,143 @@ where
 /// on caller assertion failure.
 pub(super) fn recv_bounded<T>(rx: &std::sync::mpsc::Receiver<T>, max_wait: Duration) -> Option<T> {
     rx.recv_timeout(max_wait).ok()
+}
+
+pub(crate) fn process_handle_count() -> Result<u32, u32> {
+    current_process_handle_count()
+}
+
+/// Async transport test backend pointing at a deterministic `TestPipeServer`
+/// endpoint rather than production `DEFAULT_PIPE_NAME`.
+pub(crate) struct TestPipeTransportBackend {
+    pipe_name: String,
+    coordinator: Arc<RetirementCoordinator>,
+    hooks: TestOwnerHooks,
+}
+
+impl TestPipeTransportBackend {
+    pub(crate) fn new(
+        pipe_name: impl Into<String>,
+        coordinator: Arc<RetirementCoordinator>,
+    ) -> Self {
+        Self {
+            pipe_name: pipe_name.into(),
+            coordinator,
+            hooks: TestOwnerHooks::default(),
+        }
+    }
+}
+
+impl AsyncTransportBackend for TestPipeTransportBackend {
+    fn connect_with_deadline<'a>(
+        &'a self,
+        config: &'a TransportConfig,
+        connect_deadline: tokio::time::Instant,
+        cancel: &'a CancelSignal,
+    ) -> Pin<Box<dyn Future<Output = Result<Box<dyn TransportSession>, TransportError>> + Send + 'a>>
+    {
+        Box::pin(async move {
+            let rem = connect_deadline.saturating_duration_since(tokio::time::Instant::now());
+            let native_deadline = std::time::Instant::now()
+                .checked_add(rem)
+                .unwrap_or_else(std::time::Instant::now);
+            let conn = AsyncPipeConnection::connect_for_test_async(
+                &self.pipe_name,
+                *config,
+                &self.coordinator,
+                native_deadline,
+                Some(cancel.receiver()),
+                self.hooks.clone(),
+                |ctrl| cancel.publish_hook(Arc::new(ctrl)),
+            )
+            .await?;
+            Ok(Box::new(conn) as Box<dyn TransportSession>)
+        })
+    }
+}
+
+/// Spawns a standard message-mode fake server replying to M4 starter commands.
+pub(crate) fn spawn_lifecycle_fake_server(tag: &str) -> Result<FakeServerHandle, u32> {
+    spawn_fake_server(tag, ServerPipeSpec::default(), |s, cancel, stop, obs| {
+        if !s.accept_overlapped(cancel, 3000).unwrap_or(false) {
+            return;
+        }
+        while !stop.load(Ordering::Acquire) {
+            let Ok(Some(req)) = s.read_single_message(cancel, 65_536, 3000) else {
+                break;
+            };
+            let reply: &[u8] = if req == b"GetRemoteControlVersion()" {
+                b"1.1.2"
+            } else if req == b"GetVersion()" {
+                b"4.0.35"
+            } else if req == b"IsTrial()" {
+                b"0"
+            } else {
+                b"R-200"
+            };
+            if let Ok(mut g) = obs.lock() {
+                g.received_messages.push(req);
+            }
+            if s.write_single_message(cancel, reply, 3000).is_err() {
+                break;
+            }
+        }
+    })
+}
+
+/// Spawns a fake server that accepts, notifies when a single request arrives
+/// (`ReadFile` pending on the client), and withholds the reply until stopped or released.
+pub(crate) fn spawn_pending_read_fake_server(
+    tag: &str,
+) -> Result<(FakeServerHandle, mpsc::Receiver<Vec<u8>>), u32> {
+    let (seen_tx, seen_rx) = mpsc::sync_channel::<Vec<u8>>(4);
+    let srv = spawn_fake_server(
+        tag,
+        ServerPipeSpec::default(),
+        move |s, cancel, stop, obs| {
+            if !s.accept_overlapped(cancel, 3000).unwrap_or(false) {
+                return;
+            }
+            if let Ok(Some(req)) = s.read_single_message(cancel, 65_536, 3000) {
+                if let Ok(mut g) = obs.lock() {
+                    g.received_messages.push(req.clone());
+                }
+                let _ = seen_tx.try_send(req);
+                // Hold pipe open without replying until server handle is signaled to stop.
+                while !stop.load(Ordering::Acquire) {
+                    let _ = cancel.wait_bounded(20);
+                }
+            }
+        },
+    )?;
+    Ok((srv, seen_rx))
+}
+
+/// Spawns a single-instance server held busy by one connected `PipeConnection`
+/// so a second client enters genuine Win32 `ERROR_PIPE_BUSY` retry loops.
+pub(crate) fn spawn_busy_connect_fake_server(
+    tag: &str,
+) -> Result<(FakeServerHandle, crate::transport::windows::PipeConnection), u32> {
+    let (accepted_tx, accepted_rx) = mpsc::sync_channel::<()>(1);
+    let spec = ServerPipeSpec {
+        max_instances: 1,
+        ..ServerPipeSpec::default()
+    };
+    let srv = spawn_fake_server(tag, spec, move |s, cancel, stop, _obs| {
+        if s.accept_overlapped(cancel, 3000).unwrap_or(false) {
+            let _ = accepted_tx.try_send(());
+            while !stop.load(Ordering::Acquire) {
+                let _ = cancel.wait_bounded(20);
+            }
+        }
+    })?;
+    let holder_coord = RetirementCoordinator::new();
+    let holder = crate::transport::windows::PipeConnection::connect_to_test_pipe(
+        srv.pipe_name(),
+        TransportConfig::default_provisional(),
+        &holder_coord,
+    )
+    .map_err(|_| 1u32)?;
+    let _ = recv_bounded(&accepted_rx, Duration::from_secs(2));
+    Ok((srv, holder))
 }

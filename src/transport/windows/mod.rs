@@ -7,6 +7,7 @@ mod ffi;
 pub(crate) mod retirement;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
-pub(crate) use engine::PipeConnection;
+pub(crate) use engine::{ActivePipeControl, AsyncPipeConnection, PipeConnection};
+pub(crate) use retirement::RetirementCoordinator;

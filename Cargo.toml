@@ -17,9 +17,11 @@ include = [
 
 [dependencies]
 quick-xml = { version = "0.42.0", default-features = false }
+tokio = { version = "1.54.1", default-features = false, features = ["rt", "sync", "time"] }
 
 [dev-dependencies]
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }
+tokio = { version = "1.54.1", default-features = false, features = ["rt-multi-thread", "test-util"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.101.0", default-features = false, features = [

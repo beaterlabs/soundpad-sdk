@@ -45,6 +45,10 @@ M2 retains all M1 local gates (`cargo metadata`, `cargo fmt --all -- --check`, `
 
 M3 retains all M1/M2 local gates across Rust `1.100.1` and MSRV Rust `1.88.0`, adds `cargo test --locked transport` (covering portable source-policy lexical auditing, checked monotonic deadlines, `ResponseAccumulator` budget checks, redacted `TransportError` tests, and Windows fake-pipe tests including subprocess-isolated handle baseline and impersonation checks), enforces zero warnings with `RUSTFLAGS="-D warnings"` and `RUSTDOCFLAGS="-D warnings"`, verifies zero dependency-policy exceptions on `windows-sys` `0.101.0` via `cargo-deny 0.22.3 --locked check`, and records an independent review of all `unsafe` Win32 FFI, ownership, cancellation, and framing paths in [M3 Windows transport review](reviews/M3_WINDOWS_TRANSPORT_REVIEW.md).
 
+## M4 local verification
+
+M4 retains all M1–M3 local gates across Rust `1.100.1` and MSRV Rust `1.88.0` (`RUSTFLAGS="-D warnings"`, `RUSTDOCFLAGS="-D warnings"`), verifies explicit nonzero execution of `cargo test --locked lifecycle` (`32` runnable on Windows; `26` portable tests across Linux/macOS) alongside `cargo test --locked --doc --all-features` (`3` doctests) and `cargo test --locked --all-targets --all-features`, verifies zero dependency-policy exceptions on `tokio` `1.54.1` via `cargo-deny 0.22.3 --locked check`, preserves zero `unsafe` edits outside M3's audited FFI boundary ([ADR 0003](adr/0003-unsafe-win32-boundary.md) / [ADR 0004](adr/0004-async-client-ownership-and-commitment.md)), and records independent concurrency, teardown, cancellation, deadline, and error-contract review findings in [M4 client lifecycle review](reviews/M4_CLIENT_LIFECYCLE_REVIEW.md).
+
 ## Release gates
 
 | Gate | Measurable requirement | Evidence |

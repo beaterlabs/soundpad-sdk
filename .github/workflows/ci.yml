@@ -56,15 +56,17 @@ jobs:
 
       - name: Test and build documentation
         run: |
+          cargo +1.100.1 test --locked lifecycle
           cargo +1.100.1 test --locked --all-targets --all-features
-          cargo +1.100.1 test --locked --doc
+          cargo +1.100.1 test --locked --doc --all-features
           cargo +1.100.1 doc --locked --no-deps --all-features
 
       - name: Verify Rust 1.88.0 MSRV
         run: |
           cargo +1.88.0 check --locked --all-targets --all-features
+          cargo +1.88.0 test --locked lifecycle
           cargo +1.88.0 test --locked --all-targets --all-features
-          cargo +1.88.0 test --locked --doc
+          cargo +1.88.0 test --locked --doc --all-features
 
   dependencies:
     name: Dependency policy

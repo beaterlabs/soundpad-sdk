@@ -443,16 +443,29 @@ impl RecordingPeak {
     }
 }
 
-/// Parsed three-component Remote Control version (for example `1.1.2`).
+/// Parsed three-component Remote Control version returned by
+/// `GetRemoteControlVersion()` (for example `1.1.2`).
+///
+/// Ordered lexicographically by `(major, minor, patch)` so callers can compare
+/// version requirements cleanly against vendor Remote Control releases.
+///
+/// ```
+/// use soundpad_sdk::RemoteControlVersion;
+///
+/// let rc = RemoteControlVersion::new(1, 1, 2);
+/// assert!(rc >= RemoteControlVersion::new(1, 0, 0));
+/// assert_eq!(rc.to_string(), "1.1.2");
+/// ```
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
-pub(crate) struct RemoteControlVersion {
+pub struct RemoteControlVersion {
     major: u16,
     minor: u16,
     patch: u16,
 }
 
 impl RemoteControlVersion {
-    pub(crate) const fn new(major: u16, minor: u16, patch: u16) -> Self {
+    /// Creates a typed three-component Remote Control version.
+    pub const fn new(major: u16, minor: u16, patch: u16) -> Self {
         Self {
             major,
             minor,
@@ -460,29 +473,51 @@ impl RemoteControlVersion {
         }
     }
 
-    pub(crate) const fn major(self) -> u16 {
+    /// Returns the major version component.
+    pub const fn major(self) -> u16 {
         self.major
     }
 
-    pub(crate) const fn minor(self) -> u16 {
+    /// Returns the minor version component.
+    pub const fn minor(self) -> u16 {
         self.minor
     }
 
-    pub(crate) const fn patch(self) -> u16 {
+    /// Returns the patch version component.
+    pub const fn patch(self) -> u16 {
         self.patch
     }
 }
 
-/// Bounded product version text returned by `GetVersion()`.
+impl core::fmt::Display for RemoteControlVersion {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "{}.{}.{}", self.major, self.minor, self.patch)
+    }
+}
+
+/// Bounded Soundpad application product version string returned by `GetVersion()`.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
-pub(crate) struct ProductVersion(String);
+pub struct ProductVersion(String);
 
 impl ProductVersion {
     pub(crate) fn new(raw: String) -> Self {
         Self(raw)
     }
 
-    pub(crate) fn as_str(&self) -> &str {
+    /// Returns the validated, trimmed product version text (for example `"4.0.35"`).
+    pub fn as_str(&self) -> &str {
         &self.0
+    }
+}
+
+impl AsRef<str> for ProductVersion {
+    fn as_ref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl core::fmt::Display for ProductVersion {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(self.as_str())
     }
 }

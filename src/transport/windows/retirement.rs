@@ -3,9 +3,15 @@
 
 #![forbid(unsafe_code)]
 
+use core::future::poll_fn;
+use core::pin::Pin;
 use core::sync::atomic::{AtomicBool, Ordering};
+use core::task::{Context, Poll, Waker};
+use std::future::Future;
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+use tokio::sync::watch;
 
 use crate::error::{DeliveryCertainty, FramingFailureKind, TransportError, TransportStage};
 use crate::transport::windows::ffi::ManualResetEvent;
@@ -62,6 +68,8 @@ struct CoordinatorState {
     active_gen: Option<u64>,
     retiring_gen: Option<u64>,
     poisoned_unsettled: bool,
+    next_waiter_id: u64,
+    async_waiters: Vec<(u64, Waker)>,
     #[cfg(test)]
     test_retirement_delay: Option<core::time::Duration>,
 }
@@ -74,9 +82,30 @@ impl CoordinatorState {
             active_gen: None,
             retiring_gen: None,
             poisoned_unsettled: false,
+            next_waiter_id: 1,
+            async_waiters: Vec::new(),
             #[cfg(test)]
             test_retirement_delay: None,
         }
+    }
+
+    fn take_async_waiters(&mut self) -> Vec<Waker> {
+        self.async_waiters.drain(..).map(|(_, w)| w).collect()
+    }
+
+    fn register_waiter(&mut self, waiter_slot: &mut Option<u64>, waker: &Waker) {
+        if let Some(id) = *waiter_slot
+            && let Some((_, existing)) = self.async_waiters.iter_mut().find(|(wid, _)| *wid == id)
+        {
+            if !existing.will_wake(waker) {
+                *existing = waker.clone();
+            }
+            return;
+        }
+        let id = self.next_waiter_id;
+        self.next_waiter_id = self.next_waiter_id.wrapping_add(1).max(1);
+        *waiter_slot = Some(id);
+        self.async_waiters.push((id, waker.clone()));
     }
 }
 
@@ -111,6 +140,28 @@ impl RetirementCoordinator {
         }
     }
 
+    pub(super) fn check_poisoned(
+        &self,
+        stage: TransportStage,
+        certainty: DeliveryCertainty,
+    ) -> Result<(), TransportError> {
+        let guard = self.state.lock().map_err(|_| TransportError::Framing {
+            stage,
+            kind: FramingFailureKind::CoordinatorPoisoned,
+            win32_code: None,
+            certainty,
+        })?;
+        if guard.poisoned_unsettled {
+            return Err(TransportError::Framing {
+                stage,
+                kind: FramingFailureKind::CompletionUncertain,
+                win32_code: None,
+                certainty,
+            });
+        }
+        Ok(())
+    }
+
     #[cfg(test)]
     pub(super) fn is_poisoned_unsettled(&self) -> bool {
         self.state
@@ -119,13 +170,35 @@ impl RetirementCoordinator {
     }
 
     #[cfg(test)]
-    pub(super) fn snapshot(&self) -> Result<(Option<u64>, Option<u64>, bool), ()> {
+    pub(crate) fn snapshot(&self) -> Result<(Option<u64>, Option<u64>, bool), ()> {
         let guard = self.state.lock().map_err(|_| ())?;
         Ok((
             guard.active_gen,
             guard.retiring_gen,
             guard.poisoned_unsettled,
         ))
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn stress_async_wakeup_race(
+        self: &Arc<Self>,
+        iterations: usize,
+    ) -> Result<(), TransportError> {
+        for _ in 0..iterations {
+            let dl = Instant::now() + Duration::from_secs(2);
+            let pre = self.reserve_generation_async(dl, None).await?;
+            let gen_id = pre.gen_id();
+            let ticket = pre.enter_owner_thread();
+            self.begin_retire(gen_id);
+
+            let mover = std::thread::spawn(move || {
+                ticket.finish(true);
+            });
+            self.wait_until_retired_async(gen_id, Instant::now() + Duration::from_secs(2))
+                .await?;
+            let _ = mover.join();
+        }
+        Ok(())
     }
 
     #[cfg(test)]
@@ -226,16 +299,262 @@ impl RetirementCoordinator {
         }
     }
 
+    /// Atomically reserves the next generation slot without blocking the
+    /// calling Tokio executor thread while a prior generation finishes retiring.
+    pub(super) async fn reserve_generation_async(
+        self: &Arc<Self>,
+        deadline: Instant,
+        caller_cancel: Option<&watch::Receiver<bool>>,
+    ) -> Result<PreSpawnReservation, TransportError> {
+        let mut waiter = AsyncWaiterGuard::new(self);
+        let mut sleep: Option<Pin<Box<tokio::time::Sleep>>> = None;
+        let cancel_rx_check = caller_cancel;
+        let mut cancel_rx_watch = caller_cancel.cloned();
+
+        let wait_fut = poll_fn(|cx: &mut Context<'_>| {
+            if let Some(cancel_rx) = cancel_rx_check
+                && *cancel_rx.borrow()
+            {
+                return Poll::Ready(Err(TransportError::Cancelled {
+                    stage: TransportStage::Coordination,
+                    certainty: DeliveryCertainty::NotSent,
+                }));
+            }
+
+            let mut guard = match self.state.lock() {
+                Ok(g) => g,
+                Err(_) => {
+                    return Poll::Ready(Err(TransportError::Framing {
+                        stage: TransportStage::Coordination,
+                        kind: FramingFailureKind::CoordinatorPoisoned,
+                        win32_code: None,
+                        certainty: DeliveryCertainty::NotSent,
+                    }));
+                }
+            };
+
+            if guard.poisoned_unsettled {
+                return Poll::Ready(Err(TransportError::Framing {
+                    stage: TransportStage::Coordination,
+                    kind: FramingFailureKind::CompletionUncertain,
+                    win32_code: None,
+                    certainty: DeliveryCertainty::NotSent,
+                }));
+            }
+
+            if guard.active_gen.is_some() {
+                return Poll::Ready(Err(TransportError::Framing {
+                    stage: TransportStage::Coordination,
+                    kind: FramingFailureKind::ActiveGenerationBusy,
+                    win32_code: None,
+                    certainty: DeliveryCertainty::NotSent,
+                }));
+            }
+
+            if guard.retiring_gen.is_some() {
+                let now = Instant::now();
+                if now >= deadline {
+                    return Poll::Ready(Err(TransportError::Framing {
+                        stage: TransportStage::Coordination,
+                        kind: FramingFailureKind::PreviousGenerationRetiring,
+                        win32_code: None,
+                        certainty: DeliveryCertainty::NotSent,
+                    }));
+                }
+                // Register waiter under state mutex so exit notifications cannot be lost.
+                guard.register_waiter(&mut waiter.waiter_id, cx.waker());
+                drop(guard);
+
+                let rem = deadline
+                    .saturating_duration_since(now)
+                    .max(Duration::from_millis(1));
+                let s = sleep.get_or_insert_with(|| Box::pin(tokio::time::sleep(rem)));
+                while s.as_mut().poll(cx).is_ready() {
+                    let now_after = Instant::now();
+                    if now_after >= deadline {
+                        // Recheck state once right at expiry so settled wins ties.
+                        if let Ok(g2) = self.state.lock()
+                            && g2.retiring_gen.is_some()
+                        {
+                            return Poll::Ready(Err(TransportError::Framing {
+                                stage: TransportStage::Coordination,
+                                kind: FramingFailureKind::PreviousGenerationRetiring,
+                                win32_code: None,
+                                certainty: DeliveryCertainty::NotSent,
+                            }));
+                        }
+                        cx.waker().wake_by_ref();
+                        return Poll::Pending;
+                    }
+                    let next_rem = deadline
+                        .saturating_duration_since(now_after)
+                        .max(Duration::from_millis(1));
+                    *s = Box::pin(tokio::time::sleep(next_rem));
+                }
+                return Poll::Pending;
+            }
+
+            if guard.exhausted {
+                return Poll::Ready(Err(TransportError::Framing {
+                    stage: TransportStage::Coordination,
+                    kind: FramingFailureKind::GenerationExhausted,
+                    win32_code: None,
+                    certainty: DeliveryCertainty::NotSent,
+                }));
+            }
+
+            let gen_id = guard.next_gen_id;
+            match gen_id.checked_add(1) {
+                Some(next) => guard.next_gen_id = next,
+                None => guard.exhausted = true,
+            }
+            guard.active_gen = Some(gen_id);
+            Poll::Ready(Ok(PreSpawnReservation {
+                coordinator: Arc::clone(self),
+                gen_id,
+                handed_to_owner: false,
+            }))
+        });
+
+        // Drive persistent cancel watch cleanly alongside `wait_fut` without dropping `changed()`.
+        let Some(ref mut cancel_rx) = cancel_rx_watch else {
+            return wait_fut.await;
+        };
+        let mut wait_fut = Box::pin(wait_fut);
+        let mut cancel_fut = Box::pin(cancel_rx.wait_for(|v| *v));
+        poll_fn(|cx: &mut Context<'_>| {
+            if let Poll::Ready(res) = wait_fut.as_mut().poll(cx) {
+                return Poll::Ready(res);
+            }
+            if let Poll::Ready(Ok(_)) = cancel_fut.as_mut().poll(cx) {
+                return Poll::Ready(Err(TransportError::Cancelled {
+                    stage: TransportStage::Coordination,
+                    certainty: DeliveryCertainty::NotSent,
+                }));
+            }
+            Poll::Pending
+        })
+        .await
+    }
+
     /// Transitions an active generation into `retiring_gen` ONLY if it is still
     /// `active_gen`. Never revives an already-settled generation.
-    pub(super) fn begin_retire(&self, gen_id: u64) {
-        if let Ok(mut guard) = self.state.lock()
-            && guard.active_gen == Some(gen_id)
-        {
-            guard.active_gen = None;
-            guard.retiring_gen = Some(gen_id);
-            self.settled_cvar.notify_all();
+    pub(crate) fn begin_retire(&self, gen_id: u64) {
+        let waiters = match self.state.lock() {
+            Ok(mut guard) => {
+                if guard.active_gen == Some(gen_id) {
+                    guard.active_gen = None;
+                    guard.retiring_gen = Some(gen_id);
+                    self.settled_cvar.notify_all();
+                    guard.take_async_waiters()
+                } else {
+                    Vec::new()
+                }
+            }
+            Err(_) => Vec::new(),
+        };
+        for w in waiters {
+            w.wake();
         }
+    }
+
+    /// Waits boundedly and asynchronously for the native owner thread to settle
+    /// generation `gen_id`. Expiration preserves `retiring_gen` so replacement
+    /// generations remain fenced until kernel drain finishes.
+    pub(crate) async fn wait_until_retired_async(
+        &self,
+        gen_id: u64,
+        cleanup_deadline: Instant,
+    ) -> Result<(), TransportError> {
+        let mut waiter = AsyncWaiterGuard::new(self);
+        let mut sleep: Option<Pin<Box<tokio::time::Sleep>>> = None;
+
+        poll_fn(|cx: &mut Context<'_>| {
+            let mut guard = match self.state.lock() {
+                Ok(g) => g,
+                Err(_) => {
+                    return Poll::Ready(Err(TransportError::Framing {
+                        stage: TransportStage::Cleanup,
+                        kind: FramingFailureKind::CoordinatorPoisoned,
+                        win32_code: None,
+                        certainty: DeliveryCertainty::MayHaveExecuted,
+                    }));
+                }
+            };
+
+            if guard.poisoned_unsettled {
+                return Poll::Ready(Err(TransportError::Framing {
+                    stage: TransportStage::Cleanup,
+                    kind: FramingFailureKind::CompletionUncertain,
+                    win32_code: None,
+                    certainty: DeliveryCertainty::MayHaveExecuted,
+                }));
+            }
+
+            let still_live = guard.active_gen == Some(gen_id) || guard.retiring_gen == Some(gen_id);
+            if !still_live {
+                return Poll::Ready(Ok(()));
+            }
+
+            let now = Instant::now();
+            if now >= cleanup_deadline {
+                return Poll::Ready(Err(TransportError::Framing {
+                    stage: TransportStage::Cleanup,
+                    kind: FramingFailureKind::CleanupTimedOut,
+                    win32_code: None,
+                    certainty: DeliveryCertainty::MayHaveExecuted,
+                }));
+            }
+
+            // Register waker under mutex before dropping lock or polling timer.
+            guard.register_waiter(&mut waiter.waiter_id, cx.waker());
+            drop(guard);
+
+            let rem = cleanup_deadline
+                .saturating_duration_since(now)
+                .max(Duration::from_millis(1));
+            let s = sleep.get_or_insert_with(|| Box::pin(tokio::time::sleep(rem)));
+            while s.as_mut().poll(cx).is_ready() {
+                let now_after = Instant::now();
+                if now_after >= cleanup_deadline {
+                    match self.state.lock() {
+                        Ok(g2) => {
+                            if g2.poisoned_unsettled {
+                                return Poll::Ready(Err(TransportError::Framing {
+                                    stage: TransportStage::Cleanup,
+                                    kind: FramingFailureKind::CompletionUncertain,
+                                    win32_code: None,
+                                    certainty: DeliveryCertainty::MayHaveExecuted,
+                                }));
+                            }
+                            if g2.active_gen != Some(gen_id) && g2.retiring_gen != Some(gen_id) {
+                                return Poll::Ready(Ok(()));
+                            }
+                        }
+                        Err(_) => {
+                            return Poll::Ready(Err(TransportError::Framing {
+                                stage: TransportStage::Cleanup,
+                                kind: FramingFailureKind::CoordinatorPoisoned,
+                                win32_code: None,
+                                certainty: DeliveryCertainty::MayHaveExecuted,
+                            }));
+                        }
+                    }
+                    return Poll::Ready(Err(TransportError::Framing {
+                        stage: TransportStage::Cleanup,
+                        kind: FramingFailureKind::CleanupTimedOut,
+                        win32_code: None,
+                        certainty: DeliveryCertainty::MayHaveExecuted,
+                    }));
+                }
+                let next_rem = cleanup_deadline
+                    .saturating_duration_since(now_after)
+                    .max(Duration::from_millis(1));
+                *s = Box::pin(tokio::time::sleep(next_rem));
+            }
+            Poll::Pending
+        })
+        .await
     }
 
     /// Waits boundedly for the native owner thread to settle generation `gen_id`.
@@ -292,14 +611,21 @@ impl RetirementCoordinator {
     }
 
     fn release_pre_spawn(&self, gen_id: u64) {
-        if let Ok(mut guard) = self.state.lock() {
-            if guard.active_gen == Some(gen_id) {
-                guard.active_gen = None;
+        let waiters = match self.state.lock() {
+            Ok(mut guard) => {
+                if guard.active_gen == Some(gen_id) {
+                    guard.active_gen = None;
+                }
+                if guard.retiring_gen == Some(gen_id) {
+                    guard.retiring_gen = None;
+                }
+                self.settled_cvar.notify_all();
+                guard.take_async_waiters()
             }
-            if guard.retiring_gen == Some(gen_id) {
-                guard.retiring_gen = None;
-            }
-            self.settled_cvar.notify_all();
+            Err(_) => Vec::new(),
+        };
+        for w in waiters {
+            w.wake();
         }
     }
 
@@ -317,7 +643,7 @@ impl RetirementCoordinator {
             std::thread::sleep(d);
         }
 
-        match self.state.lock() {
+        let waiters = match self.state.lock() {
             Ok(mut guard) => {
                 if guard.active_gen == Some(gen_id) {
                     guard.active_gen = None;
@@ -330,6 +656,7 @@ impl RetirementCoordinator {
                     guard.poisoned_unsettled = true;
                 }
                 self.settled_cvar.notify_all();
+                guard.take_async_waiters()
             }
             Err(poisoned) => {
                 let mut guard = poisoned.into_inner();
@@ -341,7 +668,35 @@ impl RetirementCoordinator {
                 }
                 guard.poisoned_unsettled = true;
                 self.settled_cvar.notify_all();
+                guard.take_async_waiters()
             }
+        };
+        for w in waiters {
+            w.wake();
+        }
+    }
+}
+
+struct AsyncWaiterGuard<'a> {
+    coordinator: &'a RetirementCoordinator,
+    waiter_id: Option<u64>,
+}
+
+impl<'a> AsyncWaiterGuard<'a> {
+    const fn new(coordinator: &'a RetirementCoordinator) -> Self {
+        Self {
+            coordinator,
+            waiter_id: None,
+        }
+    }
+}
+
+impl Drop for AsyncWaiterGuard<'_> {
+    fn drop(&mut self) {
+        if let Some(id) = self.waiter_id.take()
+            && let Ok(mut guard) = self.coordinator.state.lock()
+        {
+            guard.async_waiters.retain(|(wid, _)| *wid != id);
         }
     }
 }

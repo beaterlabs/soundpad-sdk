@@ -2,9 +2,13 @@
 
 #![forbid(unsafe_code)]
 
+use core::future::Future;
+use core::pin::Pin;
+
 use crate::error::{TransportError, TransportStage};
 use crate::protocol::command::Command;
 use crate::transport::policy::{ExchangeResult, TransportConfig};
+use crate::transport::{AsyncTransportBackend, CancelSignal, TransportSession};
 
 /// Crate-private portable placeholder returned on non-Windows hosts.
 #[derive(Debug)]
@@ -29,6 +33,32 @@ impl PipeConnection {
 
     pub(crate) fn shutdown(self) -> Result<(), TransportError> {
         Ok(())
+    }
+}
+
+/// Non-Windows stub backend implementing `AsyncTransportBackend` cleanly.
+pub(crate) struct DefaultTransportBackend;
+
+impl DefaultTransportBackend {
+    pub(crate) fn new() -> Self {
+        Self
+    }
+}
+
+impl AsyncTransportBackend for DefaultTransportBackend {
+    fn connect_with_deadline<'a>(
+        &'a self,
+        config: &'a TransportConfig,
+        _connect_deadline: tokio::time::Instant,
+        _cancel: &'a CancelSignal,
+    ) -> Pin<Box<dyn Future<Output = Result<Box<dyn TransportSession>, TransportError>> + Send + 'a>>
+    {
+        Box::pin(async move {
+            let _validated = config.validate()?;
+            Err(TransportError::UnsupportedPlatform {
+                stage: TransportStage::Connect,
+            })
+        })
     }
 }
 

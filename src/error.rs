@@ -9,7 +9,7 @@
 #![forbid(unsafe_code)]
 
 use core::fmt;
-use std::error::Error;
+use std::error::Error as StdError;
 
 /// Failures detected while validating typed arguments or preflighting a command
 /// before allocation or submission.
@@ -241,7 +241,7 @@ impl fmt::Display for InputError {
     }
 }
 
-impl Error for InputError {}
+impl StdError for InputError {}
 
 /// Failures detected while validating or decoding a complete response frame.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -655,15 +655,31 @@ impl fmt::Display for ProtocolError {
     }
 }
 
-impl Error for ProtocolError {}
+impl StdError for ProtocolError {}
 
-/// Dispatch and execution certainty for failures without a verified reply.
+/// Dispatch and execution certainty for SDK failures without an attributable valid reply.
+///
+/// # Scope across operations
+/// - **Command RPCs** (`Client::ping`, `Client::product_version`, etc.):
+///   - [`DeliveryCertainty::NotSent`] guarantees the failure occurred strictly
+///     before native pipe write submission (`CreateFileW` / connect / queue /
+///     validation / `PreflightPeek` / pre-submit `WriteFile`), so Soundpad
+///     could not have received or acted on the command.
+///   - [`DeliveryCertainty::MayHaveExecuted`] indicates native write submission
+///     was entered or response framing/completion became uncertain. Callers must
+///     **never** automatically replay mutating commands in this state without
+///     application-level state reconciliation.
+/// - **Non-command lifecycle operations** (such as `ClientConfig` builders,
+///   `Client::connect`, `Client::connect_with_config`, and `Client::shutdown`):
+///   `DeliveryCertainty::NotSent` strictly applies, because no command payload
+///   was encoded or transmitted to Soundpad for those configuration, setup,
+///   or teardown calls.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum DeliveryCertainty {
-    /// Failure occurred strictly before native write submission to the pipe.
+pub enum DeliveryCertainty {
+    /// Failure occurred strictly prior to submitting request bytes to Soundpad.
     NotSent,
-    /// Native write submission was entered or response framing became uncertain;
-    /// callers must never automatically replay mutating commands.
+    /// Native write submission was entered or reply/worker completion became
+    /// uncertain; callers must never automatically replay mutating commands.
     MayHaveExecuted,
 }
 
@@ -946,10 +962,10 @@ pub(crate) enum TransportError {
 
 impl TransportError {
     #[cfg_attr(
-        not(test),
+        all(not(windows), not(test)),
         expect(
             dead_code,
-            reason = "Transport metadata accessors are consumed by tests and M4 session error mapping"
+            reason = "consumed by cfg(windows) engine and portable tests"
         )
     )]
     pub(crate) const fn delivery_certainty(&self) -> DeliveryCertainty {
@@ -964,10 +980,6 @@ impl TransportError {
         }
     }
 
-    #[cfg_attr(
-        all(not(windows), not(test)),
-        expect(dead_code, reason = "consumed by cfg(windows) engine and tests")
-    )]
     pub(crate) const fn invalidates_connection(&self) -> bool {
         match self {
             Self::InvalidInput(_) => false,
@@ -1157,8 +1169,8 @@ impl fmt::Display for TransportError {
     }
 }
 
-impl Error for TransportError {
-    fn source(&self) -> Option<&(dyn Error + 'static)> {
+impl StdError for TransportError {
+    fn source(&self) -> Option<&(dyn StdError + 'static)> {
         match self {
             Self::InvalidInput(err) => Some(err),
             Self::Protocol { error, .. } => Some(error),
@@ -1166,3 +1178,656 @@ impl Error for TransportError {
         }
     }
 }
+
+/// Lifecycle stage at which a public SDK [`Error`] occurred.
+#[non_exhaustive]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ErrorStage {
+    /// Failed validating caller-supplied [`ClientConfig`](crate::ClientConfig).
+    Configuration,
+    /// Failed preflighting or encoding typed command arguments prior to queueing.
+    Validation,
+    /// Failed verifying platform or active async runtime requirements.
+    Platform,
+    /// Failed coordinating exclusive native pipe generation ownership.
+    Coordination,
+    /// Failed opening the local Soundpad named-pipe endpoint.
+    Connect,
+    /// Failed querying or configuring named-pipe message mode.
+    PipeSetup,
+    /// Failed reserving capacity, waiting in queue, or timing out prior to dispatch.
+    Queue,
+    /// Failed during pre-write pipe cleanliness check (`PeekNamedPipe`).
+    PreflightPeek,
+    /// Failed before or during pipe request write submission.
+    Write,
+    /// Failed while waiting for or reading response frame chunks.
+    Read,
+    /// Failed validating or decoding a delimited response payload.
+    Parse,
+    /// Failed draining native cancellation or retiring a pipe generation.
+    Cleanup,
+    /// Failed executing or awaiting shared client shutdown.
+    Shutdown,
+}
+
+impl ErrorStage {
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Configuration => "configuration",
+            Self::Validation => "validation",
+            Self::Platform => "platform",
+            Self::Coordination => "coordination",
+            Self::Connect => "connect",
+            Self::PipeSetup => "pipe setup",
+            Self::Queue => "queue",
+            Self::PreflightPeek => "preflight peek",
+            Self::Write => "write",
+            Self::Read => "read",
+            Self::Parse => "parse",
+            Self::Cleanup => "cleanup",
+            Self::Shutdown => "shutdown",
+        }
+    }
+}
+
+/// Sanitized reason for pre-submission input or configuration validation failures.
+#[non_exhaustive]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum InputFailureKind {
+    /// A domain invariant failed (empty string, out-of-domain index/range).
+    InvalidArgument,
+    /// Text or path input contained unsupported control, quote, NUL, or lexical syntax.
+    UnsupportedRepresentation,
+    /// A numeric parameter fell outside verified wire or configuration bounds.
+    NumericRange,
+    /// Encoded wire request exceeds the configured request byte cap.
+    RequestTooLarge,
+    /// Internal encoding buffer capacity reservation failed.
+    InternalBuffer,
+}
+
+impl InputFailureKind {
+    const fn description(self) -> &'static str {
+        match self {
+            Self::InvalidArgument => "invalid argument invariant",
+            Self::UnsupportedRepresentation => "unsupported text or path representation",
+            Self::NumericRange => "numeric value outside allowed bounds",
+            Self::RequestTooLarge => "encoded request exceeds size limit",
+            Self::InternalBuffer => "internal command buffer allocation error",
+        }
+    }
+}
+
+/// Sanitized classification for pipe framing, byte-count, or native owner lifecycle errors.
+#[non_exhaustive]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum FramingKind {
+    /// Pipe already contained unread unsolicited bytes prior to dispatch.
+    UnsolicitedData,
+    /// Response allocation capacity exceeded configured memory safety budget.
+    AllocationBudgetExceeded,
+    /// Internal buffer reservation failed without OOM panic.
+    AllocationFailed,
+    /// Pipe closed before a complete delimited message arrived.
+    IncompleteMessage,
+    /// Native write wrote fewer bytes than the encoded frame.
+    ShortWrite,
+    /// Native I/O reported a byte count exceeding the DMA read chunk capacity.
+    InvalidByteCount,
+    /// Dedicated native pipe owner thread panicked unexpectedly.
+    OwnerPanicked,
+    /// Terminal native completion could not be verified; generation permanently poisoned.
+    CompletionUncertain,
+    /// Previous generation was still retiring when replacement deadline expired.
+    PreviousGenerationRetiring,
+    /// Logical connection already held an active generation slot.
+    ActiveGenerationBusy,
+    /// Generation counter exhausted cleanly without wrapping.
+    GenerationExhausted,
+    /// Operating system failed to spawn dedicated native pipe owner thread.
+    ThreadSpawnFailed,
+    /// Owner thread exited before completing startup handshake.
+    HandshakeDisconnected,
+    /// Native wait primitive returned an unexpected failure.
+    UnexpectedWaitFailure,
+}
+
+impl FramingKind {
+    const fn description(self) -> &'static str {
+        match self {
+            Self::UnsolicitedData => "unexpected unread bytes present on pipe before dispatch",
+            Self::AllocationBudgetExceeded => {
+                "response buffer allocation exceeded configured budget"
+            }
+            Self::AllocationFailed => "failed to reserve bounded response buffer capacity",
+            Self::IncompleteMessage => "pipe closed prior to message completion",
+            Self::ShortWrite => "native write transferred fewer bytes than full request",
+            Self::InvalidByteCount => "native API returned invalid byte count",
+            Self::OwnerPanicked => "native pipe owner thread panicked",
+            Self::CompletionUncertain => {
+                "terminal native completion uncertain; generation poisoned"
+            }
+            Self::PreviousGenerationRetiring => {
+                "previous pipe generation still draining retirement"
+            }
+            Self::ActiveGenerationBusy => "pipe generation already active",
+            Self::GenerationExhausted => "pipe generation counter exhausted",
+            Self::ThreadSpawnFailed => "failed to spawn native pipe owner thread",
+            Self::HandshakeDisconnected => "native pipe startup handshake disconnected",
+            Self::UnexpectedWaitFailure => "native wait primitive failed unexpectedly",
+        }
+    }
+}
+
+/// Sanitized classification for decoded wire payload or protocol framing errors.
+#[non_exhaustive]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ProtocolFailureKind {
+    /// Peer reply exceeded configured `max_response_bytes`.
+    ResponseTooLarge,
+    /// Reply payload is not valid UTF-8.
+    InvalidEncoding,
+    /// Reply did not conform to expected command response shape.
+    MalformedResponse,
+    /// Status-position response did not match recognized status token grammar.
+    InvalidStatus,
+    /// Free-text response collided ambiguously with status token grammar.
+    AmbiguousResponse,
+    /// Structurally valid value fell outside verified SDK enum/flag domain.
+    UnknownValue,
+    /// XML payload violated well-formedness, DTD, entity, or schema constraints.
+    InvalidXml,
+    /// XML payload exceeded structural depth, element, attribute, field, icon, or model cap.
+    XmlLimitExceeded,
+}
+
+impl ProtocolFailureKind {
+    const fn description(self) -> &'static str {
+        match self {
+            Self::ResponseTooLarge => "peer response exceeded configured maximum response size",
+            Self::InvalidEncoding => "response bytes are not valid UTF-8",
+            Self::MalformedResponse => "response payload did not match command format",
+            Self::InvalidStatus => "invalid response status token",
+            Self::AmbiguousResponse => "free-text payload matches status token syntax",
+            Self::UnknownValue => "unknown or unverified response value",
+            Self::InvalidXml => "invalid or disallowed XML payload",
+            Self::XmlLimitExceeded => "XML structural or memory limit exceeded",
+        }
+    }
+}
+
+/// Sanitized Soundpad server application rejection status (for example `R-404`).
+///
+/// Retains the parsed numeric code without speculative HTTP-style status
+/// labels pending upstream probe verification.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct ApplicationError {
+    code: u16,
+}
+
+impl ApplicationError {
+    pub(crate) const fn new(code: u16) -> Self {
+        Self { code }
+    }
+
+    /// Returns the numeric Soundpad status code returned in `R-<code>`.
+    pub const fn code(self) -> u16 {
+        self.code
+    }
+}
+
+impl fmt::Debug for ApplicationError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ApplicationError")
+            .field("code", &self.code)
+            .finish()
+    }
+}
+
+impl fmt::Display for ApplicationError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "R-{:03}", self.code)
+    }
+}
+
+/// Stable public failure classification for [`Error`].
+///
+/// Matches the SDK's six error domains (`Input/Config`, `Platform/Runtime`,
+/// `Availability/Contention`, `Transport/Lifecycle`, `Protocol`, and
+/// `Application`).
+#[non_exhaustive]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ErrorKind {
+    /// Invalid caller [`ClientConfig`](crate::ClientConfig) limit (`DeliveryCertainty::NotSent`).
+    InvalidConfig,
+    /// Invalid typed command input or oversized encoded request (`DeliveryCertainty::NotSent`).
+    InvalidInput(InputFailureKind),
+    /// SDK called on an unsupported non-Windows platform (`DeliveryCertainty::NotSent`).
+    UnsupportedPlatform,
+    /// Required Tokio runtime context is absent or torn down during startup (`DeliveryCertainty::NotSent`).
+    RuntimeUnavailable,
+    /// Local Soundpad named-pipe endpoint was not found.
+    PipeAbsent,
+    /// All local Soundpad pipe instances remained busy past connect deadline.
+    PipeBusy,
+    /// OS denied access opening the local Soundpad named pipe.
+    AccessDenied,
+    /// Named pipe was not configured in Windows message mode (`PIPE_TYPE_MESSAGE`).
+    UnsupportedPipeMode,
+    /// Peer closed or disconnected the named pipe.
+    ServerClosed,
+    /// Bounded client request/reservation queue is full (`DeliveryCertainty::NotSent`, active connection stays healthy).
+    QueueFull,
+    /// Client has closed via shutdown or final handle drop (`DeliveryCertainty::NotSent`).
+    ClientClosed,
+    /// Deadline expired during connect, queue wait, exchange, or bounded parsing.
+    Timeout,
+    /// Operation was cancelled via shutdown or cancellation signal.
+    Cancelled,
+    /// Underlying operating system pipe I/O failure.
+    Io,
+    /// Pipe framing integrity or native owner failure.
+    Framing(FramingKind),
+    /// Async session worker terminated unexpectedly (aborted, panicked, or runtime dropped).
+    WorkerLost,
+    /// Native generation coordinator entered permanent fail-closed poison after uncertain completion.
+    CoordinatorPoisoned,
+    /// Bounded shutdown/retirement wait expired; OS owner thread retains storage safely until kernel drain completes.
+    CleanupTimedOut,
+    /// Delimited response payload validation or decode failure.
+    Protocol(ProtocolFailureKind),
+    /// Soundpad returned a recognized non-200 application rejection code.
+    Application(ApplicationError),
+}
+
+impl ErrorKind {
+    const fn description(self) -> &'static str {
+        match self {
+            Self::InvalidConfig => "invalid client configuration",
+            Self::InvalidInput(kind) => kind.description(),
+            Self::UnsupportedPlatform => {
+                "Soundpad Windows named-pipe transport is unsupported on this platform"
+            }
+            Self::RuntimeUnavailable => "active Tokio runtime unavailable for Soundpad client",
+            Self::PipeAbsent => "Soundpad named-pipe endpoint is not available",
+            Self::PipeBusy => "all Soundpad named-pipe instances are busy",
+            Self::AccessDenied => "access denied opening Soundpad named pipe",
+            Self::UnsupportedPipeMode => "named pipe does not operate in message mode",
+            Self::ServerClosed => "Soundpad named pipe closed or disconnected",
+            Self::QueueFull => "client request queue capacity is full",
+            Self::ClientClosed => "client has shut down or closed",
+            Self::Timeout => "operation deadline exceeded",
+            Self::Cancelled => "operation cancelled",
+            Self::Io => "named-pipe I/O error",
+            Self::Framing(kind) => kind.description(),
+            Self::WorkerLost => "client session worker terminated unexpectedly",
+            Self::CoordinatorPoisoned => "native pipe coordinator is permanently poisoned",
+            Self::CleanupTimedOut => {
+                "cleanup deadline exceeded while native drain continues safely"
+            }
+            Self::Protocol(kind) => kind.description(),
+            Self::Application(_) => "Soundpad rejected the command",
+        }
+    }
+}
+
+/// Public, strictly redacted SDK error returned by [`Client`](crate::Client)
+/// and [`ClientConfig`](crate::ClientConfig).
+///
+/// Never exposes file paths, sound titles, category names, search terms,
+/// named-pipe paths, OS error message localization strings, or raw protocol bytes
+/// in `Debug`, `Display`, or error chaining (`Error::source()` is always `None`).
+#[derive(Clone, PartialEq, Eq)]
+pub struct Error {
+    kind: ErrorKind,
+    certainty: DeliveryCertainty,
+    stage: ErrorStage,
+    command: Option<&'static str>,
+    win32_code: Option<u32>,
+}
+
+impl Error {
+    pub(crate) const fn new(
+        kind: ErrorKind,
+        certainty: DeliveryCertainty,
+        stage: ErrorStage,
+        command: Option<&'static str>,
+        win32_code: Option<u32>,
+    ) -> Self {
+        Self {
+            kind,
+            certainty,
+            stage,
+            command,
+            win32_code,
+        }
+    }
+
+    /// Returns the structured public failure category for branching without string parsing.
+    pub const fn kind(&self) -> &ErrorKind {
+        &self.kind
+    }
+
+    /// Returns whether this failure happened strictly before request submission or
+    /// after possible execution. For non-command errors (`command()` is `None`),
+    /// always returns [`DeliveryCertainty::NotSent`].
+    pub const fn delivery_certainty(&self) -> DeliveryCertainty {
+        self.certainty
+    }
+
+    /// Returns the lifecycle stage where this failure occurred.
+    pub const fn stage(&self) -> ErrorStage {
+        self.stage
+    }
+
+    /// Returns the static Soundpad command wire name (`"IsAlive"`, `"GetVersion"`, etc.)
+    /// when the failure occurred on a command invocation, or `None` for config,
+    /// connect, or shutdown operations.
+    pub const fn command(&self) -> Option<&'static str> {
+        self.command
+    }
+
+    /// Returns the raw numeric Win32 error code when reported by native pipe I/O.
+    pub const fn win32_code(&self) -> Option<u32> {
+        self.win32_code
+    }
+
+    /// Returns the numeric application status code if Soundpad rejected the command.
+    pub const fn application_code(&self) -> Option<u16> {
+        match self.kind {
+            ErrorKind::Application(app) => Some(app.code()),
+            _ => None,
+        }
+    }
+
+    /// Returns `true` iff `self.delivery_certainty() == DeliveryCertainty::NotSent`.
+    pub const fn is_definitely_not_sent(&self) -> bool {
+        matches!(self.certainty, DeliveryCertainty::NotSent)
+    }
+
+    /// Returns `true` iff `self.delivery_certainty() == DeliveryCertainty::MayHaveExecuted`.
+    pub const fn may_have_executed(&self) -> bool {
+        matches!(self.certainty, DeliveryCertainty::MayHaveExecuted)
+    }
+
+    /// Returns `true` for deadline expirations (`ErrorKind::Timeout` or `ErrorKind::CleanupTimedOut`).
+    pub const fn is_timeout(&self) -> bool {
+        matches!(self.kind, ErrorKind::Timeout | ErrorKind::CleanupTimedOut)
+    }
+
+    /// Returns `true` if the operation was cancelled (`ErrorKind::Cancelled`).
+    pub const fn is_cancelled(&self) -> bool {
+        matches!(self.kind, ErrorKind::Cancelled)
+    }
+
+    /// Returns `true` if admission rejected the call due to queue saturation (`ErrorKind::QueueFull`).
+    pub const fn is_queue_full(&self) -> bool {
+        matches!(self.kind, ErrorKind::QueueFull)
+    }
+
+    /// Returns `true` if the client/server channel or worker is closed or poisoned.
+    pub const fn is_closed(&self) -> bool {
+        matches!(
+            self.kind,
+            ErrorKind::ClientClosed
+                | ErrorKind::ServerClosed
+                | ErrorKind::WorkerLost
+                | ErrorKind::CoordinatorPoisoned
+        )
+    }
+
+    pub(crate) fn from_input(
+        err: InputError,
+        stage: ErrorStage,
+        command: Option<&'static str>,
+    ) -> Self {
+        let (kind, cmd) = match err {
+            InputError::InvalidArgument { command, .. } => {
+                (InputFailureKind::InvalidArgument, Some(command))
+            }
+            InputError::UnsupportedRepresentation { command, .. } => {
+                (InputFailureKind::UnsupportedRepresentation, Some(command))
+            }
+            InputError::NumericRange { command, .. } => (InputFailureKind::NumericRange, command),
+            InputError::RequestTooLarge { command, .. } => {
+                (InputFailureKind::RequestTooLarge, Some(command))
+            }
+            InputError::OutputBufferNotEmpty { command, .. }
+            | InputError::BufferReservationFailed { command, .. } => {
+                (InputFailureKind::InternalBuffer, Some(command))
+            }
+        };
+        Self {
+            kind: ErrorKind::InvalidInput(kind),
+            certainty: DeliveryCertainty::NotSent,
+            stage,
+            command: command.or(cmd),
+            win32_code: None,
+        }
+    }
+
+    pub(crate) fn from_config_input(err: InputError) -> Self {
+        let mut out = Self::from_input(err, ErrorStage::Configuration, None);
+        out.kind = ErrorKind::InvalidConfig;
+        out.command = None;
+        out
+    }
+
+    pub(crate) fn from_transport(err: TransportError, command: Option<&'static str>) -> Self {
+        match err {
+            TransportError::InvalidInput(input) => {
+                Self::from_input(input, ErrorStage::Validation, command)
+            }
+            TransportError::UnsupportedPlatform { stage } => Self {
+                kind: ErrorKind::UnsupportedPlatform,
+                certainty: DeliveryCertainty::NotSent,
+                stage: map_stage(stage),
+                command,
+                win32_code: None,
+            },
+            TransportError::Unavailable {
+                stage,
+                kind,
+                win32_code,
+                certainty,
+            } => Self {
+                kind: match kind {
+                    AvailabilityKind::Absent => ErrorKind::PipeAbsent,
+                    AvailabilityKind::Busy => ErrorKind::PipeBusy,
+                    AvailabilityKind::AccessDenied => ErrorKind::AccessDenied,
+                    AvailabilityKind::UnsupportedPipeMode => ErrorKind::UnsupportedPipeMode,
+                    AvailabilityKind::ServerClosed => ErrorKind::ServerClosed,
+                },
+                certainty,
+                stage: map_stage(stage),
+                command,
+                win32_code,
+            },
+            TransportError::DeadlineExceeded { stage, certainty } => Self {
+                kind: ErrorKind::Timeout,
+                certainty,
+                stage: map_stage(stage),
+                command,
+                win32_code: None,
+            },
+            TransportError::Cancelled { stage, certainty } => Self {
+                kind: ErrorKind::Cancelled,
+                certainty,
+                stage: map_stage(stage),
+                command,
+                win32_code: None,
+            },
+            TransportError::Io {
+                stage,
+                win32_code,
+                certainty,
+            } => Self {
+                kind: ErrorKind::Io,
+                certainty,
+                stage: map_stage(stage),
+                command,
+                win32_code,
+            },
+            TransportError::Framing {
+                stage,
+                kind,
+                win32_code,
+                certainty,
+            } => {
+                let mapped_kind = match kind {
+                    FramingFailureKind::UnexpectedUnsolicitedMessage => {
+                        ErrorKind::Framing(FramingKind::UnsolicitedData)
+                    }
+                    FramingFailureKind::ResponseTooLarge => {
+                        ErrorKind::Protocol(ProtocolFailureKind::ResponseTooLarge)
+                    }
+                    FramingFailureKind::AllocationBudgetExceeded => {
+                        ErrorKind::Framing(FramingKind::AllocationBudgetExceeded)
+                    }
+                    FramingFailureKind::AllocationFailed => {
+                        ErrorKind::Framing(FramingKind::AllocationFailed)
+                    }
+                    FramingFailureKind::IncompleteMessage => {
+                        ErrorKind::Framing(FramingKind::IncompleteMessage)
+                    }
+                    FramingFailureKind::ShortWrite => ErrorKind::Framing(FramingKind::ShortWrite),
+                    FramingFailureKind::InvalidByteCount => {
+                        ErrorKind::Framing(FramingKind::InvalidByteCount)
+                    }
+                    FramingFailureKind::OwnerThreadPanicked => {
+                        ErrorKind::Framing(FramingKind::OwnerPanicked)
+                    }
+                    FramingFailureKind::CompletionUncertain => {
+                        ErrorKind::Framing(FramingKind::CompletionUncertain)
+                    }
+                    FramingFailureKind::CoordinatorPoisoned => ErrorKind::CoordinatorPoisoned,
+                    FramingFailureKind::PreviousGenerationRetiring => {
+                        ErrorKind::Framing(FramingKind::PreviousGenerationRetiring)
+                    }
+                    FramingFailureKind::ActiveGenerationBusy => {
+                        ErrorKind::Framing(FramingKind::ActiveGenerationBusy)
+                    }
+                    FramingFailureKind::GenerationExhausted => {
+                        ErrorKind::Framing(FramingKind::GenerationExhausted)
+                    }
+                    FramingFailureKind::ThreadSpawnFailed => {
+                        ErrorKind::Framing(FramingKind::ThreadSpawnFailed)
+                    }
+                    FramingFailureKind::HandshakeDisconnected => {
+                        ErrorKind::Framing(FramingKind::HandshakeDisconnected)
+                    }
+                    FramingFailureKind::CleanupTimedOut => ErrorKind::CleanupTimedOut,
+                    FramingFailureKind::UnexpectedWaitFailure => {
+                        ErrorKind::Framing(FramingKind::UnexpectedWaitFailure)
+                    }
+                };
+                Self {
+                    kind: mapped_kind,
+                    certainty,
+                    stage: map_stage(stage),
+                    command,
+                    win32_code,
+                }
+            }
+            TransportError::Protocol {
+                error,
+                disposition: _,
+                certainty,
+            } => {
+                let (kind, stage) = match error {
+                    ProtocolError::ResponseTooLarge { .. } => (
+                        ErrorKind::Protocol(ProtocolFailureKind::ResponseTooLarge),
+                        ErrorStage::Read,
+                    ),
+                    ProtocolError::InvalidEncoding { .. } => (
+                        ErrorKind::Protocol(ProtocolFailureKind::InvalidEncoding),
+                        ErrorStage::Parse,
+                    ),
+                    ProtocolError::MalformedResponse { .. } => (
+                        ErrorKind::Protocol(ProtocolFailureKind::MalformedResponse),
+                        ErrorStage::Parse,
+                    ),
+                    ProtocolError::InvalidStatus { .. } => (
+                        ErrorKind::Protocol(ProtocolFailureKind::InvalidStatus),
+                        ErrorStage::Parse,
+                    ),
+                    ProtocolError::AmbiguousResponse { .. } => (
+                        ErrorKind::Protocol(ProtocolFailureKind::AmbiguousResponse),
+                        ErrorStage::Parse,
+                    ),
+                    ProtocolError::UnknownValue { .. } => (
+                        ErrorKind::Protocol(ProtocolFailureKind::UnknownValue),
+                        ErrorStage::Parse,
+                    ),
+                    ProtocolError::InvalidXml { .. } => (
+                        ErrorKind::Protocol(ProtocolFailureKind::InvalidXml),
+                        ErrorStage::Parse,
+                    ),
+                    ProtocolError::XmlLimitExceeded { .. } => (
+                        ErrorKind::Protocol(ProtocolFailureKind::XmlLimitExceeded),
+                        ErrorStage::Parse,
+                    ),
+                    ProtocolError::DeadlineExceeded { .. } => {
+                        (ErrorKind::Timeout, ErrorStage::Parse)
+                    }
+                    ProtocolError::ApplicationRejected { status, .. } => (
+                        ErrorKind::Application(ApplicationError::new(status.code())),
+                        ErrorStage::Parse,
+                    ),
+                };
+                Self {
+                    kind,
+                    certainty,
+                    stage,
+                    command,
+                    win32_code: None,
+                }
+            }
+        }
+    }
+}
+
+const fn map_stage(stage: TransportStage) -> ErrorStage {
+    match stage {
+        TransportStage::Coordination => ErrorStage::Coordination,
+        TransportStage::Connect => ErrorStage::Connect,
+        TransportStage::PipeSetup => ErrorStage::PipeSetup,
+        TransportStage::PreflightPeek => ErrorStage::PreflightPeek,
+        TransportStage::Write => ErrorStage::Write,
+        TransportStage::Read => ErrorStage::Read,
+        TransportStage::Parse => ErrorStage::Parse,
+        TransportStage::Cleanup => ErrorStage::Cleanup,
+    }
+}
+
+impl fmt::Debug for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Error")
+            .field("kind", &self.kind)
+            .field("certainty", &self.certainty)
+            .field("stage", &self.stage)
+            .field("command", &self.command)
+            .field("win32_code", &self.win32_code)
+            .finish()
+    }
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(cmd) = self.command {
+            write!(f, "command {cmd} failed: ")?;
+        }
+        match self.kind {
+            ErrorKind::Application(app) => write!(f, "Soundpad rejected request with {app}")?,
+            other => write!(f, "{}", other.description())?,
+        }
+        write!(f, " (stage: {}", self.stage.label())?;
+        if let Some(code) = self.win32_code {
+            write!(f, ", win32 error {code}")?;
+        }
+        write!(f, ", {})", self.certainty.label())
+    }
+}
+
+impl StdError for Error {}

@@ -33,3 +33,10 @@ Both types implement manual `Debug`, `Display`, and `std::error::Error` and stor
 ## M3 transport error implementation
 
 M3 extends `src/error.rs` (`#![forbid(unsafe_code)]`) with crate-private redacted transport outcome metadata (`DeliveryCertainty::{NotSent, MayHaveExecuted}`, `TransportStage`, `AvailabilityKind`, `FramingFailureKind`, `FrameDisposition::{CompleteFrame, InvalidateConnection}`, and `TransportError`). Errors expose only numeric Win32 codes (`Option<u32>`), stages, static failure kinds, and certainty without unredacted OS message localization, pipe paths, or wire bytes.
+
+## M4 public error contract
+
+M4 promotes `DeliveryCertainty` (exhaustive binary `{ NotSent, MayHaveExecuted }`) and adds public redacted `Error`, `ErrorKind` (`#[non_exhaustive]`), `ErrorStage` (`#[non_exhaustive]`), `InputFailureKind` (`#[non_exhaustive]`), `FramingKind` (`#[non_exhaustive]`), `ProtocolFailureKind` (`#[non_exhaustive]`), and `ApplicationError` (`code(&self) -> u16`) without exposing internal `InputError`, `ProtocolError`, `TransportError`, `quick_xml`, Win32, or Tokio types:
+
+- **Non-command lifecycle errors:** `ClientConfig` validation (`InvalidConfig`), platform/runtime checks (`UnsupportedPlatform`, `RuntimeUnavailable`), initial `Client::connect` failures, and `Client::shutdown` errors (`CleanupTimedOut`, `WorkerLost`) report `command() == None` and `DeliveryCertainty::NotSent`.
+- **Per-command certainty & redaction:** Pre-dispatch queue, invalidation-drain, pre-write peek/cancel failures, and pre-write timeouts report `DeliveryCertainty::NotSent`; post-write I/O, framing loss, worker abort mid-exchange, late timeout, and `CompleteFrame` protocol/application errors report `DeliveryCertainty::MayHaveExecuted`. `Error::source()` always returns `None` and `Debug`/`Display` carry only static command names, kinds, stages, and numeric codes.

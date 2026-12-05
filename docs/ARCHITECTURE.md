@@ -41,4 +41,13 @@ M3 adds the crate-private (`pub(crate)`) synchronous transport layer in `src/tra
 
 - `transport::policy`: portable `TransportConfig`, `SecurityQosMode`, monotonic `checked_deadline` / `deadline_to_win32_ms` clamping (`1..=u32::MAX - 1`), and `ResponseAccumulator` enforcing logical payload budgets and explicit allocator capacity limits (`try_reserve_exact` relative to `len()`).
 - `transport::windows::retirement`: `#![forbid(unsafe_code)]` atomic `RetirementCoordinator` and generation-scoped `GenerationCancelToken` ensuring at most one active or retiring native generation and sticky fail-closed poison handling.
-- `transport::windows::engine` & `ffi`: `#![forbid(unsafe_code)]` exchange state machine running on one dedicated OS owner thread over the audited `windows/ffi.rs` Win32 overlapped pipe/event/handle boundary ([ADR 0003](adr/0003-unsafe-win32-boundary.md)).
+- `transport::windows::engine` & `ffi`: `#![forbid(unsafe_code)]` exchange state machine running on one dedicated OS owner thread over the audited `windows/ffi.rs` Win32 overlapped pipe/event/handle boundary ([ADR 0003](adr/0003-unsafe-win32-boundary.md)), extended in M4 with non-blocking `tokio::sync::oneshot` / `try_send` (`AsyncPipeConnection`, `ActivePipeControl`) and `RetirementCoordinator` lock-protected `Waker` waiters.
+
+## M4 client & async lifecycle layout
+
+M4 exports the first public SDK surface strictly through `src/lib.rs` (keeping `protocol`, `transport`, and `client` internals crate-private under `#![deny(unsafe_code)]` on `src/lib.rs`, `src/transport/mod.rs`, `windows/mod.rs`, `windows/tests/mod.rs` and `#![forbid(unsafe_code)]` on all new safe `src/client/*` modules per [ADR 0004](adr/0004-async-client-ownership-and-commitment.md)):
+
+- `client::config`: immutable validated `ClientConfig` (`1ns..=86_400s` timeouts, `1..=256` queue capacity defaulting to `32`, `1..=64 MiB` response ceiling defaulting to `16 MiB`).
+- `client::state`: `ExternalGuard` handle separation (triggering non-blocking native shutdown on final user clone drop even when a `current_thread` runtime sits dormant), `ClientShared` FIFO `VecDeque` + `QueueReservation` continuous global capacity tracking across epochs, `RequestSlot` single terminal-result arbiter, and `O(1)` shutdown control signaling.
+- `client::worker`: `WorkerTaskFuture` (`WorkerGuard` held directly on outer spawned future for pre-first-poll safety) and single `std::future::poll_fn` multiplexed worker loop executing at most `1` active transport operation while independently expiring/sweeping queued requests without `tokio/macros` or `spawn_blocking`.
+- `client::mod`: typed async `Client` (`Clone + Send + Sync + Debug` redacted) exposing eager `connect`/`connect_with_config`, `ping` (`RC-41`), `product_version` (`RC-29`), `remote_control_version` (`RC-30`), `is_trial` (`RC-58`, RC `1.1.2+`), and idempotent `shutdown`.
