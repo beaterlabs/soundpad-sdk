@@ -400,16 +400,10 @@ pub(crate) struct ApplicationStatus {
 
 impl ApplicationStatus {
     pub(crate) const fn new(code: u16) -> Self {
-        let kind = match code {
-            400 => ApplicationStatusKind::BadRequest,
-            403 => ApplicationStatusKind::Forbidden,
-            404 => ApplicationStatusKind::NotFound,
-            409 => ApplicationStatusKind::Conflict,
-            429 => ApplicationStatusKind::TooManyRequests,
-            500 => ApplicationStatusKind::InternalError,
-            _ => ApplicationStatusKind::Other,
-        };
-        Self { code, kind }
+        Self {
+            code,
+            kind: ApplicationStatusKind::Unknown,
+        }
     }
 
     pub(crate) const fn code(self) -> u16 {
@@ -421,28 +415,21 @@ impl ApplicationStatus {
     }
 }
 
-/// Sanitized classification for recognized non-200 Soundpad status codes.
+/// Sanitized classification for non-200 Soundpad status codes.
+///
+/// Numeric status codes are retained in [`ApplicationStatus::code`]; semantic
+/// classification beyond the vendor-documented `R-200` acknowledgement remains
+/// unverified pending protocol probes P07 and P12 (no HTTP-style assumptions).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum ApplicationStatusKind {
-    BadRequest,
-    Forbidden,
-    NotFound,
-    Conflict,
-    TooManyRequests,
-    InternalError,
-    Other,
+    /// Provisional non-200 application status awaiting P07/P12 qualification.
+    Unknown,
 }
 
 impl ApplicationStatusKind {
     const fn label(self) -> &'static str {
         match self {
-            Self::BadRequest => "bad request",
-            Self::Forbidden => "forbidden",
-            Self::NotFound => "not found",
-            Self::Conflict => "conflict",
-            Self::TooManyRequests => "too many requests",
-            Self::InternalError => "internal error",
-            Self::Other => "unclassified status",
+            Self::Unknown => "unverified application status",
         }
     }
 }

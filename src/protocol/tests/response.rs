@@ -73,11 +73,20 @@ fn all_40_ack_commands_parse_r200_and_reject_invalid_statuses() {
 
     let status = ApplicationStatus::new(404);
     assert_eq!(status.code(), 404);
-    assert_eq!(status.kind(), ApplicationStatusKind::NotFound);
+    assert_eq!(status.kind(), ApplicationStatusKind::Unknown);
     assert_eq!(
         ApplicationStatus::new(418).kind(),
-        ApplicationStatusKind::Other
+        ApplicationStatusKind::Unknown
     );
+    let rejected_display = format!(
+        "{}",
+        ProtocolError::ApplicationRejected {
+            command: "DoPlaySound",
+            status,
+        }
+    );
+    assert!(rejected_display.contains("R-404"));
+    assert!(rejected_display.contains("unverified application status"));
 }
 
 #[test]

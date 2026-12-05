@@ -26,6 +26,6 @@ The worker drops a connection whose exchange boundary is uncertain, then fails t
 M2 implements the crate-private portable split in `src/error.rs` without external error-macro or parser types:
 
 - `InputError`: `InvalidArgument`, `UnsupportedRepresentation`, `NumericRange`, and `RequestTooLarge`.
-- `ProtocolError`: `ResponseTooLarge`, `InvalidEncoding`, `MalformedResponse`, `InvalidStatus`, `AmbiguousResponse`, `UnknownValue`, `InvalidXml`, `XmlLimitExceeded`, `DeadlineExceeded`, and `ApplicationRejected` (with sanitized `ApplicationStatus`).
+- `ProtocolError`: `ResponseTooLarge`, `InvalidEncoding`, `MalformedResponse`, `InvalidStatus`, `AmbiguousResponse`, `UnknownValue`, `InvalidXml`, `XmlLimitExceeded`, `DeadlineExceeded`, and `ApplicationRejected` (with sanitized `ApplicationStatus` preserving the numeric code and `ApplicationStatusKind::Unknown` without unverified HTTP-style classifications).
 
 Both types implement manual `Debug`, `Display`, and `std::error::Error` and store only static `&'static str` identifiers, numeric metadata, and typed reason enums so raw paths, titles, category names, search terms, raw frames, XML snippets, and icon payloads cannot appear in diagnostics. Transport and client delivery outcomes (`NotSent` / `MayHaveExecuted`) remain deferred to M3–M4.
