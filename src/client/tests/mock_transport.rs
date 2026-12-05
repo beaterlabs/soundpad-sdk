@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::{Notify, oneshot, watch};
 use tokio::time::Instant;
 
+use crate::client::state::RequestSlot;
 use crate::error::{DeliveryCertainty, TransportError, TransportStage};
 use crate::model::{ProductVersion, RemoteControlVersion};
 use crate::protocol::command::CommandId;
@@ -140,11 +141,13 @@ pub(crate) enum ExchangeStep {
 pub(crate) enum RetireStep {
     ImmediateOk,
     ImmediateErr(TransportError),
+    SettleThenHold(BarrierPair),
     Hold {
         barrier: BarrierPair,
         result: Result<(), TransportError>,
     },
     SleepThenOk(core::time::Duration),
+    DetachedSleepThenSettle(core::time::Duration),
 }
 
 struct MockHook {
@@ -172,6 +175,8 @@ pub(crate) struct MockTransportState {
     pub(crate) connect_script: VecDeque<ConnectStep>,
     pub(crate) exchange_script: VecDeque<ExchangeStep>,
     pub(crate) retire_script: VecDeque<RetireStep>,
+    pub(crate) uncertain_retirement: bool,
+    pub(crate) last_settled_at: Option<Instant>,
 }
 
 #[derive(Clone)]
@@ -179,14 +184,17 @@ pub(crate) struct MockTransport {
     state: Arc<Mutex<MockTransportState>>,
     is_trial_flag: Arc<AtomicBool>,
     retire_drop_counter: Arc<AtomicUsize>,
+    settled_tx: watch::Sender<bool>,
 }
 
 impl MockTransport {
     pub(crate) fn new() -> Self {
+        let (settled_tx, _) = watch::channel(true);
         Self {
             state: Arc::new(Mutex::new(MockTransportState::default())),
             is_trial_flag: Arc::new(AtomicBool::new(false)),
             retire_drop_counter: Arc::new(AtomicUsize::new(0)),
+            settled_tx,
         }
     }
 
@@ -204,6 +212,38 @@ impl MockTransport {
 
     pub(crate) fn push_retire(&self, step: RetireStep) {
         self.state.lock().unwrap().retire_script.push_back(step);
+    }
+
+    async fn wait_for_previous_retirement(&self) -> Result<(), TransportError> {
+        let mut settled = self.settled_tx.subscribe();
+        loop {
+            let (is_settled, uncertain) = {
+                let state = self.state.lock().unwrap();
+                (
+                    state.live_or_retiring_sessions == 0,
+                    state.uncertain_retirement,
+                )
+            };
+            if uncertain {
+                return Err(TransportError::Framing {
+                    stage: TransportStage::Coordination,
+                    kind: crate::error::FramingFailureKind::CompletionUncertain,
+                    win32_code: None,
+                    certainty: DeliveryCertainty::NotSent,
+                });
+            }
+            if is_settled {
+                return Ok(());
+            }
+            if settled.changed().await.is_err() {
+                return Err(TransportError::Framing {
+                    stage: TransportStage::Coordination,
+                    kind: crate::error::FramingFailureKind::CoordinatorPoisoned,
+                    win32_code: None,
+                    certainty: DeliveryCertainty::NotSent,
+                });
+            }
+        }
     }
 
     pub(crate) fn snapshot(&self) -> MockTransportSnapshot {
@@ -254,6 +294,9 @@ struct MockSession {
     transport: MockTransport,
     hook_canceled: Arc<AtomicBool>,
     retired: bool,
+    retirement_started: bool,
+    detached_owner: bool,
+    cleanup_timeout: core::time::Duration,
 }
 
 impl Drop for MockSession {
@@ -261,12 +304,21 @@ impl Drop for MockSession {
         self.transport
             .retire_drop_counter
             .fetch_add(1, Ordering::AcqRel);
-        if !self.retired {
+        if !self.retired && !self.detached_owner {
             let mut g = self.transport.state.lock().unwrap();
-            g.live_or_retiring_sessions -= 1;
-            if self.hook_canceled.load(Ordering::Acquire) {
-                g.hook_canceled_count += 1;
+            if self.retirement_started {
+                // A dropped in-session retirement wait is uncertain unless the mock
+                // explicitly transferred the owner to a detached task.
+                g.uncertain_retirement = true;
+            } else {
+                g.live_or_retiring_sessions -= 1;
+                if self.hook_canceled.load(Ordering::Acquire) {
+                    g.hook_canceled_count += 1;
+                }
             }
+            self.transport
+                .settled_tx
+                .send_replace(g.live_or_retiring_sessions == 0 && !g.uncertain_retirement);
         }
     }
 }
@@ -278,6 +330,7 @@ impl TransportSession for MockSession {
         request_bytes: Vec<u8>,
         deadline: Instant,
         cancel: &'a CancelSignal,
+        submission: Arc<RequestSlot>,
     ) -> Pin<Box<dyn Future<Output = Result<ExchangeResult, TransportError>> + Send + 'a>> {
         Box::pin(async move {
             if Instant::now() >= deadline {
@@ -300,6 +353,12 @@ impl TransportSession for MockSession {
                         if err.delivery_certainty() == DeliveryCertainty::NotSent
                 );
                 if !is_pre_write_err {
+                    if !submission.try_enter_native_submission() {
+                        return Err(TransportError::Cancelled {
+                            stage: TransportStage::Write,
+                            certainty: DeliveryCertainty::NotSent,
+                        });
+                    }
                     g.sent_commands.push((command_id, request_bytes));
                 }
                 step
@@ -368,6 +427,7 @@ impl TransportSession for MockSession {
     fn retire(
         mut self: Box<Self>,
     ) -> Pin<Box<dyn Future<Output = Result<(), TransportError>> + Send>> {
+        self.retirement_started = true;
         Box::pin(async move {
             let step = {
                 let mut g = self.transport.state.lock().unwrap();
@@ -377,29 +437,139 @@ impl TransportSession for MockSession {
                     .unwrap_or(RetireStep::ImmediateOk)
             };
 
+            let settled_before_return = matches!(&step, RetireStep::SettleThenHold(_));
             let res = match step {
                 RetireStep::ImmediateOk => Ok(()),
                 RetireStep::ImmediateErr(e) => Err(e),
-                RetireStep::Hold { barrier, result } => {
+                RetireStep::SettleThenHold(barrier) => {
+                    self.retired = true;
+                    {
+                        let mut g = self.transport.state.lock().unwrap();
+                        g.live_or_retiring_sessions -= 1;
+                        g.last_settled_at = Some(Instant::now());
+                        g.completed_retires += 1;
+                        if self.hook_canceled.load(Ordering::Acquire) {
+                            g.hook_canceled_count += 1;
+                        }
+                        self.transport.settled_tx.send_replace(true);
+                    }
                     let _ = barrier.wait_release_or_cancel(None, None).await;
-                    result
+                    Ok(())
+                }
+                RetireStep::Hold { barrier, result } => {
+                    self.detached_owner = true;
+                    let transport = self.transport.clone();
+                    let hook_canceled = Arc::clone(&self.hook_canceled);
+                    let owner = tokio::spawn(async move {
+                        let _ = barrier.wait_release_or_cancel(None, None).await;
+                        let mut g = transport.state.lock().unwrap();
+                        // A failed retirement result does not prove that the
+                        // detached owner released its native resources.
+                        let uncertain = result.is_err();
+                        if uncertain {
+                            g.uncertain_retirement = true;
+                        } else {
+                            g.live_or_retiring_sessions -= 1;
+                            if g.live_or_retiring_sessions == 0 {
+                                g.last_settled_at = Some(Instant::now());
+                            }
+                            if result.is_ok() {
+                                g.completed_retires += 1;
+                            }
+                        }
+                        if hook_canceled.load(Ordering::Acquire) {
+                            g.hook_canceled_count += 1;
+                        }
+                        transport.settled_tx.send_replace(
+                            g.live_or_retiring_sessions == 0 && !g.uncertain_retirement,
+                        );
+                        result
+                    });
+                    match tokio::time::timeout(self.cleanup_timeout, owner).await {
+                        Ok(Ok(result)) => result,
+                        Ok(Err(_)) => Err(TransportError::Framing {
+                            stage: TransportStage::Cleanup,
+                            kind: crate::error::FramingFailureKind::CompletionUncertain,
+                            win32_code: None,
+                            certainty: DeliveryCertainty::MayHaveExecuted,
+                        }),
+                        Err(_) => Err(TransportError::Framing {
+                            stage: TransportStage::Cleanup,
+                            kind: crate::error::FramingFailureKind::CleanupTimedOut,
+                            win32_code: None,
+                            certainty: DeliveryCertainty::MayHaveExecuted,
+                        }),
+                    }
                 }
                 RetireStep::SleepThenOk(d) => {
                     tokio::time::sleep(d).await;
                     Ok(())
                 }
+                RetireStep::DetachedSleepThenSettle(d) => {
+                    self.detached_owner = true;
+                    let transport = self.transport.clone();
+                    let hook_canceled = Arc::clone(&self.hook_canceled);
+                    let owner = tokio::spawn(async move {
+                        tokio::time::sleep(d).await;
+                        let mut g = transport.state.lock().unwrap();
+                        g.live_or_retiring_sessions -= 1;
+                        if g.live_or_retiring_sessions == 0 {
+                            g.last_settled_at = Some(Instant::now());
+                        }
+                        g.completed_retires += 1;
+                        if hook_canceled.load(Ordering::Acquire) {
+                            g.hook_canceled_count += 1;
+                        }
+                        transport.settled_tx.send_replace(
+                            g.live_or_retiring_sessions == 0 && !g.uncertain_retirement,
+                        );
+                    });
+                    match tokio::time::timeout(self.cleanup_timeout, owner).await {
+                        Ok(Ok(())) => Ok(()),
+                        Ok(Err(_)) => Err(TransportError::Framing {
+                            stage: TransportStage::Cleanup,
+                            kind: crate::error::FramingFailureKind::CompletionUncertain,
+                            win32_code: None,
+                            certainty: DeliveryCertainty::MayHaveExecuted,
+                        }),
+                        Err(_) => Err(TransportError::Framing {
+                            stage: TransportStage::Cleanup,
+                            kind: crate::error::FramingFailureKind::CleanupTimedOut,
+                            win32_code: None,
+                            certainty: DeliveryCertainty::MayHaveExecuted,
+                        }),
+                    }
+                }
             };
 
-            self.retired = true;
-            {
+            if !self.detached_owner && !settled_before_return {
+                self.retired = true;
                 let mut g = self.transport.state.lock().unwrap();
-                g.live_or_retiring_sessions -= 1;
+                let uncertain = matches!(
+                    &res,
+                    Err(TransportError::Framing {
+                        kind: crate::error::FramingFailureKind::CompletionUncertain
+                            | crate::error::FramingFailureKind::CoordinatorPoisoned,
+                        ..
+                    })
+                );
+                if uncertain {
+                    g.uncertain_retirement = true;
+                } else {
+                    g.live_or_retiring_sessions -= 1;
+                    if g.live_or_retiring_sessions == 0 {
+                        g.last_settled_at = Some(Instant::now());
+                    }
+                }
                 if self.hook_canceled.load(Ordering::Acquire) {
                     g.hook_canceled_count += 1;
                 }
-                if res.is_ok() {
+                if res.is_ok() && !uncertain {
                     g.completed_retires += 1;
                 }
+                self.transport
+                    .settled_tx
+                    .send_replace(g.live_or_retiring_sessions == 0 && !g.uncertain_retirement);
             }
             res
         })
@@ -409,7 +579,7 @@ impl TransportSession for MockSession {
 impl AsyncTransportBackend for MockTransport {
     fn connect_with_deadline<'a>(
         &'a self,
-        _config: &'a TransportConfig,
+        config: &'a TransportConfig,
         connect_deadline: Instant,
         cancel: &'a CancelSignal,
     ) -> Pin<Box<dyn Future<Output = Result<Box<dyn TransportSession>, TransportError>> + Send + 'a>>
@@ -421,6 +591,20 @@ impl AsyncTransportBackend for MockTransport {
                 g.connect_deadlines.push(connect_deadline);
                 g.connect_script.pop_front().unwrap_or(ConnectStep::Ok)
             };
+
+            let remaining = connect_deadline.saturating_duration_since(Instant::now());
+            match tokio::time::timeout(remaining, self.wait_for_previous_retirement()).await {
+                Ok(Ok(())) => {}
+                Ok(Err(err)) => return Err(err),
+                Err(_) => {
+                    return Err(TransportError::Framing {
+                        stage: TransportStage::Coordination,
+                        kind: crate::error::FramingFailureKind::PreviousGenerationRetiring,
+                        win32_code: None,
+                        certainty: DeliveryCertainty::NotSent,
+                    });
+                }
+            }
 
             let canceled = Arc::new(AtomicBool::new(false));
             let (tx, _rx) = watch::channel(false);
@@ -481,16 +665,79 @@ impl AsyncTransportBackend for MockTransport {
             {
                 let mut g = self.state.lock().unwrap();
                 g.live_or_retiring_sessions += 1;
+                g.last_settled_at = None;
                 if g.live_or_retiring_sessions > g.max_concurrent_sessions {
                     g.max_concurrent_sessions = g.live_or_retiring_sessions;
                 }
+                self.settled_tx.send_replace(false);
             }
 
             Ok(Box::new(MockSession {
                 transport: self.clone(),
                 hook_canceled: canceled,
                 retired: false,
+                retirement_started: false,
+                detached_owner: false,
+                cleanup_timeout: config.cleanup_timeout,
             }) as Box<dyn TransportSession>)
+        })
+    }
+
+    fn wait_until_settled_by(
+        &self,
+        deadline: Instant,
+    ) -> Pin<Box<dyn Future<Output = Result<(), TransportError>> + Send + '_>> {
+        let mut settled = self.settled_tx.subscribe();
+        Box::pin(async move {
+            loop {
+                let (is_settled, uncertain, settled_at) = {
+                    let state = self.state.lock().unwrap();
+                    (
+                        state.live_or_retiring_sessions == 0,
+                        state.uncertain_retirement,
+                        state.last_settled_at,
+                    )
+                };
+                if uncertain {
+                    return Err(TransportError::Framing {
+                        stage: TransportStage::Cleanup,
+                        kind: crate::error::FramingFailureKind::CompletionUncertain,
+                        win32_code: None,
+                        certainty: DeliveryCertainty::NotSent,
+                    });
+                }
+                if is_settled {
+                    return if settled_at.is_some_and(|at| at > deadline) {
+                        Err(TransportError::Framing {
+                            stage: TransportStage::Cleanup,
+                            kind: crate::error::FramingFailureKind::CleanupTimedOut,
+                            win32_code: None,
+                            certainty: DeliveryCertainty::NotSent,
+                        })
+                    } else {
+                        Ok(())
+                    };
+                }
+                if Instant::now() >= deadline {
+                    return Err(TransportError::Framing {
+                        stage: TransportStage::Cleanup,
+                        kind: crate::error::FramingFailureKind::CleanupTimedOut,
+                        win32_code: None,
+                        certainty: DeliveryCertainty::NotSent,
+                    });
+                }
+                match tokio::time::timeout_at(deadline, settled.changed()).await {
+                    Ok(Ok(())) | Err(_) => {}
+                    Ok(Err(_)) => {
+                        return Err(TransportError::Framing {
+                            stage: TransportStage::Cleanup,
+                            kind: crate::error::FramingFailureKind::CoordinatorPoisoned,
+                            win32_code: None,
+                            certainty: DeliveryCertainty::NotSent,
+                        });
+                    }
+                }
+            }
         })
     }
 }

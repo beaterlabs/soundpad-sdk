@@ -60,6 +60,13 @@ impl AsyncTransportBackend for DefaultTransportBackend {
             })
         })
     }
+
+    fn wait_until_settled_by(
+        &self,
+        _deadline: tokio::time::Instant,
+    ) -> Pin<Box<dyn Future<Output = Result<(), TransportError>> + Send + '_>> {
+        Box::pin(async { Ok(()) })
+    }
 }
 
 #[cfg(test)]

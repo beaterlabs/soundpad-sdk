@@ -145,6 +145,18 @@ impl TestPipeTransportBackend {
             hooks: TestOwnerHooks::default(),
         }
     }
+
+    pub(crate) fn new_with_hooks(
+        pipe_name: impl Into<String>,
+        coordinator: Arc<RetirementCoordinator>,
+        hooks: TestOwnerHooks,
+    ) -> Self {
+        Self {
+            pipe_name: pipe_name.into(),
+            coordinator,
+            hooks,
+        }
+    }
 }
 
 impl AsyncTransportBackend for TestPipeTransportBackend {
@@ -156,15 +168,11 @@ impl AsyncTransportBackend for TestPipeTransportBackend {
     ) -> Pin<Box<dyn Future<Output = Result<Box<dyn TransportSession>, TransportError>> + Send + 'a>>
     {
         Box::pin(async move {
-            let rem = connect_deadline.saturating_duration_since(tokio::time::Instant::now());
-            let native_deadline = std::time::Instant::now()
-                .checked_add(rem)
-                .unwrap_or_else(std::time::Instant::now);
             let conn = AsyncPipeConnection::connect_for_test_async(
                 &self.pipe_name,
                 *config,
                 &self.coordinator,
-                native_deadline,
+                crate::transport::native_deadline(connect_deadline),
                 Some(cancel.receiver()),
                 self.hooks.clone(),
                 |ctrl| cancel.publish_hook(Arc::new(ctrl)),
@@ -172,6 +180,16 @@ impl AsyncTransportBackend for TestPipeTransportBackend {
             .await?;
             Ok(Box::new(conn) as Box<dyn TransportSession>)
         })
+    }
+
+    fn wait_until_settled_by(
+        &self,
+        deadline: tokio::time::Instant,
+    ) -> Pin<Box<dyn Future<Output = Result<(), TransportError>> + Send + '_>> {
+        Box::pin(
+            self.coordinator
+                .wait_until_settled_by(crate::transport::native_deadline(deadline)),
+        )
     }
 }
 
@@ -201,6 +219,32 @@ pub(crate) fn spawn_lifecycle_fake_server(tag: &str) -> Result<FakeServerHandle,
                 break;
             }
         }
+    })
+}
+
+/// Sends one successful ping reply and closes the named-pipe instance so the
+/// client can exercise a deterministic lazy reconnect against a retired owner.
+pub(crate) fn spawn_disconnect_during_second_ping_fake_server(
+    tag: &str,
+) -> Result<FakeServerHandle, u32> {
+    spawn_fake_server(tag, ServerPipeSpec::default(), |s, cancel, _, obs| {
+        if !s.accept_overlapped(cancel, 3000).unwrap_or(false) {
+            return;
+        }
+        if let Ok(Some(req)) = s.read_single_message(cancel, 4096, 3000) {
+            if let Ok(mut g) = obs.lock() {
+                g.received_messages.push(req.clone());
+            }
+            if req == b"IsAlive()" {
+                let _ = s.write_single_message(cancel, b"R-200", 3000);
+            }
+        }
+        if let Ok(Some(req)) = s.read_single_message(cancel, 4096, 3000)
+            && let Ok(mut g) = obs.lock()
+        {
+            g.received_messages.push(req);
+        }
+        s.disconnect();
     })
 }
 

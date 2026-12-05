@@ -143,6 +143,9 @@ enum PhaseState {
         poison_after_retire: bool,
         fut: BoxFuture<Result<(), crate::error::TransportError>>,
     },
+    Settling {
+        fut: BoxFuture<Result<(), crate::error::TransportError>>,
+    },
 }
 
 fn send_startup_once(startup_tx: &StartupSlot, val: Result<(), Error>) -> bool {
@@ -206,18 +209,16 @@ async fn run_worker_lifecycle(
                         None,
                     )),
                 );
-                let _ = session.retire().await;
-                shared.active_cancel.clear_hook();
-                shared.publish_shutdown_result(LifecycleStatus::Closed, Ok(()));
+                shared.initiate_shutdown(ErrorKind::ClientClosed);
+                run_multiplexed_loop(shared, backend, transport_config, Some(session)).await;
                 return Ok(());
             }
 
             if !send_startup_once(&startup_tx, Ok(())) {
                 // Caller dropped `Client::connect()` before consuming the handle:
                 // cleanly retire opened native resources, never orphan.
-                let _ = session.retire().await;
-                shared.active_cancel.clear_hook();
-                shared.publish_shutdown_result(LifecycleStatus::Closed, Ok(()));
+                shared.initiate_shutdown(ErrorKind::ClientClosed);
+                run_multiplexed_loop(shared, backend, transport_config, Some(session)).await;
                 return Ok(());
             }
 
@@ -225,18 +226,17 @@ async fn run_worker_lifecycle(
         }
         Err(err) => {
             let public_err = map_connect_error(err, None, *shared.shutdown_watch_rx.borrow());
-            shared.active_cancel.clear_hook();
             let _ = send_startup_once(&startup_tx, Err(public_err));
-            shared.publish_shutdown_result(LifecycleStatus::Closed, Ok(()));
+            shared.initiate_shutdown(ErrorKind::ClientClosed);
+            run_multiplexed_loop(shared, backend, transport_config, None).await;
             return Ok(());
         }
     };
 
-    if let Ok(mut guard) = shared.state.lock() {
-        guard.startup_completed = true;
-        if guard.status == LifecycleStatus::Starting {
-            guard.status = LifecycleStatus::Running;
-        }
+    if let Ok(mut guard) = shared.state.lock()
+        && guard.status == LifecycleStatus::Starting
+    {
+        guard.status = LifecycleStatus::Running;
     }
 
     #[cfg(test)]
@@ -248,7 +248,7 @@ async fn run_worker_lifecycle(
         panic!("intentional controlled worker panic test");
     }
 
-    run_multiplexed_loop(shared, backend, transport_config, initial_session).await;
+    run_multiplexed_loop(shared, backend, transport_config, Some(initial_session)).await;
     Ok(())
 }
 
@@ -284,10 +284,9 @@ async fn run_multiplexed_loop(
     shared: Arc<ClientShared>,
     backend: Arc<dyn AsyncTransportBackend>,
     transport_config: TransportConfig,
-    initial_session: Box<dyn TransportSession>,
+    initial_session: Option<Box<dyn TransportSession>>,
 ) {
-    let mut phase = PhaseState::Ready(initial_session);
-    let mut shutdown_result_error: Option<Error> = None;
+    let mut phase = initial_session.map_or(PhaseState::Disconnected, PhaseState::Ready);
     let mut terminal_poisoned = false;
 
     let mut work_fut = Box::pin(shared.work_notify.notified());
@@ -310,20 +309,8 @@ async fn run_multiplexed_loop(
 
             // Always sweep expired and abandoned queued entries independently of active pipe state.
             let expired_queued = shared.sweep_queued(now);
-            for entry in expired_queued {
-                let cmd = entry.slot.command_name();
-                entry.slot.commit_terminal(Err(Error::new(
-                    ErrorKind::Timeout,
-                    DeliveryCertainty::NotSent,
-                    ErrorStage::Queue,
-                    Some(cmd),
-                    None,
-                )));
-            }
-
-            if shutting_down {
-                // Drain any remaining queued backlog cleanly without notifying ourselves.
-                shared.drain_queued_on_shutdown(ErrorKind::ClientClosed);
+            for slot in expired_queued {
+                slot.commit_interrupted(ErrorKind::Timeout, ErrorStage::Queue);
             }
 
             // Progress active transport state future BEFORE checking `shutdown_deadline`
@@ -345,7 +332,7 @@ async fn run_multiplexed_loop(
 
                         let cmd_name = entry.slot.command_name();
                         let post_now = Instant::now();
-                        let mut invalidate = false;
+                        let invalidate;
                         let mut poison_coord = false;
 
                         match ex_res {
@@ -361,7 +348,7 @@ async fn run_multiplexed_loop(
                                         None,
                                     )));
                                 } else {
-                                    entry.slot.commit_terminal(Ok(ex.parsed));
+                                    invalidate = shared.commit_response(&entry, ex.parsed);
                                 }
                             }
                             Err(err) => {
@@ -384,14 +371,7 @@ async fn run_multiplexed_loop(
                                     ErrorKind::ServerClosed
                                 };
                                 for stale in old_backlog {
-                                    let scmd = stale.slot.command_name();
-                                    stale.slot.commit_terminal(Err(Error::new(
-                                        drain_kind,
-                                        DeliveryCertainty::NotSent,
-                                        ErrorStage::Queue,
-                                        Some(scmd),
-                                        None,
-                                    )));
+                                    stale.commit_interrupted(drain_kind, ErrorStage::Queue);
                                 }
                             }
                             if poison_coord {
@@ -423,14 +403,11 @@ async fn run_multiplexed_loop(
                             Ok(session) => {
                                 if shutting_down {
                                     if let Some(entry) = trigger {
-                                        let cmd = entry.slot.command_name();
-                                        entry.slot.commit_terminal(Err(Error::new(
+                                        entry.slot.commit_interrupted(
                                             ErrorKind::ClientClosed,
-                                            DeliveryCertainty::NotSent,
                                             ErrorStage::Connect,
-                                            Some(cmd),
-                                            None,
-                                        )));
+                                        );
+                                        shared.clear_active_exchange();
                                     }
                                     phase = PhaseState::Retiring {
                                         poison_after_retire: false,
@@ -443,6 +420,7 @@ async fn run_multiplexed_loop(
                                     let post_now = Instant::now();
                                     if entry.slot.abandon_if_caller_dropped_pre_write() {
                                         // Trigger caller abandoned pre-write while pipe connected cleanly: keep healthy session.
+                                        shared.clear_active_exchange();
                                         phase = PhaseState::Ready(session);
                                     } else if post_now >= entry.deadline {
                                         let cmd = entry.slot.command_name();
@@ -453,24 +431,9 @@ async fn run_multiplexed_loop(
                                             Some(cmd),
                                             None,
                                         )));
-                                        phase = PhaseState::Ready(session);
-                                    } else if !entry
-                                        .slot
-                                        .try_enter_native_submission_or_abandon_dropped()
-                                    {
-                                        // Caller dropped right before native write submission: keep healthy session.
+                                        shared.clear_active_exchange();
                                         phase = PhaseState::Ready(session);
                                     } else {
-                                        if let Ok(mut g) = shared.state.lock() {
-                                            g.active =
-                                                Some(crate::client::state::ActiveExchangeRecord {
-                                                    slot: Arc::clone(&entry.slot),
-                                                    #[cfg(test)]
-                                                    bytes_len: entry.request_bytes.len(),
-                                                    #[cfg(test)]
-                                                    capacity_len: entry.request_bytes.capacity(),
-                                                });
-                                        }
                                         phase = build_exchanging_state(
                                             session,
                                             entry,
@@ -484,31 +447,25 @@ async fn run_multiplexed_loop(
                                 continue;
                             }
                             Err(err) => {
-                                shared.active_cancel.clear_hook();
                                 let poison = is_poisoning_transport_error(&err);
                                 if poison {
                                     terminal_poisoned = true;
-                                    if let Ok(mut g) = shared.state.lock() {
-                                        g.status = LifecycleStatus::Poisoned;
-                                    }
+                                    shared.mark_poisoned();
                                 }
                                 if let Some(entry) = trigger {
                                     let cmd = entry.slot.command_name();
                                     let pub_err = map_connect_error(err, Some(cmd), false);
                                     entry.slot.commit_terminal(Err(pub_err));
+                                    shared.clear_active_exchange();
                                 }
                                 if poison && !shutting_down {
                                     let old = shared
                                         .close_epoch_and_drain_old_generation(epoch_at_connect);
                                     for stale in old {
-                                        let scmd = stale.slot.command_name();
-                                        stale.slot.commit_terminal(Err(Error::new(
+                                        stale.commit_interrupted(
                                             ErrorKind::CoordinatorPoisoned,
-                                            DeliveryCertainty::NotSent,
                                             ErrorStage::Queue,
-                                            Some(scmd),
-                                            None,
-                                        )));
+                                        );
                                     }
                                 }
                                 phase = PhaseState::Disconnected;
@@ -527,32 +484,48 @@ async fn run_multiplexed_loop(
                         else {
                             unreachable!();
                         };
-                        shared.active_cancel.clear_hook();
                         let poison_err = match retire_res {
-                            Ok(()) => false,
+                            Ok(()) => {
+                                shared.active_cancel.clear_hook();
+                                false
+                            }
+                            Err(err) => is_poisoning_transport_error(&err),
+                        };
+                        if poison_after_retire || poison_err {
+                            terminal_poisoned = true;
+                            shared.mark_poisoned();
+                        }
+                        continue;
+                    }
+                }
+                PhaseState::Settling { fut } => {
+                    if let Poll::Ready(settle_res) = fut.as_mut().poll(cx) {
+                        let poison = settle_res.as_ref().is_err_and(is_poisoning_transport_error);
+                        if poison {
+                            terminal_poisoned = true;
+                            shared.mark_poisoned();
+                        }
+                        shared.active_cancel.clear_hook();
+                        let term_status = if terminal_poisoned {
+                            LifecycleStatus::Poisoned
+                        } else {
+                            LifecycleStatus::Closed
+                        };
+                        let outcome = match settle_res {
+                            Ok(()) => Ok(()),
                             Err(err) => {
-                                let p = is_poisoning_transport_error(&err);
                                 let base = Error::from_transport(err, None);
-                                let mapped = Error::new(
+                                Err(Error::new(
                                     *base.kind(),
                                     DeliveryCertainty::NotSent,
                                     ErrorStage::Shutdown,
                                     None,
                                     base.win32_code(),
-                                );
-                                if shutting_down {
-                                    shutdown_result_error = Some(mapped);
-                                }
-                                p
+                                ))
                             }
                         };
-                        if poison_after_retire || poison_err {
-                            terminal_poisoned = true;
-                            if let Ok(mut g) = shared.state.lock() {
-                                g.status = LifecycleStatus::Poisoned;
-                            }
-                        }
-                        continue;
+                        shared.publish_shutdown_result(term_status, outcome);
+                        return Poll::Ready(());
                     }
                 }
                 PhaseState::Ready(_) | PhaseState::Disconnected => {}
@@ -562,18 +535,12 @@ async fn run_multiplexed_loop(
             if shutting_down {
                 match phase {
                     PhaseState::Disconnected => {
-                        shared.active_cancel.clear_hook();
-                        let term_status = if terminal_poisoned {
-                            LifecycleStatus::Poisoned
-                        } else {
-                            LifecycleStatus::Closed
+                        let b = Arc::clone(&backend);
+                        let deadline = shared.shutdown_deadline().unwrap_or_else(Instant::now);
+                        phase = PhaseState::Settling {
+                            fut: Box::pin(async move { b.wait_until_settled_by(deadline).await }),
                         };
-                        let outcome = match shutdown_result_error.take() {
-                            Some(err) => Err(err),
-                            None => Ok(()),
-                        };
-                        shared.publish_shutdown_result(term_status, outcome);
-                        return Poll::Ready(());
+                        continue;
                     }
                     PhaseState::Ready(_) => {
                         let PhaseState::Ready(session) =
@@ -589,51 +556,63 @@ async fn run_multiplexed_loop(
                     }
                     PhaseState::Connecting { .. }
                     | PhaseState::Exchanging { .. }
-                    | PhaseState::Retiring { .. } => {
-                        if Instant::now() >= shared.shutdown_deadline() {
+                    | PhaseState::Retiring { .. }
+                    | PhaseState::Settling { .. } => {
+                        if shared
+                            .shutdown_deadline()
+                            .is_some_and(|deadline| Instant::now() >= deadline)
+                        {
                             let expired_phase =
                                 core::mem::replace(&mut phase, PhaseState::Disconnected);
                             let mut expired_poisoned = terminal_poisoned;
+                            let settlement_deadline =
+                                shared.shutdown_deadline().unwrap_or_else(Instant::now);
+                            let mut wait_for_settlement = false;
                             match expired_phase {
                                 PhaseState::Exchanging { entry, .. } => {
                                     shared.clear_active_exchange();
-                                    let cmd = entry.slot.command_name();
-                                    let cert = entry.slot.worker_loss_certainty();
-                                    let stage = if cert == DeliveryCertainty::NotSent {
-                                        ErrorStage::Write
-                                    } else {
-                                        ErrorStage::Read
-                                    };
-                                    entry.slot.commit_terminal(Err(Error::new(
+                                    entry.slot.commit_interrupted(
                                         ErrorKind::CleanupTimedOut,
-                                        cert,
-                                        stage,
-                                        Some(cmd),
-                                        None,
-                                    )));
+                                        ErrorStage::Write,
+                                    );
+                                    wait_for_settlement = true;
                                 }
                                 PhaseState::Connecting {
                                     trigger: Some(entry),
                                     ..
                                 } => {
-                                    let cmd = entry.slot.command_name();
-                                    entry.slot.commit_terminal(Err(Error::new(
+                                    shared.clear_active_exchange();
+                                    entry.slot.commit_interrupted(
                                         ErrorKind::ClientClosed,
-                                        DeliveryCertainty::NotSent,
                                         ErrorStage::Connect,
-                                        Some(cmd),
-                                        None,
-                                    )));
+                                    );
+                                    wait_for_settlement = true;
+                                }
+                                PhaseState::Connecting { trigger: None, .. } => {
+                                    wait_for_settlement = true;
                                 }
                                 PhaseState::Retiring {
                                     poison_after_retire,
                                     ..
                                 } => {
                                     expired_poisoned |= poison_after_retire;
+                                    terminal_poisoned = expired_poisoned;
+                                    wait_for_settlement = true;
                                 }
-                                _ => {}
+                                PhaseState::Settling { .. } => {
+                                    wait_for_settlement = true;
+                                }
+                                PhaseState::Ready(_) | PhaseState::Disconnected => {}
                             }
-                            shared.active_cancel.clear_hook();
+                            if wait_for_settlement {
+                                let b = Arc::clone(&backend);
+                                phase = PhaseState::Settling {
+                                    fut: Box::pin(async move {
+                                        b.wait_until_settled_by(settlement_deadline).await
+                                    }),
+                                };
+                                continue;
+                            }
                             let term_status = if expired_poisoned {
                                 LifecycleStatus::Poisoned
                             } else {
@@ -654,20 +633,15 @@ async fn run_multiplexed_loop(
                     }
                 }
             } else if matches!(phase, PhaseState::Ready(_) | PhaseState::Disconnected) {
-                let mark_active = matches!(phase, PhaseState::Ready(_)) && !terminal_poisoned;
-                let (next_entry, popped_expired) = shared.pop_next_dispatchable(now, mark_active);
-                for exp in popped_expired {
-                    let cmd = exp.slot.command_name();
-                    exp.slot.commit_terminal(Err(Error::new(
-                        ErrorKind::Timeout,
-                        DeliveryCertainty::NotSent,
-                        ErrorStage::Queue,
-                        Some(cmd),
-                        None,
-                    )));
-                }
-
+                let next_entry = shared.pop_dispatchable();
                 if let Some((entry, epoch)) = next_entry {
+                    if Instant::now() >= entry.deadline {
+                        shared.clear_active_exchange();
+                        entry
+                            .slot
+                            .commit_interrupted(ErrorKind::Timeout, ErrorStage::Queue);
+                        continue;
+                    }
                     if terminal_poisoned {
                         shared.clear_active_exchange();
                         let cmd = entry.slot.command_name();
@@ -683,7 +657,11 @@ async fn run_multiplexed_loop(
 
                     match core::mem::replace(&mut phase, PhaseState::Disconnected) {
                         PhaseState::Ready(session) => {
-                            entry.slot.mark_native_submission_entered();
+                            if entry.slot.abandon_if_caller_dropped_pre_write() {
+                                shared.clear_active_exchange();
+                                phase = PhaseState::Ready(session);
+                                continue;
+                            }
                             phase = build_exchanging_state(
                                 session,
                                 entry,
@@ -718,12 +696,8 @@ async fn run_multiplexed_loop(
 
             // Compute nearest wake deadline across queued timeouts and shutdown cleanup deadline.
             let mut nearest = shared.earliest_queued_deadline();
-            if shutting_down {
-                let sd = shared.shutdown_deadline();
-                nearest = Some(match nearest {
-                    Some(q) => q.min(sd),
-                    None => sd,
-                });
+            if shutting_down && let Some(sd) = shared.shutdown_deadline() {
+                nearest = Some(nearest.map_or(sd, |q| q.min(sd)));
             }
 
             if let Some(target_deadline) = nearest {
@@ -770,9 +744,10 @@ fn build_exchanging_state(
     let cmd_id = entry.command_id;
     let deadline = entry.deadline;
     let owned_bytes = core::mem::take(&mut entry.request_bytes);
+    let submission = Arc::clone(&entry.slot);
     let fut = Box::pin(async move {
         let res = session
-            .exchange_encoded(cmd_id, owned_bytes, deadline, &cancel)
+            .exchange_encoded(cmd_id, owned_bytes, deadline, &cancel, submission)
             .await;
         (session, res)
     });

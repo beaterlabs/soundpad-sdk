@@ -134,6 +134,11 @@ impl Client {
             )
         })?;
 
+        // Exercise Tokio's required timer driver before spawning the worker or
+        // allowing its connector to acquire native owner resources. Tokio keeps
+        // the documented panic when a custom runtime omits `.enable_time()`.
+        drop(tokio::time::sleep(core::time::Duration::ZERO));
+
         let shared = ClientShared::new(config);
         let mut connect_guard = ConnectDropGuard {
             shared: Some(Arc::clone(&shared)),
@@ -169,7 +174,7 @@ impl Client {
         }
     }
 
-    #[cfg(all(test, windows))]
+    #[cfg(test)]
     pub(crate) async fn connect_for_abort_test(
         config: ClientConfig,
         backend: Arc<dyn AsyncTransportBackend>,
@@ -400,7 +405,7 @@ impl Client {
             }
             Err(_) => {
                 call_guard.disarm();
-                let cert = slot.worker_loss_certainty();
+                let cert = slot.interruption_certainty();
                 let stage = if cert == DeliveryCertainty::NotSent {
                     ErrorStage::Queue
                 } else {

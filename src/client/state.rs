@@ -35,10 +35,10 @@ pub(crate) struct QueueAccountingSnapshot {
 /// Lifecycle commitment phases for a single client request.
 ///
 /// ```text
-/// Reserved ──► Enqueued ──► ClaimedForDispatch ──► NativeSubmissionEntered ──► Settled
-///    │            │                  │                         │
-///    ├──► Abandoned                  ├──► Expired / Aborted    └──► CallerGone (worker finishes within deadline)
-///    └──► DroppedBeforeEnqueue       └──► Expired / Abandoned
+/// Reserved -> Enqueued -> ClaimedForDispatch -> NativeSubmissionEntered -> Settled
+///    |            |                  |                         |
+///    +-> Abandoned                  +-> Expired / Aborted    +-> CallerGone
+///    +-> DroppedBeforeEnqueue       +-> Expired / Abandoned
 /// ```
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum RequestPhase {
@@ -54,6 +54,15 @@ struct SlotInner {
     phase: RequestPhase,
     caller_dropped: bool,
     reply_tx: Option<oneshot::Sender<Result<ParsedResponse, Error>>>,
+}
+
+type RequestOutcome = Result<ParsedResponse, Error>;
+type PendingReply = (oneshot::Sender<RequestOutcome>, RequestOutcome);
+
+fn deliver(reply: Option<PendingReply>) {
+    if let Some((sender, outcome)) = reply {
+        let _ = sender.send(outcome);
+    }
 }
 
 /// Single terminal-result arbiter shared between the caller future (and its drop
@@ -139,41 +148,20 @@ impl RequestSlot {
         guard.phase == RequestPhase::Abandoned
     }
 
-    /// Atomically advances `ClaimedForDispatch -> NativeSubmissionEntered` iff the
-    /// caller is still waiting; if `caller_dropped` fired concurrently pre-write,
-    /// marks `Abandoned` and returns `false` so zero dispatch happens.
-    pub(crate) fn try_enter_native_submission_or_abandon_dropped(&self) -> bool {
+    /// Final transport commitment immediately before attempting native submission.
+    /// A worker that has already settled the slot fences out the native write.
+    pub(crate) fn try_enter_native_submission(&self) -> bool {
         let Ok(mut guard) = self.inner.lock() else {
             return false;
         };
-        if guard.caller_dropped
-            || matches!(guard.phase, RequestPhase::Abandoned | RequestPhase::Settled)
-        {
-            if matches!(
-                guard.phase,
-                RequestPhase::Reserved | RequestPhase::Enqueued | RequestPhase::ClaimedForDispatch
-            ) {
+        if guard.phase != RequestPhase::ClaimedForDispatch || guard.caller_dropped {
+            if guard.caller_dropped && guard.phase == RequestPhase::ClaimedForDispatch {
                 guard.phase = RequestPhase::Abandoned;
             }
-            guard.reply_tx = None;
             return false;
         }
-        if guard.phase == RequestPhase::ClaimedForDispatch {
-            guard.phase = RequestPhase::NativeSubmissionEntered;
-            return true;
-        }
-        false
-    }
-
-    /// Marks that native/transport `exchange_encoded` submission has been entered.
-    /// Worker loss after this point cannot prove `NotSent` unless transport
-    /// returns an explicit proven pre-write `NotSent` error.
-    pub(crate) fn mark_native_submission_entered(&self) {
-        if let Ok(mut guard) = self.inner.lock()
-            && guard.phase == RequestPhase::ClaimedForDispatch
-        {
-            guard.phase = RequestPhase::NativeSubmissionEntered;
-        }
+        guard.phase = RequestPhase::NativeSubmissionEntered;
+        true
     }
 
     /// Invoked synchronously when the caller's RPC future drops before observing
@@ -203,38 +191,60 @@ impl RequestSlot {
     }
 
     /// Atomically commits the unique terminal outcome for this request.
-    /// Returns `true` if this caller was the first/only arbiter to commit.
-    pub(crate) fn commit_terminal(&self, outcome: Result<ParsedResponse, Error>) -> bool {
-        let tx = {
-            let Ok(mut guard) = self.inner.lock() else {
-                return false;
-            };
-            if matches!(guard.phase, RequestPhase::Settled | RequestPhase::Abandoned) {
-                guard.reply_tx = None;
-                return false;
-            }
-            guard.phase = RequestPhase::Settled;
-            guard.reply_tx.take()
-        };
-        if let Some(sender) = tx {
-            let _ = sender.send(outcome);
-        }
-        true
+    pub(crate) fn commit_terminal(&self, outcome: RequestOutcome) -> bool {
+        let (committed, reply) = self.prepare_terminal(|_| outcome);
+        deliver(reply);
+        committed
     }
 
-    /// Returns conservative certainty on unexpected worker termination/panic.
-    pub(crate) fn worker_loss_certainty(&self) -> DeliveryCertainty {
-        match self.inner.lock() {
-            Ok(guard) => match guard.phase {
-                RequestPhase::Reserved
-                | RequestPhase::Enqueued
-                | RequestPhase::ClaimedForDispatch
-                | RequestPhase::Abandoned => DeliveryCertainty::NotSent,
-                RequestPhase::NativeSubmissionEntered | RequestPhase::Settled => {
-                    DeliveryCertainty::MayHaveExecuted
-                }
-            },
-            Err(_) => DeliveryCertainty::MayHaveExecuted,
+    fn prepare_terminal(
+        &self,
+        outcome: impl FnOnce(DeliveryCertainty) -> RequestOutcome,
+    ) -> (bool, Option<PendingReply>) {
+        let Ok(mut slot) = self.inner.lock() else {
+            return (false, None);
+        };
+        if matches!(slot.phase, RequestPhase::Settled | RequestPhase::Abandoned) {
+            return (false, None);
+        }
+        let result = outcome(Self::certainty(slot.phase));
+        slot.phase = RequestPhase::Settled;
+        (true, slot.reply_tx.take().map(|sender| (sender, result)))
+    }
+
+    /// Classifies interruption and fences out further submission atomically.
+    pub(crate) fn commit_interrupted(&self, kind: ErrorKind, pre_submit_stage: ErrorStage) {
+        let (_, reply) = self.prepare_terminal(|certainty| {
+            let stage = if certainty == DeliveryCertainty::NotSent {
+                pre_submit_stage
+            } else {
+                ErrorStage::Read
+            };
+            Err(Error::new(
+                kind,
+                certainty,
+                stage,
+                Some(self.command_name),
+                None,
+            ))
+        });
+        deliver(reply);
+    }
+
+    pub(crate) fn interruption_certainty(&self) -> DeliveryCertainty {
+        self.inner
+            .lock()
+            .map_or(DeliveryCertainty::MayHaveExecuted, |slot| {
+                Self::certainty(slot.phase)
+            })
+    }
+
+    fn certainty(phase: RequestPhase) -> DeliveryCertainty {
+        match phase {
+            RequestPhase::NativeSubmissionEntered | RequestPhase::Settled => {
+                DeliveryCertainty::MayHaveExecuted
+            }
+            _ => DeliveryCertainty::NotSent,
         }
     }
 }
@@ -245,6 +255,13 @@ pub(crate) struct QueuedEntry {
     pub(crate) request_bytes: Vec<u8>,
     pub(crate) deadline: Instant,
     pub(crate) slot: Arc<RequestSlot>,
+}
+
+impl QueuedEntry {
+    fn into_slot(self) -> Arc<RequestSlot> {
+        drop(self.request_bytes);
+        self.slot
+    }
 }
 
 /// Active claimed request held by worker outside `VecDeque` during execution.
@@ -271,7 +288,6 @@ pub(crate) struct ClientStateInner {
     pub(crate) accepting_epoch: u64,
     pub(crate) shutdown_requested: bool,
     pub(crate) shutdown_deadline: Option<Instant>,
-    pub(crate) startup_completed: bool,
     pub(crate) reserved_slots: usize,
     pub(crate) reserved_bytes: usize,
     pub(crate) queued: VecDeque<QueuedEntry>,
@@ -302,7 +318,6 @@ impl ClientShared {
                 accepting_epoch: 1,
                 shutdown_requested: false,
                 shutdown_deadline: None,
-                startup_completed: false,
                 reserved_slots: 0,
                 reserved_bytes: 0,
                 queued: VecDeque::new(),
@@ -496,69 +511,73 @@ impl ClientShared {
         Ok(())
     }
 
-    /// Sweeps expired and caller-abandoned entries from `queued`, freeing
-    /// retained buffers and global capacity immediately while any active
-    /// exchange remains busy. Returns entries that expired for external terminal settlement.
-    pub(crate) fn sweep_queued(&self, now: Instant) -> Vec<QueuedEntry> {
+    /// Remove expired and abandoned entries in place. Only their slots can
+    /// outlive the queue lock, so freed capacity cannot overlap freed payloads.
+    pub(crate) fn sweep_queued(&self, now: Instant) -> Vec<Arc<RequestSlot>> {
         let mut expired = Vec::new();
-        let Ok(mut guard) = self.state.lock() else {
-            return expired;
-        };
-
-        let mut remaining = VecDeque::with_capacity(guard.queued.len());
-        while let Some(entry) = guard.queued.pop_front() {
-            if entry.slot.is_abandoned() {
-                drop(entry.request_bytes);
-                continue;
-            }
-            if now >= entry.deadline {
-                expired.push(entry);
-                continue;
-            }
-            remaining.push_back(entry);
+        if let Ok(mut guard) = self.state.lock() {
+            guard.queued.retain_mut(|entry| {
+                if entry.slot.is_abandoned() {
+                    return false;
+                }
+                if now >= entry.deadline {
+                    expired.push(Arc::clone(&entry.slot));
+                    return false;
+                }
+                true
+            });
         }
-        guard.queued = remaining;
         expired
     }
 
-    /// Pops the next live entry from FIFO queue, skipping abandoned/expired items
-    /// and returning expired entries to be settled cleanly outside the lock.
-    pub(crate) fn pop_next_dispatchable(
-        &self,
-        now: Instant,
-        mark_active: bool,
-    ) -> (Option<(QueuedEntry, u64)>, Vec<QueuedEntry>) {
-        let mut expired = Vec::new();
-        let mut popped = None;
-
-        if let Ok(mut guard) = self.state.lock() {
-            while let Some(entry) = guard.queued.pop_front() {
-                if entry.slot.is_abandoned() {
-                    drop(entry.request_bytes);
-                    continue;
-                }
-                if now >= entry.deadline {
-                    expired.push(entry);
-                    continue;
-                }
-                if entry.slot.try_claim_for_dispatch() {
-                    if mark_active {
-                        guard.active = Some(ActiveExchangeRecord {
-                            slot: Arc::clone(&entry.slot),
-                            #[cfg(test)]
-                            bytes_len: entry.request_bytes.len(),
-                            #[cfg(test)]
-                            capacity_len: entry.request_bytes.capacity(),
-                        });
-                    }
-                    let epoch = guard.accepting_epoch;
-                    popped = Some((entry, epoch));
-                    break;
-                }
+    /// Atomically registers the one claimed request, including a reconnect
+    /// trigger, before releasing queue capacity and returning it to the worker.
+    pub(crate) fn pop_dispatchable(&self) -> Option<(QueuedEntry, u64)> {
+        let mut guard = self.state.lock().ok()?;
+        if guard.shutdown_requested {
+            return None;
+        }
+        while let Some(entry) = guard.queued.pop_front() {
+            if entry.slot.try_claim_for_dispatch() {
+                guard.active = Some(ActiveExchangeRecord {
+                    slot: Arc::clone(&entry.slot),
+                    #[cfg(test)]
+                    bytes_len: entry.request_bytes.len(),
+                    #[cfg(test)]
+                    capacity_len: entry.request_bytes.capacity(),
+                });
+                return Some((entry, guard.accepting_epoch));
             }
         }
+        None
+    }
 
-        (popped, expired)
+    /// Shutdown initiation and success commitment arbitrate under the same
+    /// mutex. Lock order is shared state then request slot. Send after unlocking
+    /// so waking an arbitrary caller cannot reenter either mutex.
+    pub(crate) fn commit_response(&self, entry: &QueuedEntry, response: ParsedResponse) -> bool {
+        let mut invalidate = false;
+        let state = self.state.lock().unwrap_or_else(|err| err.into_inner());
+        let (committed, reply) = entry.slot.prepare_terminal(|_| {
+            let kind = if state.shutdown_requested {
+                ErrorKind::Cancelled
+            } else if Instant::now() >= entry.deadline {
+                ErrorKind::Timeout
+            } else {
+                return Ok(response);
+            };
+            invalidate = true;
+            Err(Error::new(
+                kind,
+                DeliveryCertainty::MayHaveExecuted,
+                ErrorStage::Read,
+                Some(entry.slot.command_name()),
+                None,
+            ))
+        });
+        drop(state);
+        deliver(reply);
+        invalidate || !committed
     }
 
     pub(crate) fn clear_active_exchange(&self) {
@@ -578,21 +597,19 @@ impl ClientShared {
     pub(crate) fn close_epoch_and_drain_old_generation(
         &self,
         tainted_epoch: u64,
-    ) -> Vec<QueuedEntry> {
+    ) -> Vec<Arc<RequestSlot>> {
         let mut drained = Vec::new();
         if let Ok(mut guard) = self.state.lock() {
             if guard.accepting_epoch == tainted_epoch {
                 guard.accepting_epoch = tainted_epoch.saturating_add(1);
             }
-            let mut keep = VecDeque::with_capacity(guard.queued.len());
-            while let Some(entry) = guard.queued.pop_front() {
+            guard.queued.retain_mut(|entry| {
                 if entry.gen_epoch <= tainted_epoch {
-                    drained.push(entry);
-                } else {
-                    keep.push_back(entry);
+                    drained.push(Arc::clone(&entry.slot));
+                    return false;
                 }
-            }
-            guard.queued = keep;
+                true
+            });
         }
         drained
     }
@@ -607,7 +624,7 @@ impl ClientShared {
         kind_on_drain: ErrorKind,
     ) -> watch::Receiver<Option<Result<(), Error>>> {
         let now = Instant::now();
-        let (first_trigger, drained): (bool, Vec<QueuedEntry>) = {
+        let (first_trigger, drained): (bool, Vec<_>) = {
             let mut guard = match self.state.lock() {
                 Ok(g) => g,
                 Err(poisoned) => poisoned.into_inner(),
@@ -626,19 +643,11 @@ impl ClientShared {
             ) {
                 guard.status = LifecycleStatus::Closing;
             }
-            (first, guard.queued.drain(..).collect())
+            (
+                first,
+                guard.queued.drain(..).map(QueuedEntry::into_slot).collect(),
+            )
         };
-
-        for entry in drained {
-            let cmd = entry.slot.command_name();
-            entry.slot.commit_terminal(Err(Error::new(
-                kind_on_drain,
-                DeliveryCertainty::NotSent,
-                ErrorStage::Queue,
-                Some(cmd),
-                None,
-            )));
-        }
 
         if first_trigger {
             // Synchronous non-blocking wake/cancel of native owner & connect paths.
@@ -654,32 +663,24 @@ impl ClientShared {
             self.work_notify.notify_one();
         }
 
+        for slot in drained {
+            slot.commit_interrupted(kind_on_drain, ErrorStage::Queue);
+        }
+
         self.shutdown_done_rx.clone()
     }
 
-    pub(crate) fn drain_queued_on_shutdown(&self, kind_on_drain: ErrorKind) {
-        let drained: Vec<QueuedEntry> = match self.state.lock() {
-            Ok(mut guard) => guard.queued.drain(..).collect(),
-            Err(poisoned) => poisoned.into_inner().queued.drain(..).collect(),
-        };
-        for entry in drained {
-            let cmd = entry.slot.command_name();
-            entry.slot.commit_terminal(Err(Error::new(
-                kind_on_drain,
-                DeliveryCertainty::NotSent,
-                ErrorStage::Queue,
-                Some(cmd),
-                None,
-            )));
-        }
-    }
-
-    pub(crate) fn shutdown_deadline(&self) -> Instant {
+    pub(crate) fn shutdown_deadline(&self) -> Option<Instant> {
         self.state
             .lock()
-            .ok()
-            .and_then(|g| g.shutdown_deadline)
-            .unwrap_or_else(|| Instant::now() + self.config.cleanup_timeout())
+            .unwrap_or_else(|err| err.into_inner())
+            .shutdown_deadline
+    }
+
+    pub(crate) fn mark_poisoned(&self) {
+        if let Ok(mut guard) = self.state.lock() {
+            guard.status = LifecycleStatus::Poisoned;
+        }
     }
 
     pub(crate) fn publish_shutdown_result(
@@ -709,8 +710,10 @@ impl ClientShared {
                 Err(poisoned) => poisoned.into_inner(),
             };
             guard.shutdown_requested = true;
-            guard.status = LifecycleStatus::WorkerLost;
-            let drained: Vec<QueuedEntry> = guard.queued.drain(..).collect();
+            if guard.status != LifecycleStatus::Poisoned {
+                guard.status = LifecycleStatus::WorkerLost;
+            }
+            let drained: Vec<_> = guard.queued.drain(..).map(QueuedEntry::into_slot).collect();
             let active_slot = guard.active.take().map(|a| a.slot);
             (drained, active_slot)
         };
@@ -725,32 +728,12 @@ impl ClientShared {
             }
         });
 
-        for entry in drained {
-            let cmd = entry.slot.command_name();
-            entry.slot.commit_terminal(Err(Error::new(
-                ErrorKind::WorkerLost,
-                DeliveryCertainty::NotSent,
-                ErrorStage::Queue,
-                Some(cmd),
-                None,
-            )));
+        for slot in drained {
+            slot.commit_interrupted(ErrorKind::WorkerLost, ErrorStage::Queue);
         }
 
         if let Some(slot) = active_slot {
-            let cmd = slot.command_name();
-            let certainty = slot.worker_loss_certainty();
-            let stage = if certainty == DeliveryCertainty::NotSent {
-                ErrorStage::Write
-            } else {
-                ErrorStage::Read
-            };
-            slot.commit_terminal(Err(Error::new(
-                ErrorKind::WorkerLost,
-                certainty,
-                stage,
-                Some(cmd),
-                None,
-            )));
+            slot.commit_interrupted(ErrorKind::WorkerLost, ErrorStage::Write);
         }
 
         let _ = self.shutdown_done_tx.send_if_modified(|slot| {

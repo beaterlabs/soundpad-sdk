@@ -1,5 +1,5 @@
 //! Portable deterministic client lifecycle test suite (`L01`–`L18`, `L21b`,
-//! `L22`–`L31`, `L33`–`L34`, `L36`–`L40`). Runs on Windows, Linux, and macOS via `cargo test --locked lifecycle`.
+//! `L22`–`L31`, `L33`–`L34`, `L36`–`L43`, and `L45`–`L48`). Runs on Windows, Linux, and macOS via `cargo test --locked lifecycle`.
 
 #![forbid(unsafe_code)]
 
@@ -25,6 +25,7 @@ use crate::error::{
 use crate::model::{ProductVersion, RemoteControlVersion};
 use crate::protocol::command::{Command, CommandId};
 use crate::protocol::response::ParsedResponse;
+use crate::transport::AsyncTransportBackend;
 use crate::{Client, ClientConfig};
 
 fn rt_current() -> tokio::runtime::Runtime {
@@ -1181,8 +1182,8 @@ fn l34_missing_timer_driver_documents_expected_tokio_panic() {
     // Verify BOTH:
     // 1. Direct timer construction on `Builder::new_current_thread().build()` (no `.enable_time()`)
     //    panics in Tokio cleanly as documented (`Section 4`, no speculative `catch_unwind` in prod).
-    // 2. Under unwind builds, tokio::spawn catches worker timer panic and WorkerGuard converts it
-    //    into `RuntimeUnavailable` (`NotSent`), whereas panic=abort aborts as documented.
+    // 2. Client startup initializes timers before spawning its worker, so no backend or native
+    //    owner work begins when a custom runtime omits `.enable_time()`.
     let rt_no_time = Builder::new_current_thread().build().unwrap();
     let direct_panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         rt_no_time.block_on(async {
@@ -1195,15 +1196,17 @@ fn l34_missing_timer_driver_documents_expected_tokio_panic() {
     );
 
     let mock = Arc::new(MockTransport::new());
-    let (cb, _cc) = phase_barrier();
-    mock.push_connect(ConnectStep::HoldThenOk(cb));
-    let spawn_outcome = rt_no_time.block_on(Client::connect_with_backend(
-        ClientConfig::default(),
-        Arc::clone(&mock) as _,
-    ));
-    let err = spawn_outcome.expect_err("spawned worker timer panic must unwind via WorkerGuard");
-    assert_eq!(*err.kind(), ErrorKind::RuntimeUnavailable);
-    assert_eq!(err.delivery_certainty(), DeliveryCertainty::NotSent);
+    let startup_panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _ = rt_no_time.block_on(Client::connect_with_backend(
+            ClientConfig::default(),
+            Arc::clone(&mock) as _,
+        ));
+    }));
+    assert!(
+        startup_panic.is_err(),
+        "missing timer driver remains a Tokio panic"
+    );
+    assert_eq!(mock.snapshot().connect_calls, 0);
 }
 
 #[test]
@@ -1448,5 +1451,366 @@ fn l40_invalidating_exchange_error_settles_caller_before_retire_finishes() {
         let sh_err = sh.await.unwrap().unwrap_err();
         assert_eq!(*sh_err.kind(), ErrorKind::CleanupTimedOut);
         rc.release();
+    });
+}
+
+#[test]
+fn l41_shutdown_after_prior_retire_timeout_waits_for_coordinator_and_stays_idempotent() {
+    let rt = rt_current_paused();
+    let mock = Arc::new(MockTransport::new());
+    mock.push_connect(ConnectStep::Ok);
+    mock.push_exchange(ExchangeStep::Response(Err(TransportError::Unavailable {
+        stage: TransportStage::Read,
+        kind: crate::error::AvailabilityKind::ServerClosed,
+        win32_code: Some(109),
+        certainty: DeliveryCertainty::MayHaveExecuted,
+    })));
+    mock.push_retire(RetireStep::DetachedSleepThenSettle(Duration::from_millis(
+        400,
+    )));
+
+    rt.block_on(async {
+        let cfg = ClientConfig::default()
+            .with_cleanup_timeout(Duration::from_millis(100))
+            .unwrap();
+        let client = Client::connect_with_backend(cfg, Arc::clone(&mock) as _)
+            .await
+            .unwrap();
+        assert_eq!(
+            *client.ping().await.unwrap_err().kind(),
+            ErrorKind::ServerClosed
+        );
+        while mock.snapshot().retire_calls == 0 {
+            tokio::task::yield_now().await;
+        }
+
+        // The generation's own retirement wait expires before shutdown starts.
+        tokio::time::advance(Duration::from_millis(110)).await;
+        for _ in 0..4 {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(mock.snapshot().completed_retires, 0);
+        assert_eq!(mock.snapshot().live_or_retiring_sessions, 1);
+
+        let c1 = client.clone();
+        let c2 = client.clone();
+        let s1 = tokio::spawn(async move { c1.shutdown().await });
+        let s2 = tokio::spawn(async move { c2.shutdown().await });
+        tokio::task::yield_now().await;
+        tokio::time::advance(Duration::from_millis(110)).await;
+        assert_eq!(
+            *s1.await.unwrap().unwrap_err().kind(),
+            ErrorKind::CleanupTimedOut
+        );
+        assert_eq!(
+            *s2.await.unwrap().unwrap_err().kind(),
+            ErrorKind::CleanupTimedOut
+        );
+
+        // The independent owner settles later, but the published timeout stays sticky.
+        tokio::time::advance(Duration::from_millis(200)).await;
+        for _ in 0..4 {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(mock.snapshot().completed_retires, 1);
+        assert_eq!(mock.snapshot().live_or_retiring_sessions, 0);
+        assert_eq!(
+            *client.shutdown().await.unwrap_err().kind(),
+            ErrorKind::CleanupTimedOut
+        );
+    });
+}
+
+#[test]
+fn l42_settlement_after_prior_timeout_but_before_shared_shutdown_deadline_succeeds() {
+    let rt = rt_current_paused();
+    let mock = Arc::new(MockTransport::new());
+    mock.push_connect(ConnectStep::Ok);
+    mock.push_exchange(ExchangeStep::Response(Err(TransportError::Unavailable {
+        stage: TransportStage::Read,
+        kind: crate::error::AvailabilityKind::ServerClosed,
+        win32_code: Some(109),
+        certainty: DeliveryCertainty::MayHaveExecuted,
+    })));
+    mock.push_retire(RetireStep::DetachedSleepThenSettle(Duration::from_millis(
+        150,
+    )));
+
+    rt.block_on(async {
+        let cfg = ClientConfig::default()
+            .with_cleanup_timeout(Duration::from_millis(100))
+            .unwrap();
+        let client = Client::connect_with_backend(cfg, Arc::clone(&mock) as _)
+            .await
+            .unwrap();
+        assert_eq!(
+            *client.ping().await.unwrap_err().kind(),
+            ErrorKind::ServerClosed
+        );
+        while mock.snapshot().retire_calls == 0 {
+            tokio::task::yield_now().await;
+        }
+
+        // Let the per-generation retirement wait time out at 100 ms while its owner continues.
+        tokio::time::advance(Duration::from_millis(110)).await;
+        for _ in 0..4 {
+            tokio::task::yield_now().await;
+        }
+        let shutdown_client = client.clone();
+        let shutdown = tokio::spawn(async move { shutdown_client.shutdown().await });
+        tokio::task::yield_now().await;
+        tokio::time::advance(Duration::from_millis(50)).await;
+        shutdown
+            .await
+            .unwrap()
+            .expect("shutdown succeeds only after coordinator reports settlement");
+        assert_eq!(mock.snapshot().completed_retires, 1);
+    });
+}
+
+#[test]
+fn l43_shutdown_and_terminal_response_commit_share_one_arbitration_boundary() {
+    fn slot_and_entry(
+        shared: &Arc<ClientShared>,
+    ) -> (
+        Arc<RequestSlot>,
+        crate::client::state::QueuedEntry,
+        oneshot::Receiver<Result<ParsedResponse, Error>>,
+    ) {
+        let (tx, rx) = oneshot::channel();
+        let slot = RequestSlot::new("IsAlive", tx);
+        assert!(slot.mark_enqueued());
+        assert!(slot.try_claim_for_dispatch());
+        assert!(slot.try_enter_native_submission());
+        let entry = crate::client::state::QueuedEntry {
+            command_id: CommandId::Rc41,
+            request_bytes: Vec::new(),
+            deadline: tokio::time::Instant::now() + Duration::from_secs(1),
+            gen_epoch: 1,
+            slot: Arc::clone(&slot),
+        };
+        shared.state.lock().unwrap().active = Some(crate::client::state::ActiveExchangeRecord {
+            slot: Arc::clone(&slot),
+            #[cfg(test)]
+            bytes_len: 0,
+            #[cfg(test)]
+            capacity_len: 0,
+        });
+        (slot, entry, rx)
+    }
+
+    let shared_before = ClientShared::new(ClientConfig::default());
+    let (_slot, entry, mut rx) = slot_and_entry(&shared_before);
+    assert!(!shared_before.commit_response(&entry, ParsedResponse::Ack));
+    shared_before.initiate_shutdown(ErrorKind::ClientClosed);
+    assert!(matches!(rx.try_recv(), Ok(Ok(ParsedResponse::Ack))));
+
+    let shared_after = ClientShared::new(ClientConfig::default());
+    let (_slot, entry, mut rx) = slot_and_entry(&shared_after);
+    shared_after.initiate_shutdown(ErrorKind::ClientClosed);
+    assert!(shared_after.commit_response(&entry, ParsedResponse::Ack));
+    let Err(err) = rx
+        .try_recv()
+        .expect("shutdown-winning result must be delivered")
+    else {
+        panic!("shutdown initiation must reject an uncommitted success");
+    };
+    assert_eq!(*err.kind(), ErrorKind::Cancelled);
+    assert_eq!(err.delivery_certainty(), DeliveryCertainty::MayHaveExecuted);
+}
+
+#[test]
+fn l45_lazy_reconnect_wait_consumes_only_the_original_request_budget() {
+    let rt = rt_current_paused();
+    let mock = Arc::new(MockTransport::new());
+    mock.push_connect(ConnectStep::Ok);
+    mock.push_exchange(ExchangeStep::Response(Err(TransportError::Unavailable {
+        stage: TransportStage::Read,
+        kind: crate::error::AvailabilityKind::ServerClosed,
+        win32_code: Some(109),
+        certainty: DeliveryCertainty::MayHaveExecuted,
+    })));
+    mock.push_retire(RetireStep::DetachedSleepThenSettle(Duration::from_millis(
+        500,
+    )));
+
+    rt.block_on(async {
+        let cfg = ClientConfig::default()
+            .with_request_timeout(Duration::from_millis(150))
+            .unwrap()
+            .with_connect_timeout(Duration::from_secs(1))
+            .unwrap()
+            .with_cleanup_timeout(Duration::from_millis(100))
+            .unwrap();
+        let client = Client::connect_with_backend(cfg, Arc::clone(&mock) as _)
+            .await
+            .unwrap();
+        assert_eq!(
+            *client.ping().await.unwrap_err().kind(),
+            ErrorKind::ServerClosed
+        );
+        while mock.snapshot().retire_calls == 0 {
+            tokio::task::yield_now().await;
+        }
+        tokio::time::advance(Duration::from_millis(110)).await;
+        for _ in 0..4 {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(mock.snapshot().live_or_retiring_sessions, 1);
+
+        let reconnect_client = client.clone();
+        let start = tokio::time::Instant::now();
+        let reconnect = tokio::spawn(async move { reconnect_client.ping().await });
+        while mock.snapshot().connect_calls < 2 {
+            tokio::task::yield_now().await;
+        }
+        let original_deadline = start + Duration::from_millis(150);
+        assert!(mock.snapshot().connect_deadlines[1] <= original_deadline);
+        tokio::time::advance(Duration::from_millis(150)).await;
+        let err = reconnect.await.unwrap().unwrap_err();
+        assert_eq!(err.stage(), ErrorStage::Coordination);
+        assert_eq!(err.delivery_certainty(), DeliveryCertainty::NotSent);
+        assert!(matches!(
+            err.kind(),
+            ErrorKind::Framing(crate::error::FramingKind::PreviousGenerationRetiring)
+        ));
+        assert_eq!(start.elapsed(), Duration::from_millis(150));
+        assert_eq!(
+            mock.snapshot().sent_commands.len(),
+            1,
+            "the trigger was never submitted"
+        );
+
+        // Let the delayed owner settle; shutdown then observes actual settlement.
+        tokio::time::advance(Duration::from_millis(240)).await;
+        for _ in 0..4 {
+            tokio::task::yield_now().await;
+        }
+        client.shutdown().await.unwrap();
+    });
+}
+
+#[test]
+fn l47_shutdown_deadline_uses_settlement_time_when_worker_observes_late() {
+    let rt = rt_current_paused();
+
+    // Settlement before the shared deadline remains successful even when the
+    // retirement future cannot return until after the deadline.
+    let before = Arc::new(MockTransport::new());
+    before.push_connect(ConnectStep::Ok);
+    let (before_barrier, mut before_controller) = phase_barrier();
+    before.push_retire(RetireStep::SettleThenHold(before_barrier));
+    rt.block_on(async {
+        let cfg = ClientConfig::default()
+            .with_cleanup_timeout(Duration::from_millis(200))
+            .unwrap();
+        let client = Client::connect_with_backend(cfg, Arc::clone(&before) as _)
+            .await
+            .unwrap();
+        let shutdown_client = client.clone();
+        let shutdown = tokio::spawn(async move { shutdown_client.shutdown().await });
+        before_controller.wait_reached().await;
+        assert_eq!(before.snapshot().live_or_retiring_sessions, 0);
+
+        tokio::time::advance(Duration::from_millis(220)).await;
+        before_controller.release();
+        shutdown
+            .await
+            .unwrap()
+            .expect("settlement before deadline wins despite late worker observation");
+        drop(client);
+    });
+
+    // A detached native owner that settles after the deadline remains a typed
+    // cleanup failure even if a later poll sees the coordinator empty.
+    let after = Arc::new(MockTransport::new());
+    after.push_connect(ConnectStep::Ok);
+    after.push_retire(RetireStep::DetachedSleepThenSettle(Duration::from_millis(
+        210,
+    )));
+    rt.block_on(async {
+        let cfg = ClientConfig::default()
+            .with_cleanup_timeout(Duration::from_millis(200))
+            .unwrap();
+        let client = Client::connect_with_backend(cfg, Arc::clone(&after) as _)
+            .await
+            .unwrap();
+        let shutdown_client = client.clone();
+        let shutdown = tokio::spawn(async move { shutdown_client.shutdown().await });
+        tokio::task::yield_now().await;
+        tokio::task::yield_now().await;
+        let deadline = client
+            .shared_for_test()
+            .shutdown_deadline()
+            .expect("shared shutdown deadline");
+
+        tokio::time::advance(Duration::from_millis(200)).await;
+        let err = shutdown.await.unwrap().unwrap_err();
+        assert_eq!(*err.kind(), ErrorKind::CleanupTimedOut);
+        assert_eq!(err.stage(), ErrorStage::Shutdown);
+
+        tokio::time::advance(Duration::from_millis(20)).await;
+        for _ in 0..4 {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(after.snapshot().completed_retires, 1);
+        let late = after.wait_until_settled_by(deadline).await.unwrap_err();
+        assert!(matches!(
+            late,
+            TransportError::Framing {
+                kind: FramingFailureKind::CleanupTimedOut,
+                ..
+            }
+        ));
+        drop(client);
+    });
+}
+
+#[test]
+fn l48_worker_abort_during_lazy_reconnect_settles_trigger_once_not_sent() {
+    let rt = rt_multi();
+    let mock = Arc::new(MockTransport::new());
+    let (connect_barrier, mut connect_controller) = phase_barrier();
+    mock.push_connect(ConnectStep::Ok);
+    mock.push_exchange(ExchangeStep::Response(Err(TransportError::Unavailable {
+        stage: TransportStage::Read,
+        kind: crate::error::AvailabilityKind::ServerClosed,
+        win32_code: Some(109),
+        certainty: DeliveryCertainty::MayHaveExecuted,
+    })));
+    mock.push_connect(ConnectStep::HoldIgnoringCancelThenOk(connect_barrier));
+
+    rt.block_on(async {
+        let (client, worker, shared) =
+            Client::connect_for_abort_test(ClientConfig::default(), Arc::clone(&mock) as _)
+                .await
+                .unwrap();
+        let first = client.ping().await.unwrap_err();
+        assert_eq!(*first.kind(), ErrorKind::ServerClosed);
+        assert_eq!(
+            first.delivery_certainty(),
+            DeliveryCertainty::MayHaveExecuted
+        );
+
+        let trigger_client = client.clone();
+        let trigger = tokio::spawn(async move { trigger_client.ping().await });
+        connect_controller.wait_reached().await;
+        assert!(shared.accounting_snapshot().active_in_flight);
+
+        worker.abort();
+        assert!(worker.await.unwrap_err().is_cancelled());
+        let trigger_err = trigger.await.unwrap().unwrap_err();
+        assert_eq!(*trigger_err.kind(), ErrorKind::WorkerLost);
+        assert_eq!(trigger_err.delivery_certainty(), DeliveryCertainty::NotSent);
+        assert_eq!(shared.lifecycle_status(), LifecycleStatus::WorkerLost);
+
+        // The abandoned reconnect future is gone; releasing its barrier cannot
+        // create a replacement session or submit the trigger request.
+        connect_controller.release();
+        let snapshot = mock.snapshot();
+        assert_eq!(snapshot.connect_calls, 2);
+        assert_eq!(snapshot.sent_commands.len(), 1);
+        assert_eq!(snapshot.live_or_retiring_sessions, 0);
+        drop(client);
     });
 }

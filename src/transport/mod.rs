@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use tokio::sync::watch;
 
+use crate::client::state::RequestSlot;
 use crate::error::TransportError;
 use crate::protocol::command::CommandId;
 use crate::transport::policy::{ExchangeResult, TransportConfig};
@@ -124,6 +125,12 @@ impl CancelSignal {
 
 type TransportFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
+/// Converts Tokio's absolute monotonic deadline into the native clock domain
+/// without sampling a second clock or rebuilding a relative timeout.
+pub(crate) fn native_deadline(deadline: tokio::time::Instant) -> std::time::Instant {
+    deadline.into_std()
+}
+
 /// Object-safe crate-private async transport session owned exclusively by the
 /// session worker task.
 pub(crate) trait TransportSession: Send {
@@ -133,6 +140,7 @@ pub(crate) trait TransportSession: Send {
         request_bytes: Vec<u8>,
         deadline: tokio::time::Instant,
         cancel: &'a CancelSignal,
+        submission: Arc<RequestSlot>,
     ) -> TransportFuture<'a, Result<ExchangeResult, TransportError>>;
 
     fn retire(self: Box<Self>) -> TransportFuture<'static, Result<(), TransportError>>;
@@ -146,6 +154,13 @@ pub(crate) trait AsyncTransportBackend: Send + Sync + 'static {
         connect_deadline: tokio::time::Instant,
         cancel: &'a CancelSignal,
     ) -> TransportFuture<'a, Result<Box<dyn TransportSession>, TransportError>>;
+
+    /// Observes all native ownership for this client, including failed startup
+    /// and retirements whose earlier wait expired. The worker bounds this wait.
+    fn wait_until_settled_by(
+        &self,
+        deadline: tokio::time::Instant,
+    ) -> TransportFuture<'_, Result<(), TransportError>>;
 }
 
 #[cfg(windows)]
@@ -156,18 +171,15 @@ impl TransportSession for windows::AsyncPipeConnection {
         request_bytes: Vec<u8>,
         deadline: tokio::time::Instant,
         cancel: &'a CancelSignal,
+        submission: Arc<RequestSlot>,
     ) -> TransportFuture<'a, Result<ExchangeResult, TransportError>> {
         Box::pin(async move {
-            let now_tokio = tokio::time::Instant::now();
-            let rem = deadline.saturating_duration_since(now_tokio);
-            let native_deadline = std::time::Instant::now()
-                .checked_add(rem)
-                .unwrap_or_else(std::time::Instant::now);
             self.exchange_encoded_with_deadline(
                 command_id,
                 request_bytes,
-                native_deadline,
+                native_deadline(deadline),
                 Some(cancel.receiver()),
+                submission,
             )
             .await
         })
@@ -202,14 +214,12 @@ impl AsyncTransportBackend for DefaultTransportBackend {
         cancel: &'a CancelSignal,
     ) -> TransportFuture<'a, Result<Box<dyn TransportSession>, TransportError>> {
         Box::pin(async move {
-            let rem = connect_deadline.saturating_duration_since(tokio::time::Instant::now());
-            let native_deadline = std::time::Instant::now()
-                .checked_add(rem)
-                .unwrap_or_else(std::time::Instant::now);
             let conn = windows::AsyncPipeConnection::connect_default_with_deadline(
                 *config,
                 &self.coordinator,
-                native_deadline,
+                // Preserve the absolute timestamp. Native Windows I/O uses real
+                // monotonic time; paused Tokio clocks are for portable tests only.
+                native_deadline(connect_deadline),
                 Some(cancel.receiver()),
                 |ctrl| cancel.publish_hook(Arc::new(ctrl)),
             )
@@ -217,7 +227,49 @@ impl AsyncTransportBackend for DefaultTransportBackend {
             Ok(Box::new(conn) as Box<dyn TransportSession>)
         })
     }
+
+    fn wait_until_settled_by(
+        &self,
+        deadline: tokio::time::Instant,
+    ) -> TransportFuture<'_, Result<(), TransportError>> {
+        Box::pin(
+            self.coordinator
+                .wait_until_settled_by(native_deadline(deadline)),
+        )
+    }
 }
 
 #[cfg(not(windows))]
 pub(crate) use stub::DefaultTransportBackend;
+
+#[cfg(test)]
+mod deadline_conversion_tests {
+    use core::time::Duration;
+    use std::time::Instant;
+
+    use super::native_deadline;
+
+    #[test]
+    fn tokio_deadline_conversion_preserves_expired_and_small_absolute_budgets() {
+        let expired = Instant::now() - Duration::from_millis(1);
+        assert_eq!(
+            native_deadline(tokio::time::Instant::from_std(expired)),
+            expired
+        );
+
+        let small_budget = Instant::now() + Duration::from_nanos(1);
+        assert_eq!(
+            native_deadline(tokio::time::Instant::from_std(small_budget)),
+            small_budget
+        );
+    }
+
+    #[test]
+    fn delayed_native_adapter_does_not_restart_the_deadline() {
+        let deadline = Instant::now() + Duration::from_millis(5);
+        std::thread::sleep(Duration::from_millis(10));
+        let converted = native_deadline(tokio::time::Instant::from_std(deadline));
+        assert_eq!(converted, deadline);
+        assert!(Instant::now() >= converted);
+    }
+}

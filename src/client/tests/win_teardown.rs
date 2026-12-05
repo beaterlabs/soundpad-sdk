@@ -1,27 +1,60 @@
 //! Windows native overlapped fake-pipe runtime teardown, dormant handle
 //! drop, worker abort, controlled panic, startup destruction tests
-//! (`L19`, `L20`, `L21a`, `L32`, `L35`), and opt-in public `Client` live smoke probe.
+//! (`L19`, `L20`, `L21a`, `L32`, `L35`, `L44`, `L46`, `L49`–`L53`), and opt-in public `Client` live smoke probe.
 
 #![forbid(unsafe_code)]
 
-use core::sync::atomic::Ordering;
+use core::sync::atomic::{AtomicUsize, Ordering};
 use core::time::Duration;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::Instant;
 
 use tokio::runtime::Builder;
 
 use crate::client::state::{ClientShared, LifecycleStatus};
 use crate::client::worker::WorkerTaskFuture;
-use crate::error::{DeliveryCertainty, ErrorKind};
+use crate::error::{DeliveryCertainty, ErrorKind, ErrorStage, TransportError, TransportStage};
+use crate::transport::policy::TransportConfig;
+use crate::transport::windows::engine::TestOwnerHooks;
 use crate::transport::windows::retirement::RetirementCoordinator;
 use crate::transport::windows::tests::fake_server::{
     TestPipeTransportBackend, process_handle_count, spawn_busy_connect_fake_server,
-    spawn_lifecycle_fake_server, spawn_pending_read_fake_server,
+    spawn_disconnect_during_second_ping_fake_server, spawn_lifecycle_fake_server,
+    spawn_pending_read_fake_server,
 };
+use crate::transport::{AsyncTransportBackend, CancelSignal};
 use crate::{Client, ClientConfig};
 
 const CHILD_ENV: &str = "SOUNDPAD_SDK_CLIENT_CHILD";
+
+fn pause_after_startup_hooks() -> (TestOwnerHooks, mpsc::Receiver<()>, mpsc::SyncSender<()>) {
+    let (entered_tx, entered_rx) = mpsc::sync_channel(1);
+    let (release_tx, release_rx) = mpsc::sync_channel(1);
+    (
+        TestOwnerHooks {
+            on_after_session_attached_before_startup_reply: Some((
+                entered_tx,
+                Arc::new(Mutex::new(release_rx)),
+            )),
+            ..TestOwnerHooks::default()
+        },
+        entered_rx,
+        release_tx,
+    )
+}
+
+fn wait_native_settlement(runtime: &tokio::runtime::Runtime, coordinator: &RetirementCoordinator) {
+    runtime.block_on(async {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        tokio::time::timeout(
+            Duration::from_secs(2),
+            coordinator.wait_until_settled_by(crate::transport::native_deadline(deadline)),
+        )
+        .await
+        .expect("native settlement wait is bounded")
+        .expect("native owner eventually settles cleanly");
+    });
+}
 
 fn run_in_isolated_subprocess(test_full_name: &str, child_id: &str) {
     if std::env::var_os(CHILD_ENV).is_some() {
@@ -358,6 +391,504 @@ fn l35_runtime_destruction_during_native_connection_establishment_settles() {
     assert!(after <= baseline + 2);
     drop(holder);
     srv.stop_and_join();
+}
+
+#[test]
+fn l44_timerless_runtime_panics_before_windows_pipe_owner_resources_start() {
+    const TEST_NAME: &str = "soundpad_sdk::client::tests::win_lifecycle::l44_timerless_runtime_panics_before_windows_pipe_owner_resources_start";
+    if std::env::var_os(CHILD_ENV).is_none() {
+        run_in_isolated_subprocess(TEST_NAME, "l44_timerless");
+        return;
+    }
+
+    let (server, _holder) = spawn_busy_connect_fake_server("l44_timerless").unwrap();
+    let coordinator = RetirementCoordinator::new();
+    let backend = Arc::new(TestPipeTransportBackend::new(
+        server.pipe_name(),
+        Arc::clone(&coordinator),
+    ));
+    let baseline = process_handle_count().expect("handle baseline");
+    let runtime = Builder::new_current_thread()
+        .build()
+        .expect("timerless runtime");
+
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _ = runtime.block_on(Client::connect_with_backend(
+            ClientConfig::default(),
+            backend,
+        ));
+    }));
+    assert!(
+        outcome.is_err(),
+        "the documented timer-driver panic is preserved"
+    );
+    assert_eq!(
+        coordinator.snapshot().unwrap(),
+        (None, None, false),
+        "the Windows connector must not reserve a generation without a timer driver"
+    );
+    assert!(
+        process_handle_count().expect("handle count after timerless startup") <= baseline + 2,
+        "timerless startup must not strand client native owner handles"
+    );
+
+    drop(runtime);
+    drop(_holder);
+    server.stop_and_join();
+}
+
+#[test]
+fn l46_caller_drop_at_native_submission_boundary_prevents_write() {
+    let (server, seen_rx) =
+        spawn_pending_read_fake_server("l46_submit_drop").expect("spawn fake pipe server");
+    let coordinator = RetirementCoordinator::new();
+    let (entered_tx, entered_rx) = mpsc::sync_channel(1);
+    let (release_tx, release_rx) = mpsc::sync_channel(1);
+    let release_rx = Arc::new(Mutex::new(release_rx));
+    let write_calls = Arc::new(AtomicUsize::new(0));
+    let hook_release = Arc::clone(&release_rx);
+    let hooks = TestOwnerHooks {
+        write_call_counter: Some(Arc::clone(&write_calls)),
+        on_before_native_submission: Some(Arc::new(move |_| {
+            let _ = entered_tx.send(());
+            let _ = hook_release
+                .lock()
+                .expect("submission hook receiver")
+                .recv_timeout(Duration::from_secs(5));
+        })),
+        ..TestOwnerHooks::default()
+    };
+    let backend = Arc::new(TestPipeTransportBackend::new_with_hooks(
+        server.pipe_name(),
+        Arc::clone(&coordinator),
+        hooks,
+    ));
+    let runtime = Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .expect("build Tokio runtime");
+    let client = runtime
+        .block_on(Client::connect_with_backend(
+            ClientConfig::default(),
+            backend,
+        ))
+        .expect("connect to isolated fake pipe");
+
+    let request_client = client.clone();
+    let request = runtime.spawn(async move { request_client.ping().await });
+    entered_rx
+        .recv_timeout(Duration::from_secs(3))
+        .expect("owner reaches the pre-commit submission barrier");
+
+    // Drop the caller after the earlier worker check but before the atomic
+    // native submission commitment, then let the owner continue.
+    request.abort();
+    assert!(runtime.block_on(request).unwrap_err().is_cancelled());
+    release_tx.send(()).expect("release submission barrier");
+
+    runtime.block_on(async {
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while client
+                .shared_for_test()
+                .accounting_snapshot()
+                .active_in_flight
+            {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("worker settles the abandoned request");
+    });
+    assert_eq!(write_calls.load(Ordering::Acquire), 0);
+    assert!(
+        seen_rx.try_recv().is_err(),
+        "the fake server must receive no command before native commitment"
+    );
+    assert_eq!(coordinator.snapshot().unwrap(), (None, None, false));
+
+    runtime
+        .block_on(client.shutdown())
+        .expect("shutdown settles the remaining native generation");
+    assert_eq!(coordinator.snapshot().unwrap(), (None, None, false));
+    drop(client);
+    drop(runtime);
+    server.stop_and_join();
+}
+
+#[test]
+fn l49_async_connect_timeout_and_cancellation_return_before_native_settlement() {
+    // Initial startup timeout: the owner has attached a real fake-pipe session,
+    // but the connector returns at its original deadline while that owner is held.
+    let server = spawn_lifecycle_fake_server("l48_timeout").expect("spawn fake pipe");
+    let coordinator = RetirementCoordinator::new();
+    coordinator.set_test_retirement_delay(Some(Duration::from_millis(250)));
+    let (hooks, entered_rx, release_tx) = pause_after_startup_hooks();
+    let backend = Arc::new(TestPipeTransportBackend::new_with_hooks(
+        server.pipe_name(),
+        Arc::clone(&coordinator),
+        hooks,
+    ));
+    let runtime = Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let cancel = CancelSignal::new();
+    let connect_backend = Arc::clone(&backend);
+    let connect_cancel = cancel.clone();
+    let connect_deadline = tokio::time::Instant::now() + Duration::from_millis(150);
+    let started = Instant::now();
+    let connect = runtime.spawn(async move {
+        let config = TransportConfig::default_provisional();
+        connect_backend
+            .connect_with_deadline(&config, connect_deadline, &connect_cancel)
+            .await
+    });
+    entered_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("owner reached startup barrier");
+    let connect_result = runtime.block_on(connect).expect("connect task completed");
+    let timeout_error = match connect_result {
+        Err(err) => err,
+        Ok(_) => panic!("connection must time out while startup reply is held"),
+    };
+    assert!(matches!(
+        timeout_error,
+        TransportError::DeadlineExceeded {
+            stage: TransportStage::Connect,
+            certainty: DeliveryCertainty::NotSent,
+        }
+    ));
+    assert!(started.elapsed() < Duration::from_millis(225));
+    assert!(matches!(
+        coordinator.snapshot().unwrap(),
+        (None, Some(1), false)
+    ));
+    release_tx.send(()).unwrap();
+    std::thread::sleep(Duration::from_millis(30));
+    assert!(matches!(
+        coordinator.snapshot().unwrap(),
+        (None, Some(1), false)
+    ));
+    wait_native_settlement(&runtime, &coordinator);
+    drop(runtime);
+    server.stop_and_join();
+
+    // Explicit connection cancellation follows the same prompt-return rule.
+    let server = spawn_lifecycle_fake_server("l48_cancel").expect("spawn fake pipe");
+    let coordinator = RetirementCoordinator::new();
+    coordinator.set_test_retirement_delay(Some(Duration::from_millis(250)));
+    let (hooks, entered_rx, release_tx) = pause_after_startup_hooks();
+    let backend = Arc::new(TestPipeTransportBackend::new_with_hooks(
+        server.pipe_name(),
+        Arc::clone(&coordinator),
+        hooks,
+    ));
+    let runtime = Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let cancel = CancelSignal::new();
+    let connect_backend = Arc::clone(&backend);
+    let connect_cancel = cancel.clone();
+    let connect_deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    let connect = runtime.spawn(async move {
+        let config = TransportConfig::default_provisional();
+        connect_backend
+            .connect_with_deadline(&config, connect_deadline, &connect_cancel)
+            .await
+    });
+    entered_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("owner reached startup barrier");
+    let started = Instant::now();
+    cancel.cancel_nonblocking();
+    let connect_result = runtime.block_on(connect).expect("connect task completed");
+    let cancel_error = match connect_result {
+        Err(err) => err,
+        Ok(_) => panic!("connection must cancel while startup reply is held"),
+    };
+    assert!(matches!(
+        cancel_error,
+        TransportError::Cancelled {
+            stage: TransportStage::Connect,
+            certainty: DeliveryCertainty::NotSent,
+        }
+    ));
+    assert!(started.elapsed() < Duration::from_millis(150));
+    assert!(matches!(
+        coordinator.snapshot().unwrap(),
+        (None, Some(1), false)
+    ));
+    release_tx.send(()).unwrap();
+    std::thread::sleep(Duration::from_millis(30));
+    assert!(matches!(
+        coordinator.snapshot().unwrap(),
+        (None, Some(1), false)
+    ));
+    wait_native_settlement(&runtime, &coordinator);
+    drop(runtime);
+    server.stop_and_join();
+}
+
+#[test]
+fn l50_failed_async_startup_handshake_preserves_error_during_delayed_owner_exit() {
+    let server = spawn_lifecycle_fake_server("l49_handshake").expect("spawn fake pipe");
+    let coordinator = RetirementCoordinator::new();
+    coordinator.set_test_retirement_delay(Some(Duration::from_millis(250)));
+    let backend = Arc::new(TestPipeTransportBackend::new_with_hooks(
+        server.pipe_name(),
+        Arc::clone(&coordinator),
+        TestOwnerHooks {
+            force_fail_handshake: true,
+            ..TestOwnerHooks::default()
+        },
+    ));
+    let runtime = Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let cancel = CancelSignal::new();
+    let connect_backend = Arc::clone(&backend);
+    let connect_cancel = cancel.clone();
+    let connect_deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    let started = Instant::now();
+    let connect = runtime.spawn(async move {
+        let config = TransportConfig::default_provisional();
+        connect_backend
+            .connect_with_deadline(&config, connect_deadline, &connect_cancel)
+            .await
+    });
+    let connect_result = runtime.block_on(connect).expect("connect task completed");
+    let handshake_error = match connect_result {
+        Err(err) => err,
+        Ok(_) => panic!("forced startup handshake failure must be returned"),
+    };
+    assert!(matches!(
+        handshake_error,
+        TransportError::Framing {
+            kind: crate::error::FramingFailureKind::HandshakeDisconnected,
+            stage: TransportStage::Connect,
+            certainty: DeliveryCertainty::NotSent,
+            ..
+        }
+    ));
+    assert!(started.elapsed() < Duration::from_millis(150));
+    assert!(matches!(
+        coordinator.snapshot().unwrap(),
+        (Some(1), None, false) | (None, Some(1), false)
+    ));
+    wait_native_settlement(&runtime, &coordinator);
+    drop(runtime);
+    server.stop_and_join();
+}
+
+#[test]
+fn l51_shutdown_during_connection_startup_reports_cleanup_separately() {
+    let server = spawn_lifecycle_fake_server("l50_shutdown_connect").expect("spawn fake pipe");
+    let coordinator = RetirementCoordinator::new();
+    coordinator.set_test_retirement_delay(Some(Duration::from_millis(250)));
+    let (hooks, entered_rx, release_tx) = pause_after_startup_hooks();
+    let backend = Arc::new(TestPipeTransportBackend::new_with_hooks(
+        server.pipe_name(),
+        Arc::clone(&coordinator),
+        hooks,
+    ));
+    let config = ClientConfig::default()
+        .with_cleanup_timeout(Duration::from_millis(100))
+        .unwrap();
+    let runtime = Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let shared = ClientShared::new(config);
+    let (startup_tx, startup_rx) = tokio::sync::oneshot::channel();
+    let worker = WorkerTaskFuture::spawn_with_backend(
+        runtime.handle(),
+        Arc::clone(&shared),
+        backend,
+        startup_tx,
+    );
+
+    entered_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("connection owner reached startup barrier");
+    let mut shutdown_rx = shared.initiate_shutdown(ErrorKind::ClientClosed);
+    let startup_error = runtime
+        .block_on(startup_rx)
+        .expect("worker must return the startup outcome")
+        .unwrap_err();
+    assert_eq!(*startup_error.kind(), ErrorKind::Cancelled);
+    assert_eq!(
+        startup_error.delivery_certainty(),
+        DeliveryCertainty::NotSent
+    );
+    assert_eq!(startup_error.stage(), ErrorStage::Connect);
+
+    let shutdown_result = runtime.block_on(async {
+        loop {
+            if let Some(result) = { shutdown_rx.borrow().clone() } {
+                break result;
+            }
+            shutdown_rx
+                .changed()
+                .await
+                .expect("worker publishes shutdown result");
+        }
+    });
+    let shutdown_error = shutdown_result.unwrap_err();
+    assert_eq!(*shutdown_error.kind(), ErrorKind::CleanupTimedOut);
+    assert_eq!(shutdown_error.stage(), ErrorStage::Shutdown);
+    assert!(matches!(
+        coordinator.snapshot().unwrap(),
+        (None, Some(1), false)
+    ));
+
+    release_tx.send(()).unwrap();
+    assert!(runtime.block_on(worker).is_ok());
+    wait_native_settlement(&runtime, &coordinator);
+    drop(runtime);
+    server.stop_and_join();
+}
+
+#[test]
+fn l52_lazy_reconnect_timeout_keeps_old_native_generation_owned() {
+    let server =
+        spawn_disconnect_during_second_ping_fake_server("l51_reconnect").expect("spawn fake pipe");
+    let coordinator = RetirementCoordinator::new();
+    coordinator.set_test_retirement_delay(Some(Duration::from_millis(450)));
+    let backend = Arc::new(TestPipeTransportBackend::new(
+        server.pipe_name(),
+        Arc::clone(&coordinator),
+    ));
+    let config = ClientConfig::default()
+        .with_request_timeout(Duration::from_millis(180))
+        .unwrap()
+        .with_cleanup_timeout(Duration::from_millis(40))
+        .unwrap();
+    let runtime = Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let client = runtime
+        .block_on(Client::connect_with_backend(config, backend))
+        .expect("initial fake-pipe connection");
+
+    runtime.block_on(client.ping()).unwrap();
+    let disconnected = runtime.block_on(client.ping()).unwrap_err();
+    assert_eq!(
+        disconnected.delivery_certainty(),
+        DeliveryCertainty::MayHaveExecuted
+    );
+
+    let retiring_deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        if matches!(coordinator.snapshot().unwrap(), (None, Some(_), false)) {
+            break;
+        }
+        assert!(
+            Instant::now() < retiring_deadline,
+            "old generation must retire"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    let started = Instant::now();
+    let reconnect_error = runtime.block_on(client.ping()).unwrap_err();
+    assert_eq!(
+        reconnect_error.delivery_certainty(),
+        DeliveryCertainty::NotSent
+    );
+    assert!(
+        started.elapsed() < Duration::from_millis(300),
+        "reconnect must not add cleanup_timeout after the request deadline"
+    );
+    assert!(matches!(
+        coordinator.snapshot().unwrap(),
+        (None, Some(_), false)
+    ));
+
+    wait_native_settlement(&runtime, &coordinator);
+    runtime
+        .block_on(client.shutdown())
+        .expect("shutdown after actual retirement settles");
+    drop(client);
+    drop(runtime);
+    server.stop_and_join();
+}
+
+#[test]
+fn l53_worker_loss_at_native_submission_boundary_stays_not_sent() {
+    let (server, seen_rx) =
+        spawn_pending_read_fake_server("l52_worker_submission").expect("spawn fake pipe");
+    let coordinator = RetirementCoordinator::new();
+    let (entered_tx, entered_rx) = mpsc::sync_channel(1);
+    let (release_tx, release_rx) = mpsc::sync_channel(1);
+    let release_rx = Arc::new(Mutex::new(release_rx));
+    let write_calls = Arc::new(AtomicUsize::new(0));
+    let hook_release = Arc::clone(&release_rx);
+    let hooks = TestOwnerHooks {
+        write_call_counter: Some(Arc::clone(&write_calls)),
+        on_before_native_submission: Some(Arc::new(move |_| {
+            let _ = entered_tx.send(());
+            let _ = hook_release
+                .lock()
+                .expect("submission hook receiver")
+                .recv_timeout(Duration::from_secs(5));
+        })),
+        ..TestOwnerHooks::default()
+    };
+    let backend = Arc::new(TestPipeTransportBackend::new_with_hooks(
+        server.pipe_name(),
+        Arc::clone(&coordinator),
+        hooks,
+    ));
+    let runtime = Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .expect("build Tokio runtime");
+    let (client, worker, shared) = runtime
+        .block_on(Client::connect_for_abort_test(
+            ClientConfig::default(),
+            backend,
+        ))
+        .expect("connect to isolated fake pipe");
+
+    let request_client = client.clone();
+    let request = runtime.spawn(async move { request_client.ping().await });
+    entered_rx
+        .recv_timeout(Duration::from_secs(3))
+        .expect("native owner reaches pre-commit submission barrier");
+
+    worker.abort();
+    assert!(runtime.block_on(worker).unwrap_err().is_cancelled());
+    let request_error = runtime.block_on(request).unwrap().unwrap_err();
+    assert_eq!(*request_error.kind(), ErrorKind::WorkerLost);
+    assert_eq!(
+        request_error.delivery_certainty(),
+        DeliveryCertainty::NotSent
+    );
+    assert_eq!(shared.lifecycle_status(), LifecycleStatus::WorkerLost);
+
+    release_tx
+        .send(())
+        .expect("release native submission barrier");
+    assert_eq!(write_calls.load(Ordering::Acquire), 0);
+    assert!(
+        seen_rx.try_recv().is_err(),
+        "worker loss before commitment must submit no native command"
+    );
+    wait_native_settlement(&runtime, &coordinator);
+    assert_eq!(coordinator.snapshot().unwrap(), (None, None, false));
+    drop(client);
+    drop(runtime);
+    server.stop_and_join();
 }
 
 #[test]
