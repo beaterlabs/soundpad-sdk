@@ -17,7 +17,7 @@ use crate::protocol::encode::{encode_command, preflight_encoded_len};
 use crate::protocol::response::ParsedResponse;
 use crate::transport::{AsyncTransportBackend, DefaultTransportBackend};
 
-pub mod config;
+pub(crate) mod config;
 pub(crate) mod state;
 pub(crate) mod worker;
 

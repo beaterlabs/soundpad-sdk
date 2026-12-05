@@ -33,3 +33,12 @@
 ## Verification status after remediation
 
 Re-inspection by isolated reviewer `c4123247-ef13-40f7-8fc5-4b6d2aea401c` verified **0 remaining Critical, High, Medium, or code/test Low defects** across concurrency, unsafe boundaries, cancellation, timeouts, error redaction, and cross-platform lint scoping (`L-01` satisfied by this report and [PLANS.md](../../PLANS.md)). Full Windows Rust `1.100.1`, MSRV Rust `1.88.0`, `cargo-deny 0.22.3`, `actionlint 1.7.12`, and `cargo package --locked --offline` verification results for the committed local revision are recorded in [PLANS.md](../../PLANS.md).
+
+## M4.1 pre-push qualification review
+
+Additional isolated read-only inspection by subagent `d2b25eb0-a279-4cd6-81e3-1df9402a6d48` across `git diff 5eff1b39c7baf3adff0c80d9007ce283cd693654` and `git diff main` verified **0 Critical, 0 High, 0 Medium** defects across the M4.1 updates:
+- Retained `ClientConfig::max_response_bytes` maximum at `16 MiB` (`ProtocolLimits::DEFAULT_MAX_RESPONSE_BYTES` = `16_777_216` in `src/client/config.rs`), keeping `DEFAULT_ALLOC_CAPACITY_SLACK`, native `DEFAULT_READ_CHUNK_BYTES`, and `32 MiB` XML model memory accounting distinct, with explicit `16 MiB` accept and `16 MiB + 1` reject assertions in `l01_config_validation_and_missing_runtime_return_not_sent_without_panic`.
+- Narrowed `src/client/mod.rs::config` visibility to `pub(crate) mod config;` and verified all `src/lib.rs` exports expose zero internal protocol, parser, Tokio, Win32, or M5 command types.
+- Verified `live_tier2_public_client_readonly_smoke` (`#[test] #[ignore]` in `src/client/tests/win_teardown.rs`, `#![forbid(unsafe_code)]`) executes strictly `Client::connect()`, `ping()`, `product_version()`, `remote_control_version()`, `is_trial()`, and `shutdown()` with sanitized version/flag output only.
+- Verified FFI immutability (`git diff main -- src/transport/windows/ffi.rs src/transport/windows/tests/ffi.rs` empty), `#![forbid(unsafe_code)]` across all 20 audited safe modules, `tokio 1.54.1` + `pin-project-lite 0.2.19` lockfile scope, minimal `.github/workflows/ci.yml` diff, and exact test-count alignment (`32` runnable + `1` `#[ignore]` Windows `lifecycle` / `98` runnable + `4` `#[ignore]` total on Windows; `70` projected on Linux/macOS; `3` doctests).
+- Addressed pre-push findings `L-01` (committing cleanly and re-running full local gates including `cargo package --locked --offline` on the final committed SHA before pushing) and `I-01` (recording this M4.1 section prior to final commit).

@@ -1,6 +1,6 @@
 //! Windows native overlapped fake-pipe runtime teardown, dormant handle
-//! drop, worker abort, controlled panic, and startup destruction tests
-//! (`L19`, `L20`, `L21a`, `L32`, `L35`).
+//! drop, worker abort, controlled panic, startup destruction tests
+//! (`L19`, `L20`, `L21a`, `L32`, `L35`), and opt-in public `Client` live smoke probe.
 
 #![forbid(unsafe_code)]
 
@@ -358,4 +358,41 @@ fn l35_runtime_destruction_during_native_connection_establishment_settles() {
     assert!(after <= baseline + 2);
     drop(holder);
     srv.stop_and_join();
+}
+
+#[test]
+#[ignore = "Opt-in Tier 2 public Client read-only smoke probe requiring an authorized running Soundpad instance"]
+fn live_tier2_public_client_readonly_smoke() {
+    let rt = Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("build current_thread Tokio runtime with timer driver");
+    rt.block_on(async {
+        let client = Client::connect()
+            .await
+            .expect("Client::connect() must succeed against authorized running Soundpad");
+        client
+            .ping()
+            .await
+            .expect("Client::ping() must succeed");
+        let product_version = client
+            .product_version()
+            .await
+            .expect("Client::product_version() must succeed");
+        let rc_version = client
+            .remote_control_version()
+            .await
+            .expect("Client::remote_control_version() must succeed");
+        let is_trial = client
+            .is_trial()
+            .await
+            .expect("Client::is_trial() must succeed on RC 1.1.2+ Soundpad");
+        println!(
+            "LIVE_M4_CLIENT_SMOKE product_version={product_version} rc_version={rc_version} is_trial={is_trial}"
+        );
+        client
+            .shutdown()
+            .await
+            .expect("Client::shutdown() must cleanly settle");
+    });
 }

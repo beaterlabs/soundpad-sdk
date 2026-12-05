@@ -18,8 +18,10 @@ pub(crate) const DEFAULT_MAX_QUEUED_REQUESTS: usize = 32;
 /// Upper bound on caller-configured queued/reserved request capacity.
 pub(crate) const MAX_CONFIGURED_QUEUED_REQUESTS: usize = 256;
 
-/// Upper bound on caller-configured maximum response payload size (64 MiB).
-pub(crate) const MAX_CONFIGURED_RESPONSE_BYTES: usize = 64 * 1024 * 1024;
+/// Upper bound on caller-configured maximum response payload size (`16 MiB`),
+/// matching `ProtocolLimits::DEFAULT_MAX_RESPONSE_BYTES` until larger
+/// real-Soundpad response payloads are justified by P04/P10 evidence.
+pub(crate) const MAX_CONFIGURED_RESPONSE_BYTES: usize = ProtocolLimits::DEFAULT_MAX_RESPONSE_BYTES;
 
 /// Immutable, validated resource and timeout settings for [`Client`](crate::Client).
 ///
@@ -108,11 +110,11 @@ impl ClientConfig {
         Ok(self)
     }
 
-    /// Sets the maximum accepted wire response frame size in bytes (`1..=67_108_864`).
+    /// Sets the maximum accepted wire response frame size in bytes (`1..=16_777_216`).
     pub fn with_max_response_bytes(mut self, max_bytes: usize) -> Result<Self, Error> {
         if max_bytes == 0 || max_bytes > MAX_CONFIGURED_RESPONSE_BYTES {
             return Err(Error::from_config_input(InputError::NumericRange {
-                expected: "1..=67108864",
+                expected: "1..=16777216",
                 command: None,
                 parameter: "max_response_bytes",
             }));
@@ -161,7 +163,7 @@ impl ClientConfig {
         }
         if self.max_response_bytes == 0 || self.max_response_bytes > MAX_CONFIGURED_RESPONSE_BYTES {
             return Err(Error::from_config_input(InputError::NumericRange {
-                expected: "1..=67108864",
+                expected: "1..=16777216",
                 command: None,
                 parameter: "max_response_bytes",
             }));

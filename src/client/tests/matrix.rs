@@ -91,8 +91,12 @@ fn l01_config_validation_and_missing_runtime_return_not_sent_without_panic() {
             .kind(),
         ErrorKind::InvalidConfig
     );
+    let max_ok = ClientConfig::default()
+        .with_max_response_bytes(16 * 1024 * 1024)
+        .unwrap();
+    assert_eq!(max_ok.max_response_bytes(), 16 * 1024 * 1024);
     let oversized_err = ClientConfig::default()
-        .with_max_response_bytes(64 * 1024 * 1024 + 1)
+        .with_max_response_bytes(16 * 1024 * 1024 + 1)
         .unwrap_err();
     assert_eq!(*oversized_err.kind(), ErrorKind::InvalidConfig);
     assert_eq!(
