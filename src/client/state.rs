@@ -286,6 +286,14 @@ pub(crate) enum LifecycleStatus {
     Poisoned,
 }
 
+/// Connection disposition after a terminal active-request outcome.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum CompletionDisposition {
+    Reuse,
+    Retire,
+    Poison,
+}
+
 pub(crate) struct ClientStateInner {
     pub(crate) status: LifecycleStatus,
     pub(crate) accepting_epoch: u64,
@@ -535,7 +543,7 @@ impl ClientShared {
 
     /// Atomically registers the one claimed request, including a reconnect
     /// trigger, before releasing queue capacity and returning it to the worker.
-    pub(crate) fn pop_dispatchable(&self) -> Option<(QueuedEntry, u64)> {
+    pub(crate) fn pop_dispatchable(&self) -> Option<QueuedEntry> {
         let mut guard = self.state.lock().ok()?;
         if guard.shutdown_requested {
             return None;
@@ -549,38 +557,81 @@ impl ClientShared {
                     #[cfg(test)]
                     capacity_len: entry.request_bytes.capacity(),
                 });
-                return Some((entry, guard.accepting_epoch));
+                return Some(entry);
             }
         }
         None
     }
 
-    /// Shutdown initiation and success commitment arbitrate under the same
-    /// mutex. Lock order is shared state then request slot. Send after unlocking
-    /// so waking an arbitrary caller cannot reenter either mutex.
-    pub(crate) fn commit_response(&self, entry: &QueuedEntry, response: ParsedResponse) -> bool {
-        let mut invalidate = false;
-        let state = self.state.lock().unwrap_or_else(|err| err.into_inner());
-        let (committed, reply) = entry.slot.prepare_terminal(|_| {
-            let kind = if state.shutdown_requested {
-                ErrorKind::Cancelled
-            } else if Instant::now() >= entry.deadline {
-                ErrorKind::Timeout
-            } else {
-                return Ok(response);
-            };
-            invalidate = true;
-            Err(Error::new(
-                kind,
-                DeliveryCertainty::MayHaveExecuted,
-                ErrorStage::Read,
-                Some(entry.slot.command_name()),
-                None,
-            ))
-        });
-        drop(state);
+    /// Serialize admission, shutdown and terminal commitment. Once an
+    /// invalidating outcome is visible, admission can only use the new epoch
+    /// (or observe shutdown or sticky poison). The old queue and active slot
+    /// remain owned by shared state through reply delivery for worker-loss cleanup.
+    pub(crate) fn complete_active_request(
+        &self,
+        entry: &QueuedEntry,
+        outcome: RequestOutcome,
+        mut disposition: CompletionDisposition,
+    ) -> CompletionDisposition {
+        let parsed_response = outcome.is_ok();
+        let reply = {
+            let mut state = self.state.lock().unwrap_or_else(|err| err.into_inner());
+            // Lock order is shared state, then request slot. Check deadlines at
+            // slot commitment, including when lock acquisition was delayed.
+            let (committed, reply) = entry.slot.prepare_terminal(|_| {
+                let Ok(response) = outcome else {
+                    return outcome;
+                };
+                let kind = if state.shutdown_requested {
+                    ErrorKind::Cancelled
+                } else if Instant::now() >= entry.deadline {
+                    ErrorKind::Timeout
+                } else {
+                    return Ok(response);
+                };
+                disposition = CompletionDisposition::Retire;
+                Err(Error::new(
+                    kind,
+                    DeliveryCertainty::MayHaveExecuted,
+                    ErrorStage::Read,
+                    Some(entry.slot.command_name()),
+                    None,
+                ))
+            });
+            if disposition == CompletionDisposition::Reuse
+                && (state.shutdown_requested || (parsed_response && !committed))
+            {
+                disposition = CompletionDisposition::Retire;
+            }
+            if disposition != CompletionDisposition::Reuse
+                && state.accepting_epoch == entry.gen_epoch
+            {
+                if let Some(next_epoch) = state.accepting_epoch.checked_add(1) {
+                    state.accepting_epoch = next_epoch;
+                } else {
+                    disposition = CompletionDisposition::Poison;
+                }
+            }
+            if disposition == CompletionDisposition::Poison {
+                state.status = LifecycleStatus::Poisoned;
+            }
+            reply
+        };
+        // A terminal send can wake arbitrary caller code. No shared-state or
+        // slot lock is held here, and no native settlement wait precedes it.
         deliver(reply);
-        invalidate || !committed
+        if disposition != CompletionDisposition::Reuse {
+            let kind = if disposition == CompletionDisposition::Poison {
+                ErrorKind::CoordinatorPoisoned
+            } else {
+                ErrorKind::ServerClosed
+            };
+            while let Some(stale) = self.pop_invalidated(entry.gen_epoch) {
+                stale.commit_interrupted(kind, ErrorStage::Queue);
+            }
+        }
+        self.clear_active_exchange();
+        disposition
     }
 
     pub(crate) fn clear_active_exchange(&self) {
@@ -594,27 +645,20 @@ impl ClientShared {
         guard.queued.iter().map(|e| e.deadline).min()
     }
 
-    /// Closes admission for the tainted generation by incrementing `accepting_epoch`
-    /// FIRST under mutex and draining only the old generation's queued items (`NotSent`).
-    /// Never resets `reserved_slots` while live `QueueReservation` guards exist.
-    pub(crate) fn close_epoch_and_drain_old_generation(
-        &self,
-        tainted_epoch: u64,
-    ) -> Vec<Arc<RequestSlot>> {
-        let mut drained = Vec::new();
-        if let Ok(mut guard) = self.state.lock() {
-            if guard.accepting_epoch == tainted_epoch {
-                guard.accepting_epoch = tainted_epoch.saturating_add(1);
-            }
-            guard.queued.retain_mut(|entry| {
-                if entry.gen_epoch <= tainted_epoch {
-                    drained.push(Arc::clone(&entry.slot));
-                    return false;
-                }
-                true
-            });
+    /// After admission advances, stale entries form a FIFO prefix. Remove one
+    /// at a time so a panicking caller wake leaves the rest for worker-loss
+    /// cleanup. Reservations retain their original epoch and global charge.
+    fn pop_invalidated(&self, epoch: u64) -> Option<Arc<RequestSlot>> {
+        let mut state = self.state.lock().ok()?;
+        if state
+            .queued
+            .front()
+            .is_some_and(|entry| entry.gen_epoch <= epoch)
+        {
+            state.queued.pop_front().map(QueuedEntry::into_slot)
+        } else {
+            None
         }
-        drained
     }
 
     /// Initiates client shutdown idempotently over the O(1) control path.

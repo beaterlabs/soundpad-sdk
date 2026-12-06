@@ -12,7 +12,9 @@ use std::sync::Arc;
 use tokio::runtime::Builder;
 use tokio::sync::oneshot;
 
-use crate::client::state::{ClientShared, LifecycleStatus, RequestPhase, RequestSlot};
+use crate::client::state::{
+    ClientShared, CompletionDisposition, LifecycleStatus, RequestPhase, RequestSlot,
+};
 use crate::client::tests::mock_transport::{
     ConnectStep, ExchangeStep, MockTransport, RetireStep, phase_barrier,
 };
@@ -1017,7 +1019,16 @@ fn l29_old_generation_outstanding_reservation_preserves_global_capacity() {
         let old_res = shared.try_reserve(16).unwrap();
         assert_eq!(shared.accounting_snapshot().reserved_slots, 1);
 
-        let _ = shared.close_epoch_and_drain_old_generation(1);
+        mock.push_exchange(ExchangeStep::Response(Err(TransportError::Unavailable {
+            stage: TransportStage::Read,
+            kind: crate::error::AvailabilityKind::ServerClosed,
+            win32_code: Some(109),
+            certainty: DeliveryCertainty::MayHaveExecuted,
+        })));
+        assert_eq!(
+            client.ping().await.unwrap_err().kind(),
+            &ErrorKind::ServerClosed
+        );
         assert_eq!(shared.accounting_snapshot().accepting_epoch, 2);
         // CRITICAL: reserved slot counter MUST NOT reset while `old_res` is still alive!
         assert_eq!(shared.accounting_snapshot().reserved_slots, 1);
@@ -1603,14 +1614,28 @@ fn l43_shutdown_and_terminal_response_commit_share_one_arbitration_boundary() {
 
     let shared_before = ClientShared::new(ClientConfig::default());
     let (_slot, entry, mut rx) = slot_and_entry(&shared_before);
-    assert!(!shared_before.commit_response(&entry, ParsedResponse::Ack));
+    assert_eq!(
+        shared_before.complete_active_request(
+            &entry,
+            Ok(ParsedResponse::Ack),
+            CompletionDisposition::Reuse
+        ),
+        CompletionDisposition::Reuse
+    );
     shared_before.initiate_shutdown(ErrorKind::ClientClosed);
     assert!(matches!(rx.try_recv(), Ok(Ok(ParsedResponse::Ack))));
 
     let shared_after = ClientShared::new(ClientConfig::default());
     let (_slot, entry, mut rx) = slot_and_entry(&shared_after);
     shared_after.initiate_shutdown(ErrorKind::ClientClosed);
-    assert!(shared_after.commit_response(&entry, ParsedResponse::Ack));
+    assert_eq!(
+        shared_after.complete_active_request(
+            &entry,
+            Ok(ParsedResponse::Ack),
+            CompletionDisposition::Reuse
+        ),
+        CompletionDisposition::Retire
+    );
     let Err(err) = rx
         .try_recv()
         .expect("shutdown-winning result must be delivered")
@@ -1801,10 +1826,26 @@ fn l48_worker_abort_during_lazy_reconnect_settles_trigger_once_not_sent() {
         );
 
         let trigger_client = client.clone();
-        let trigger = tokio::spawn(async move { trigger_client.ping().await });
-        tokio::time::timeout(Duration::from_secs(10), connect_controller.wait_reached())
-            .await
-            .expect("lazy reconnect should reach the held connect step");
+        let mut trigger = tokio::spawn(async move { trigger_client.ping().await });
+        {
+            let mut reached = std::pin::pin!(connect_controller.reached());
+            let phase = std::future::poll_fn(|cx| {
+                if let Poll::Ready(outcome) = std::pin::Pin::new(&mut trigger).poll(cx) {
+                    panic!(
+                        "trigger settled before the reconnect barrier: {outcome:?}; queue={:?}; transport={:?}",
+                        shared.accounting_snapshot(), mock.snapshot()
+                    );
+                }
+                reached.as_mut().poll(cx)
+            });
+            match tokio::time::timeout(Duration::from_secs(10), phase).await {
+                Ok(Ok(())) => {}
+                failure => panic!(
+                    "lazy reconnect did not reach the held phase: {failure:?}; queue={:?}; transport={:?}",
+                    shared.accounting_snapshot(), mock.snapshot()
+                ),
+            }
+        }
         assert!(shared.accounting_snapshot().active_in_flight);
 
         worker.abort();

@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::oneshot;
 use tokio::time::Instant;
 
-use crate::client::state::{ClientShared, LifecycleStatus, QueuedEntry};
+use crate::client::state::{ClientShared, CompletionDisposition, LifecycleStatus, QueuedEntry};
 use crate::error::{DeliveryCertainty, Error, ErrorKind, ErrorStage};
 use crate::transport::policy::TransportConfig;
 use crate::transport::{AsyncTransportBackend, CancelSignal, TransportSession};
@@ -128,12 +128,10 @@ enum PhaseState {
     Disconnected,
     Connecting {
         trigger: Option<QueuedEntry>,
-        epoch_at_connect: u64,
         fut: BoxFuture<Result<Box<dyn TransportSession>, crate::error::TransportError>>,
     },
     Exchanging {
         entry: QueuedEntry,
-        epoch_at_dispatch: u64,
         fut: BoxFuture<(
             Box<dyn TransportSession>,
             Result<crate::transport::policy::ExchangeResult, crate::error::TransportError>,
@@ -323,52 +321,35 @@ async fn run_multiplexed_loop(
                 PhaseState::Exchanging { fut, .. } => {
                     if let Poll::Ready((session, ex_res)) = fut.as_mut().poll(cx) {
                         let prev = core::mem::replace(&mut phase, PhaseState::Disconnected);
-                        let PhaseState::Exchanging {
-                            entry,
-                            epoch_at_dispatch,
-                            ..
-                        } = prev
-                        else {
+                        let PhaseState::Exchanging { entry, .. } = prev else {
                             unreachable!();
                         };
-                        shared.clear_active_exchange();
-
-                        let cmd_name = entry.slot.command_name();
-                        let invalidate;
-                        let mut poison_coord = false;
-
-                        match ex_res {
-                            Ok(ex) => {
-                                invalidate = shared.commit_response(&entry, ex.parsed);
-                            }
+                        let (outcome, disposition) = match ex_res {
+                            Ok(ex) => (Ok(ex.parsed), CompletionDisposition::Reuse),
                             Err(err) => {
-                                invalidate = err.invalidates_connection();
-                                poison_coord = is_poisoning_transport_error(&err);
-                                entry.slot.commit_terminal(Err(Error::from_transport(
-                                    err,
-                                    Some(cmd_name),
-                                )));
-                            }
-                        }
-
-                        if invalidate || shutting_down || poison_coord {
-                            if !shutting_down {
-                                let old_backlog =
-                                    shared.close_epoch_and_drain_old_generation(epoch_at_dispatch);
-                                let drain_kind = if poison_coord {
-                                    ErrorKind::CoordinatorPoisoned
+                                let disposition = if is_poisoning_transport_error(&err) {
+                                    CompletionDisposition::Poison
+                                } else if err.invalidates_connection() {
+                                    CompletionDisposition::Retire
                                 } else {
-                                    ErrorKind::ServerClosed
+                                    CompletionDisposition::Reuse
                                 };
-                                for stale in old_backlog {
-                                    stale.commit_interrupted(drain_kind, ErrorStage::Queue);
-                                }
+                                (
+                                    Err(Error::from_transport(
+                                        err,
+                                        Some(entry.slot.command_name()),
+                                    )),
+                                    disposition,
+                                )
                             }
-                            if poison_coord {
-                                terminal_poisoned = true;
-                            }
+                        };
+                        let disposition =
+                            shared.complete_active_request(&entry, outcome, disposition);
+                        let poisoned = disposition == CompletionDisposition::Poison;
+                        terminal_poisoned |= poisoned;
+                        if disposition != CompletionDisposition::Reuse || shutting_down {
                             phase = PhaseState::Retiring {
-                                poison_after_retire: poison_coord,
+                                poison_after_retire: poisoned,
                                 fut: session.retire(),
                             };
                         } else {
@@ -380,12 +361,7 @@ async fn run_multiplexed_loop(
                 PhaseState::Connecting { fut, .. } => {
                     if let Poll::Ready(conn_res) = fut.as_mut().poll(cx) {
                         let prev = core::mem::replace(&mut phase, PhaseState::Disconnected);
-                        let PhaseState::Connecting {
-                            trigger,
-                            epoch_at_connect,
-                            ..
-                        } = prev
-                        else {
+                        let PhaseState::Connecting { trigger, .. } = prev else {
                             unreachable!();
                         };
 
@@ -427,7 +403,6 @@ async fn run_multiplexed_loop(
                                         phase = build_exchanging_state(
                                             session,
                                             entry,
-                                            epoch_at_connect,
                                             shared.active_cancel.clone(),
                                         );
                                     }
@@ -438,25 +413,22 @@ async fn run_multiplexed_loop(
                             }
                             Err(err) => {
                                 let poison = is_poisoning_transport_error(&err);
-                                if poison {
-                                    terminal_poisoned = true;
-                                    shared.mark_poisoned();
-                                }
+                                terminal_poisoned |= poison;
                                 if let Some(entry) = trigger {
                                     let cmd = entry.slot.command_name();
                                     let pub_err = map_connect_error(err, Some(cmd), false);
-                                    entry.slot.commit_terminal(Err(pub_err));
-                                    shared.clear_active_exchange();
-                                }
-                                if poison && !shutting_down {
-                                    let old = shared
-                                        .close_epoch_and_drain_old_generation(epoch_at_connect);
-                                    for stale in old {
-                                        stale.commit_interrupted(
-                                            ErrorKind::CoordinatorPoisoned,
-                                            ErrorStage::Queue,
-                                        );
-                                    }
+                                    let disposition = if poison {
+                                        CompletionDisposition::Poison
+                                    } else {
+                                        CompletionDisposition::Reuse
+                                    };
+                                    terminal_poisoned |= shared.complete_active_request(
+                                        &entry,
+                                        Err(pub_err),
+                                        disposition,
+                                    ) == CompletionDisposition::Poison;
+                                } else if poison {
+                                    shared.mark_poisoned();
                                 }
                                 phase = PhaseState::Disconnected;
                                 continue;
@@ -587,7 +559,7 @@ async fn run_multiplexed_loop(
                 }
             } else if matches!(phase, PhaseState::Ready(_) | PhaseState::Disconnected) {
                 let next_entry = shared.pop_dispatchable();
-                if let Some((entry, epoch)) = next_entry {
+                if let Some(entry) = next_entry {
                     if Instant::now() >= entry.deadline {
                         shared.clear_active_exchange();
                         entry
@@ -618,7 +590,6 @@ async fn run_multiplexed_loop(
                             phase = build_exchanging_state(
                                 session,
                                 entry,
-                                epoch,
                                 shared.active_cancel.clone(),
                             );
                             continue;
@@ -637,7 +608,6 @@ async fn run_multiplexed_loop(
                             });
                             phase = PhaseState::Connecting {
                                 trigger: Some(entry),
-                                epoch_at_connect: epoch,
                                 fut,
                             };
                             continue;
@@ -694,7 +664,6 @@ async fn run_multiplexed_loop(
 fn build_exchanging_state(
     mut session: Box<dyn TransportSession>,
     mut entry: QueuedEntry,
-    epoch_at_dispatch: u64,
     cancel: CancelSignal,
 ) -> PhaseState {
     let cmd_id = entry.command_id;
@@ -707,11 +676,7 @@ fn build_exchanging_state(
             .await;
         (session, res)
     });
-    PhaseState::Exchanging {
-        entry,
-        epoch_at_dispatch,
-        fut,
-    }
+    PhaseState::Exchanging { entry, fut }
 }
 
 fn is_poisoning_transport_error(err: &crate::error::TransportError) -> bool {
