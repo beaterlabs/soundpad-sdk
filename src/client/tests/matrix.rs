@@ -1096,6 +1096,40 @@ fn l31_single_request_slot_arbitration_and_strict_success_deadline() {
     ))));
     assert!(matches!(rx.try_recv(), Ok(Ok(ParsedResponse::Ack))));
 
+    // Dropping the reply sender can synchronously wake a registered receiver.
+    // The wake must see the completed cancellation and an unlocked slot.
+    struct ObserveCancellation {
+        slot: Arc<RequestSlot>,
+        observed: std::sync::Mutex<Option<RequestPhase>>,
+    }
+    impl std::task::Wake for ObserveCancellation {
+        fn wake(self: Arc<Self>) {
+            *self.observed.lock().unwrap() = self.slot.try_phase();
+        }
+    }
+    let (tx, mut rx) = oneshot::channel();
+    let slot = RequestSlot::new("IsAlive", tx);
+    assert!(slot.mark_enqueued());
+    let observer = Arc::new(ObserveCancellation {
+        slot: slot.clone(),
+        observed: std::sync::Mutex::new(None),
+    });
+    let waker = Waker::from(observer.clone());
+    assert!(
+        std::pin::Pin::new(&mut rx)
+            .poll(&mut Context::from_waker(&waker))
+            .is_pending()
+    );
+    assert_eq!(slot.on_caller_drop(), (true, true));
+    assert_eq!(
+        *observer.observed.lock().unwrap(),
+        Some(RequestPhase::Abandoned)
+    );
+    assert!(matches!(
+        rx.try_recv(),
+        Err(oneshot::error::TryRecvError::Closed)
+    ));
+
     // Part B: Late transport Ok finishing past deadline is rejected (`MayHaveExecuted`), never Ok!
     let rt = rt_current_paused();
     let mock = Arc::new(MockTransport::new());
@@ -1618,7 +1652,8 @@ fn l43_shutdown_and_terminal_response_commit_share_one_arbitration_boundary() {
         shared_before.complete_active_request(
             &entry,
             Ok(ParsedResponse::Ack),
-            CompletionDisposition::Reuse
+            CompletionDisposition::Reuse,
+            None,
         ),
         CompletionDisposition::Reuse
     );
@@ -1632,7 +1667,8 @@ fn l43_shutdown_and_terminal_response_commit_share_one_arbitration_boundary() {
         shared_after.complete_active_request(
             &entry,
             Ok(ParsedResponse::Ack),
-            CompletionDisposition::Reuse
+            CompletionDisposition::Reuse,
+            None,
         ),
         CompletionDisposition::Retire
     );

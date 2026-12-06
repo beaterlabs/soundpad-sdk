@@ -8,7 +8,10 @@ use std::sync::Arc;
 use tokio::sync::oneshot;
 use tokio::time::Instant;
 
-use crate::client::state::{ClientShared, ExternalGuard, LifecycleStatus, RequestSlot};
+use crate::capabilities::EstablishedSessionId;
+use crate::client::state::{
+    ClientShared, ExchangeObservation, ExternalGuard, LifecycleStatus, RequestSlot,
+};
 use crate::client::worker::WorkerTaskFuture;
 use crate::error::{DeliveryCertainty, Error, ErrorKind, ErrorStage, InputError};
 use crate::model::{ProductVersion, RemoteControlVersion};
@@ -21,6 +24,7 @@ pub(crate) mod config;
 pub(crate) mod state;
 pub(crate) mod worker;
 
+mod capabilities;
 mod categories;
 mod library;
 mod playback;
@@ -33,6 +37,11 @@ mod volume;
 pub(crate) mod tests;
 
 pub use config::ClientConfig;
+
+enum RequestDeadline {
+    Relative(core::time::Duration),
+    Absolute(Instant),
+}
 
 struct ConnectDropGuard {
     shared: Option<Arc<ClientShared>>,
@@ -359,6 +368,18 @@ impl Client {
     where
         F: FnOnce(ParsedResponse) -> Result<T, Error>,
     {
+        let (outcome, _) = self
+            .exchange_command(command, RequestDeadline::Relative(request_timeout), None)
+            .await?;
+        outcome.and_then(convert)
+    }
+
+    async fn exchange_command(
+        &self,
+        command: Command<'_>,
+        deadline: RequestDeadline,
+        target: Option<&EstablishedSessionId>,
+    ) -> Result<(Result<ParsedResponse, Error>, Option<ExchangeObservation>), Error> {
         let shared = &self.external.shared;
         let cmd_id = command.id();
         let cmd_name = cmd_id.descriptor().wire_name;
@@ -369,29 +390,35 @@ impl Client {
             .map_err(|err| Error::from_input(err, ErrorStage::Validation, Some(cmd_name)))?;
 
         // 2. Capture single monotonic deadline from capacity reservation point.
-        let now = Instant::now();
-        let deadline = now.checked_add(request_timeout).ok_or_else(|| {
-            Error::from_input(
-                InputError::NumericRange {
-                    expected: "non-overflowing Instant + Duration",
-                    command: Some(cmd_name),
-                    parameter: "request_timeout",
-                },
-                ErrorStage::Queue,
-                Some(cmd_name),
-            )
-        })?;
+        let deadline = match deadline {
+            RequestDeadline::Absolute(deadline) => deadline,
+            RequestDeadline::Relative(timeout) => {
+                Instant::now().checked_add(timeout).ok_or_else(|| {
+                    Error::from_input(
+                        InputError::NumericRange {
+                            expected: "non-overflowing Instant + Duration",
+                            command: Some(cmd_name),
+                            parameter: "request_timeout",
+                        },
+                        ErrorStage::Queue,
+                        Some(cmd_name),
+                    )
+                })?
+            }
+        };
 
         // 3. Non-waiting capacity reservation across active generations.
-        let reservation = shared.try_reserve(preflight_len).map_err(|e| {
-            Error::new(
-                *e.kind(),
-                e.delivery_certainty(),
-                e.stage(),
-                Some(cmd_name),
-                e.win32_code(),
-            )
-        })?;
+        let reservation = shared
+            .try_reserve_with_target(preflight_len, target)
+            .map_err(|e| {
+                Error::new(
+                    *e.kind(),
+                    e.delivery_certainty(),
+                    e.stage(),
+                    Some(cmd_name),
+                    e.win32_code(),
+                )
+            })?;
 
         // 4. Single command allocation + wire encoding under held reservation.
         let encoded = encode_command(&command, &transport_cfg.limits)
@@ -399,7 +426,7 @@ impl Client {
 
         // 5. Linearize into bounded FIFO queue under matching generation epoch.
         let (reply_tx, reply_rx) = oneshot::channel();
-        let slot = RequestSlot::new(cmd_name, reply_tx);
+        let slot = RequestSlot::new_with_target(cmd_name, reply_tx, target.cloned());
         shared.enqueue_reserved(reservation, cmd_id, encoded, deadline, Arc::clone(&slot))?;
 
         let mut call_guard = RpcCallGuard {
@@ -411,10 +438,7 @@ impl Client {
         match reply_rx.await {
             Ok(outcome) => {
                 call_guard.disarm();
-                match outcome {
-                    Ok(parsed) => convert(parsed),
-                    Err(err) => Err(err),
-                }
+                Ok((outcome, target.and_then(|_| slot.take_observation())))
             }
             Err(_) => {
                 call_guard.disarm();

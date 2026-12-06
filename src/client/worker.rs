@@ -12,8 +12,13 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::oneshot;
 use tokio::time::Instant;
 
-use crate::client::state::{ClientShared, CompletionDisposition, LifecycleStatus, QueuedEntry};
-use crate::error::{DeliveryCertainty, Error, ErrorKind, ErrorStage};
+use crate::capabilities::EstablishedSessionId;
+use crate::client::state::{
+    ClientShared, CompletionDisposition, ExchangeObservation, LifecycleStatus, QueuedEntry,
+};
+use crate::error::{
+    DeliveryCertainty, Error, ErrorKind, ErrorStage, FrameDisposition, TransportError,
+};
 use crate::transport::policy::TransportConfig;
 use crate::transport::{AsyncTransportBackend, CancelSignal, TransportSession};
 
@@ -47,9 +52,13 @@ impl Drop for WorkerGuard {
     fn drop(&mut self) {
         if !self.disarmed {
             self.disarmed = true;
-            if let Ok(mut guard) = self.startup_tx.lock()
-                && let Some(tx) = guard.take()
-            {
+            let startup = self
+                .startup_tx
+                .lock()
+                .ok()
+                .and_then(|mut sender| sender.take());
+            self.shared.fail_closed_on_worker_loss();
+            if let Some(tx) = startup {
                 let _ = tx.send(Err(Error::new(
                     ErrorKind::RuntimeUnavailable,
                     DeliveryCertainty::NotSent,
@@ -58,7 +67,6 @@ impl Drop for WorkerGuard {
                     None,
                 )));
             }
-            self.shared.fail_closed_on_worker_loss();
         }
     }
 }
@@ -123,8 +131,13 @@ impl Future for WorkerTaskFuture {
     }
 }
 
+struct EstablishedPipe {
+    session: Box<dyn TransportSession>,
+    id: EstablishedSessionId,
+}
+
 enum PhaseState {
-    Ready(Box<dyn TransportSession>),
+    Ready(EstablishedPipe),
     Disconnected,
     Connecting {
         trigger: Option<QueuedEntry>,
@@ -133,7 +146,7 @@ enum PhaseState {
     Exchanging {
         entry: QueuedEntry,
         fut: BoxFuture<(
-            Box<dyn TransportSession>,
+            EstablishedPipe,
             Result<crate::transport::policy::ExchangeResult, crate::error::TransportError>,
         )>,
     },
@@ -147,12 +160,8 @@ enum PhaseState {
 }
 
 fn send_startup_once(startup_tx: &StartupSlot, val: Result<(), Error>) -> bool {
-    if let Ok(mut guard) = startup_tx.lock()
-        && let Some(tx) = guard.take()
-    {
-        return tx.send(val).is_ok();
-    }
-    false
+    let sender = startup_tx.lock().ok().and_then(|mut guard| guard.take());
+    sender.is_some_and(|tx| tx.send(val).is_ok())
 }
 
 async fn run_worker_lifecycle(
@@ -192,11 +201,14 @@ async fn run_worker_lifecycle(
         .connect_with_deadline(&transport_config, connect_deadline, &shared.active_cancel)
         .await;
 
-    let initial_session = match init_res {
+    let initial = match init_res {
         Ok(session) => {
-            // Check whether connect caller dropped `Client::connect()` or shutdown
-            // fired concurrently right as the pipe opened.
-            if *shared.shutdown_watch_rx.borrow() || shared.active_cancel.is_canceled() {
+            let id = if shared.active_cancel.is_canceled() {
+                None
+            } else {
+                shared.establish_session()
+            };
+            let Some(id) = id else {
                 let _ = send_startup_once(
                     &startup_tx,
                     Err(Error::new(
@@ -208,45 +220,48 @@ async fn run_worker_lifecycle(
                     )),
                 );
                 shared.initiate_shutdown(ErrorKind::ClientClosed);
-                run_multiplexed_loop(shared, backend, transport_config, Some(session)).await;
+                let phase = PhaseState::Retiring {
+                    poison_after_retire: false,
+                    fut: session.retire(),
+                };
+                run_multiplexed_loop(shared, backend, transport_config, phase).await;
                 return Ok(());
-            }
-
+            };
+            let opened = EstablishedPipe { session, id };
             if !send_startup_once(&startup_tx, Ok(())) {
-                // Caller dropped `Client::connect()` before consuming the handle:
-                // cleanly retire opened native resources, never orphan.
                 shared.initiate_shutdown(ErrorKind::ClientClosed);
-                run_multiplexed_loop(shared, backend, transport_config, Some(session)).await;
+                run_multiplexed_loop(shared, backend, transport_config, PhaseState::Ready(opened))
+                    .await;
                 return Ok(());
             }
-
-            session
+            opened
         }
         Err(err) => {
             let public_err = map_connect_error(err, None, *shared.shutdown_watch_rx.borrow());
+            shared.observe_connect_error(&public_err);
             let _ = send_startup_once(&startup_tx, Err(public_err));
             shared.initiate_shutdown(ErrorKind::ClientClosed);
-            run_multiplexed_loop(shared, backend, transport_config, None).await;
+            run_multiplexed_loop(shared, backend, transport_config, PhaseState::Disconnected).await;
             return Ok(());
         }
     };
-
-    if let Ok(mut guard) = shared.state.lock()
-        && guard.status == LifecycleStatus::Starting
-    {
-        guard.status = LifecycleStatus::Running;
-    }
 
     #[cfg(test)]
     if shared
         .panic_worker_on_start
         .swap(false, core::sync::atomic::Ordering::AcqRel)
     {
-        drop(initial_session);
+        drop(initial);
         panic!("intentional controlled worker panic test");
     }
 
-    run_multiplexed_loop(shared, backend, transport_config, Some(initial_session)).await;
+    run_multiplexed_loop(
+        shared,
+        backend,
+        transport_config,
+        PhaseState::Ready(initial),
+    )
+    .await;
     Ok(())
 }
 
@@ -282,9 +297,8 @@ async fn run_multiplexed_loop(
     shared: Arc<ClientShared>,
     backend: Arc<dyn AsyncTransportBackend>,
     transport_config: TransportConfig,
-    initial_session: Option<Box<dyn TransportSession>>,
+    mut phase: PhaseState,
 ) {
-    let mut phase = initial_session.map_or(PhaseState::Disconnected, PhaseState::Ready);
     let mut terminal_poisoned = false;
 
     let mut work_fut = Box::pin(shared.work_notify.notified());
@@ -319,11 +333,18 @@ async fn run_multiplexed_loop(
             // enforcing strict monotonic request deadlines.
             match &mut phase {
                 PhaseState::Exchanging { fut, .. } => {
-                    if let Poll::Ready((session, ex_res)) = fut.as_mut().poll(cx) {
+                    if let Poll::Ready((opened, ex_res)) = fut.as_mut().poll(cx) {
                         let prev = core::mem::replace(&mut phase, PhaseState::Disconnected);
                         let PhaseState::Exchanging { entry, .. } = prev else {
                             unreachable!();
                         };
+                        let reusable_error = matches!(
+                            &ex_res,
+                            Err(TransportError::Protocol {
+                                disposition: FrameDisposition::CompleteFrame,
+                                ..
+                            })
+                        );
                         let (outcome, disposition) = match ex_res {
                             Ok(ex) => (Ok(ex.parsed), CompletionDisposition::Reuse),
                             Err(err) => {
@@ -343,17 +364,24 @@ async fn run_multiplexed_loop(
                                 )
                             }
                         };
-                        let disposition =
-                            shared.complete_active_request(&entry, outcome, disposition);
+                        let disposition = shared.complete_active_request(
+                            &entry,
+                            outcome,
+                            disposition,
+                            Some(ExchangeObservation {
+                                session: opened.id.clone(),
+                                reusable_error,
+                            }),
+                        );
                         let poisoned = disposition == CompletionDisposition::Poison;
                         terminal_poisoned |= poisoned;
                         if disposition != CompletionDisposition::Reuse || shutting_down {
                             phase = PhaseState::Retiring {
                                 poison_after_retire: poisoned,
-                                fut: session.retire(),
+                                fut: opened.session.retire(),
                             };
                         } else {
-                            phase = PhaseState::Ready(session);
+                            phase = PhaseState::Ready(opened);
                         }
                         continue;
                     }
@@ -367,7 +395,7 @@ async fn run_multiplexed_loop(
 
                         match conn_res {
                             Ok(session) => {
-                                if shutting_down {
+                                let Some(id) = shared.establish_session() else {
                                     if let Some(entry) = trigger {
                                         entry.slot.commit_interrupted(
                                             ErrorKind::ClientClosed,
@@ -380,34 +408,22 @@ async fn run_multiplexed_loop(
                                         fut: session.retire(),
                                     };
                                     continue;
-                                }
-
-                                if let Some(entry) = trigger {
-                                    let post_now = Instant::now();
-                                    if entry.slot.abandon_if_caller_dropped_pre_write() {
-                                        // Trigger caller abandoned pre-write while pipe connected cleanly: keep healthy session.
-                                        shared.clear_active_exchange();
-                                        phase = PhaseState::Ready(session);
-                                    } else if post_now >= entry.deadline {
-                                        let cmd = entry.slot.command_name();
-                                        entry.slot.commit_terminal(Err(Error::new(
-                                            ErrorKind::Timeout,
-                                            DeliveryCertainty::NotSent,
-                                            ErrorStage::Connect,
-                                            Some(cmd),
-                                            None,
-                                        )));
-                                        shared.clear_active_exchange();
-                                        phase = PhaseState::Ready(session);
-                                    } else {
-                                        phase = build_exchanging_state(
-                                            session,
-                                            entry,
-                                            shared.active_cancel.clone(),
-                                        );
-                                    }
+                                };
+                                let opened = EstablishedPipe { session, id };
+                                if let Some(entry) = trigger
+                                    && shared.may_dispatch(
+                                        &entry,
+                                        Some(&opened.id),
+                                        ErrorStage::Connect,
+                                    )
+                                {
+                                    phase = build_exchanging_state(
+                                        opened,
+                                        entry,
+                                        shared.active_cancel.clone(),
+                                    );
                                 } else {
-                                    phase = PhaseState::Ready(session);
+                                    phase = PhaseState::Ready(opened);
                                 }
                                 continue;
                             }
@@ -417,6 +433,7 @@ async fn run_multiplexed_loop(
                                 if let Some(entry) = trigger {
                                     let cmd = entry.slot.command_name();
                                     let pub_err = map_connect_error(err, Some(cmd), false);
+                                    shared.observe_connect_error(&pub_err);
                                     let disposition = if poison {
                                         CompletionDisposition::Poison
                                     } else {
@@ -426,6 +443,7 @@ async fn run_multiplexed_loop(
                                         &entry,
                                         Err(pub_err),
                                         disposition,
+                                        None,
                                     ) == CompletionDisposition::Poison;
                                 } else if poison {
                                     shared.mark_poisoned();
@@ -505,14 +523,14 @@ async fn run_multiplexed_loop(
                         continue;
                     }
                     PhaseState::Ready(_) => {
-                        let PhaseState::Ready(session) =
+                        let PhaseState::Ready(opened) =
                             core::mem::replace(&mut phase, PhaseState::Disconnected)
                         else {
                             unreachable!();
                         };
                         phase = PhaseState::Retiring {
                             poison_after_retire: terminal_poisoned,
-                            fut: session.retire(),
+                            fut: opened.session.retire(),
                         };
                         continue;
                     }
@@ -560,41 +578,24 @@ async fn run_multiplexed_loop(
             } else if matches!(phase, PhaseState::Ready(_) | PhaseState::Disconnected) {
                 let next_entry = shared.pop_dispatchable();
                 if let Some(entry) = next_entry {
-                    if Instant::now() >= entry.deadline {
-                        shared.clear_active_exchange();
-                        entry
-                            .slot
-                            .commit_interrupted(ErrorKind::Timeout, ErrorStage::Queue);
-                        continue;
-                    }
-                    if terminal_poisoned {
-                        shared.clear_active_exchange();
-                        let cmd = entry.slot.command_name();
-                        entry.slot.commit_terminal(Err(Error::new(
-                            ErrorKind::CoordinatorPoisoned,
-                            DeliveryCertainty::NotSent,
-                            ErrorStage::Queue,
-                            Some(cmd),
-                            None,
-                        )));
-                        continue;
-                    }
-
                     match core::mem::replace(&mut phase, PhaseState::Disconnected) {
-                        PhaseState::Ready(session) => {
-                            if entry.slot.abandon_if_caller_dropped_pre_write() {
-                                shared.clear_active_exchange();
-                                phase = PhaseState::Ready(session);
-                                continue;
+                        PhaseState::Ready(opened) => {
+                            if shared.may_dispatch(&entry, Some(&opened.id), ErrorStage::Queue) {
+                                phase = build_exchanging_state(
+                                    opened,
+                                    entry,
+                                    shared.active_cancel.clone(),
+                                );
+                            } else {
+                                phase = PhaseState::Ready(opened);
                             }
-                            phase = build_exchanging_state(
-                                session,
-                                entry,
-                                shared.active_cancel.clone(),
-                            );
                             continue;
                         }
                         PhaseState::Disconnected => {
+                            // A pinned refresh never constructs or polls a reconnect future.
+                            if !shared.may_dispatch(&entry, None, ErrorStage::Queue) {
+                                continue;
+                            }
                             let max_conn = now
                                 .checked_add(shared.config.connect_timeout())
                                 .unwrap_or(entry.deadline);
@@ -662,7 +663,7 @@ async fn run_multiplexed_loop(
 }
 
 fn build_exchanging_state(
-    mut session: Box<dyn TransportSession>,
+    mut opened: EstablishedPipe,
     mut entry: QueuedEntry,
     cancel: CancelSignal,
 ) -> PhaseState {
@@ -671,10 +672,11 @@ fn build_exchanging_state(
     let owned_bytes = core::mem::take(&mut entry.request_bytes);
     let submission = Arc::clone(&entry.slot);
     let fut = Box::pin(async move {
-        let res = session
+        let res = opened
+            .session
             .exchange_encoded(cmd_id, owned_bytes, deadline, &cancel, submission)
             .await;
-        (session, res)
+        (opened, res)
     });
     PhaseState::Exchanging { entry, fut }
 }

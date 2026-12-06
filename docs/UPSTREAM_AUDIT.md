@@ -38,3 +38,7 @@ Its Tokio worker serializes calls. It uses an unbounded mailbox and ends a respo
 ## Evidence comparison
 
 The vendor Javadoc owns command names, documented arguments, and meanings. Java's pacing and byte acquisition and Node's large-buffer strategy are implementation choices. Windows guarantees message boundaries only when the underlying pipe and handle modes support them. SoundpadConnector's Steam result supports a message-mode hypothesis for that build. The separate Windows procedures establish which editions, builds, encodings, and argument edge cases this SDK can support. [Protocol](PROTOCOL.md) · [Testing](TESTING.md)
+
+## M6 association evidence
+
+The pinned TypeScript helper reads the unnamed value of `HKCR\Soundpad\shell\open\command` as a quoted path with a command suffix. This supply of merged association evidence leaves the writer hive, view and distribution unverified. The four leaf slots are fixture-backed. Promotion requires P14 evidence and approval for each. A Steam path substring and a process basename cannot establish executable identity. [Pinned helper](https://github.com/Seblor/soundpad.js/blob/613cb933397e5a1d1d5f161f8358638fa3ccf1dc/src/functions.ts#L7-L20) · [SDK scope](PLATFORM_SUPPORT.md#installation-discovery-and-paths)

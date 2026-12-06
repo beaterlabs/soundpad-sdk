@@ -9,12 +9,20 @@
 use std::fs;
 use std::path::Path;
 
-const APPROVED_UNSAFE_FILES: [&str; 2] = [
+const APPROVED_UNSAFE_FILES: [&str; 3] = [
+    "src/discovery/windows/ffi.rs",
     "src/transport/windows/ffi.rs",
     "src/transport/windows/tests/ffi.rs",
 ];
 
 const REQUIRED_FORBID_MODULES: &[&str] = &[
+    "src/capabilities.rs",
+    "src/client/capabilities.rs",
+    "src/client/tests/capabilities.rs",
+    "src/discovery/parse.rs",
+    "src/discovery/tests.rs",
+    "src/discovery/windows/ffi/tests.rs",
+    "src/transport/windows/tests/m6_capabilities.rs",
     "src/error.rs",
     "src/model.rs",
     "src/model/structured.rs",
@@ -309,6 +317,8 @@ pub(crate) fn verify_workspace_source_policy() -> Result<(), String> {
         }
 
         if (rel == "src/lib.rs"
+            || rel == "src/discovery/mod.rs"
+            || rel == "src/discovery/windows/mod.rs"
             || rel == "src/transport/mod.rs"
             || rel == "src/transport/windows/mod.rs"
             || rel == "src/transport/windows/tests/mod.rs")

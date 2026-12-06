@@ -15,3 +15,9 @@ Report SDK vulnerabilities privately to the maintainer. If available on the host
 - Review RustSec advisories and the resolved dependency graph at dependency changes and release. Record findings and remediation in the release evidence. [RustSec](https://rustsec.org/)
 
 Preserve Soundpad's edition restrictions. Use licensed instances for paid behavior and standard trial flows for trial behavior.
+
+## M6 discovery and capability evidence
+
+Treat association data and path metadata as untrusted. Production registry slots remain disabled and report `SourceUnqualified`. Discovery never invokes a shell, expands executable strings, or traverses descendants of an observed reparse point. Paths, drive mappings, permissions and attributes can race with observations. The SDK performs no containment, signature, identity or entitlement check. Path and version accessors can reveal private information. Default SDK diagnostics emit no raw registry, path or server payloads.
+
+Capability evidence applies to one established pipe. A successful exchange establishes observed local reachability. Dispatch denies documented prerequisites only with consistent relevant evidence. The read-only native discovery boundary stays outside the pipe engine. [ADR 0003](docs/adr/0003-unsafe-win32-boundary.md)
