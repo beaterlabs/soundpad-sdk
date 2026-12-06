@@ -148,6 +148,11 @@ impl RequestSlot {
         self.inner.lock().map_or(RequestPhase::Settled, |g| g.phase)
     }
 
+    #[cfg(test)]
+    pub(crate) fn try_phase(&self) -> Option<RequestPhase> {
+        self.inner.try_lock().ok().map(|guard| guard.phase)
+    }
+
     pub(crate) fn is_abandoned(&self) -> bool {
         self.inner
             .lock()
@@ -199,27 +204,33 @@ impl RequestSlot {
     /// Invoked synchronously when the caller's RPC future drops before observing
     /// a reply. Returns `(was_pre_dispatch, should_wake_worker_sweep)`.
     pub(crate) fn on_caller_drop(&self) -> (bool, bool) {
-        let Ok(mut guard) = self.inner.lock() else {
-            return (false, false);
+        let (sender, transition) = {
+            let Ok(mut guard) = self.inner.lock() else {
+                return (false, false);
+            };
+            guard.caller_dropped = true;
+            let sender = guard.reply_tx.take();
+            let transition = match guard.phase {
+                RequestPhase::Reserved => {
+                    guard.phase = RequestPhase::Abandoned;
+                    (true, false)
+                }
+                RequestPhase::Enqueued => {
+                    guard.phase = RequestPhase::Abandoned;
+                    (true, true)
+                }
+                RequestPhase::ClaimedForDispatch | RequestPhase::NativeSubmissionEntered => {
+                    // Post-commit single-caller abandonment preserves active pipe
+                    // exchange within its original deadline.
+                    (false, false)
+                }
+                RequestPhase::Abandoned | RequestPhase::Settled => (false, false),
+            };
+            (sender, transition)
         };
-        guard.caller_dropped = true;
-        guard.reply_tx = None;
-        match guard.phase {
-            RequestPhase::Reserved => {
-                guard.phase = RequestPhase::Abandoned;
-                (true, false)
-            }
-            RequestPhase::Enqueued => {
-                guard.phase = RequestPhase::Abandoned;
-                (true, true)
-            }
-            RequestPhase::ClaimedForDispatch | RequestPhase::NativeSubmissionEntered => {
-                // Post-commit single-caller abandonment preserves active pipe
-                // exchange within original deadline per CONNECTION_LIFECYCLE.md.
-                (false, false)
-            }
-            RequestPhase::Abandoned | RequestPhase::Settled => (false, false),
-        }
+        // Oneshot sender destruction can wake the registered receiver.
+        drop(sender);
+        transition
     }
 
     /// Atomically commits the unique terminal outcome for this request.
