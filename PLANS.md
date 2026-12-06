@@ -202,3 +202,28 @@ The audit started from `58c7cacb2cd60dd8054878b6343359e513c99703`. Its four host
 - The isolated `t17` exact test passed ten consecutive repetitions on each toolchain. The historical decrease from 76 to 75 handles was not reproduced in these runs. Its source remains unknown and the exact-equality gate is retained. Broader harness and soak work remains in M7.
 - The held reconnect regressions `L48`, `L54`, and `L55` each passed 50 focused repetitions per toolchain.
 - The four exact live test filters each selected one ignored test on both toolchains using `--exact --ignored --list`. Soundpad was not running when checked. Live execution still requires separate authorization and a running instance.
+
+## M4.3 staged acceptance record
+
+The Steam read-only live qualification passed on the approved commit `5d96f777ccbf4f5e27b4fd426e24d0230c7381d2` of `feat/m4-client-lifecycle`, on Windows x64. Before testing, the checkout was clean, both audited FFI files matched main baseline `2af6719ec4ca9c797d995c3bff72aaa126e9f47c`, and PR #3 was open at the approved head. All four hosted jobs passed for that exact commit. This evidence is ready for maintainer merge authorization. [PR #3](https://github.com/beaterlabs/soundpad-rs/pull/3) · [CI run 47584755161](https://github.com/beaterlabs/soundpad-rs/actions/runs/47584755161)
+
+The operator's Soundpad process was already running from a Steam library. Its executable metadata and live product query both reported `4.0.35`. The fixed local endpoint `\\.\pipe\sp_remote_control` was listed, and the same process and endpoint were confirmed before each invocation. No other ignored tests were executed.
+
+### Live runs
+
+Ran Rust `1.100.1` (`20ddd0171`) first, then Rust `1.88.0` (`6b00bc388`). For each toolchain, ran the four rows below in order with `cargo +<toolchain> test --locked --offline --all-targets --all-features <test-path> -- --exact --ignored --nocapture --test-threads=1`. Each invocation reported **1 passed, 0 failed, 0 ignored, 120 filtered out**. Total live results were **8 passed, 0 failed**.
+
+| Exact test path | Rust 1.100.1 | Rust 1.88.0 |
+| --- | --- | --- |
+| `client::tests::win_lifecycle::live_tier2_public_client_readonly_smoke` | Pass | Pass |
+| `transport::windows::tests::probes::live_tier2_readonly_steam_framing_and_version_identification` | Pass | Pass |
+| `transport::windows::tests::probes::live_tier2_readonly_steam_framing_and_version_anonymous` | Pass | Pass |
+| `transport::windows::tests::probes::live_tier2_p01_small_read_buffer_checks` | Pass | Pass |
+
+- **Public client.** On both toolchains, `Client::connect()` succeeded, `ping()` acknowledged, `product_version()` returned `4.0.35`, `remote_control_version()` returned `1.1.2`, and `is_trial()` returned `false`. Both `Client::shutdown()` calls returned success, which requires native settlement under the client contract. [Shutdown contract](docs/CONNECTION_LIFECYCLE.md#shutdown)
+- **Identification and anonymous QoS.** Both modes connected, completed all four read-only queries, and returned successful transport shutdown on both toolchains. Both observed a message-type pipe (`0x4`), message-read mode (`0x2`), and 262,144 bytes in each reported server buffer. The reply lengths for IsAlive, GetRemoteControlVersion, GetVersion, and IsTrial were 5, 5, 6, and 1 bytes respectively. Windows reported one current pipe instance except in the Rust 1.88.0 identification run, which reported two. This field counts current pipe instances, so the sample does not establish the number of SDK-owned handles. [Win32 pipe state](https://learn.microsoft.com/en-us/windows/win32/api/namedpipeapi/nf-namedpipeapi-getnamedpipehandlestatew)
+- **P01.** On both toolchains, 1-byte reads completed the 5-byte RC version response in 5 chunks and the 6-byte product version response in 6 chunks. At 32 and 4096 bytes, each response completed in one chunk with the same lengths. Every buffer-size iteration ended in successful shutdown and native settlement.
+
+### Acceptance scope and carry-forward
+
+This qualifies the M4 client and the existing read-only framing probes on Steam Soundpad 4.0.35. The staged M3 acceptance record, 16 MiB response ceiling, native ownership guarantees, audited FFI boundary, and automated test gates are preserved. Standalone paid and standalone trial qualification, remaining P02–P14 probes, full 58-form live qualification, large-response testing, live recovery and sustained resource testing, and all release obligations remain open. [ADR 0002](docs/adr/0002-response-framing.md) stays provisional for the remaining framing evidence. The historical hosted L48 stall and the t17 count decrease from 76 to 75 remain recorded. M7 carries forward their broader reliability investigation with the existing tests and thresholds intact.
