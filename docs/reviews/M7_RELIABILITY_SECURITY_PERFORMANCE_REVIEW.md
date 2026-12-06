@@ -22,6 +22,10 @@ An independent native recovery run reproduced a `+2` handle sample. The sample w
 
 The audited pipe test FFI changes are confined to safe child-selection and supervision glue. The unsafe operations, returned-length handling, ownership and release paths are unchanged. Both production FFI boundaries, native owner and coordinator retain the accepted source. The two reviewers reported no open Critical, High, or material Medium source findings in their scope. [ADR 0003](../adr/0003-unsafe-win32-boundary.md)
 
+## M7.1 hosted fixture finding
+
+The first M7.1 hosted run failed on Windows Rust 1.100.1 in `native_retirement_replacement_and_no_replay` after the second-generation mutation. The client received `Io / MayHaveExecuted` at read with Win32 233. The fake-server closure returned after its final successful write. Its standard teardown immediately disconnected the pipe and could discard the unread acknowledgement. The affected fixture and its sibling successful capability fixture now keep the pipe open until the bounded test stop signal. The intentional first-generation disconnect, exact wire transcript, capability revocation and no-replay assertions remain. Production transport and FFI are unchanged. [First hosted Windows job](https://github.com/beaterlabs/soundpad-rs/actions/runs/47659280552/job/146112841792) · [Win32 disconnect semantics](https://learn.microsoft.com/en-us/windows/win32/api/namedpipeapi/nf-namedpipeapi-disconnectnamedpipe)
+
 ## Outstanding evidence
 
 Nightly fuzz tooling, external profiling, hosted qualification, later sustained stress monitoring, and any production correction or workflow change require separate approval. Live qualification retains P02–P14, including P10, P12 and P14, I-01–I-58, standalone paid and trial compatibility, large real responses, live recovery and sustained resources. Four production registry sources remain disabled. ADR 0002 remains provisional. [M7 gates](../QUALITY_GATES.md#m7-synthetic-engineering-gates) · [Roadmap](../ROADMAP.md)
