@@ -9,6 +9,9 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::{Notify, oneshot, watch};
 use tokio::time::Instant;
 
+use crate::capabilities::{
+    CommandForm, CommandSupport, EndpointStatus, EstablishedSessionId, SessionCapabilities,
+};
 use crate::client::config::ClientConfig;
 use crate::error::{DeliveryCertainty, Error, ErrorKind, ErrorStage};
 use crate::protocol::command::CommandId;
@@ -55,10 +58,22 @@ pub(crate) enum RequestPhase {
 struct SlotInner {
     phase: RequestPhase,
     caller_dropped: bool,
-    reply_tx: Option<oneshot::Sender<Result<ParsedResponse, Error>>>,
+    reply_tx: Option<oneshot::Sender<RequestOutcome>>,
+    observation: Option<ExchangeObservation>,
 }
 
 type RequestOutcome = Result<ParsedResponse, Error>;
+
+/// Metadata committed with the terminal slot, for pinned callers only.
+pub(crate) struct ExchangeObservation {
+    pub(crate) session: EstablishedSessionId,
+    pub(crate) reusable_error: bool,
+}
+
+enum DispatchDecision {
+    Proceed,
+    Stop(Option<PendingReply>),
+}
 type PendingReply = (oneshot::Sender<RequestOutcome>, RequestOutcome);
 
 fn deliver(reply: Option<PendingReply>) {
@@ -72,22 +87,56 @@ fn deliver(reply: Option<PendingReply>) {
 /// completion can never settle the same request twice.
 pub(crate) struct RequestSlot {
     command_name: &'static str,
+    pub(crate) target: Option<EstablishedSessionId>,
     inner: Mutex<SlotInner>,
 }
 
 impl RequestSlot {
+    #[cfg(test)]
     pub(crate) fn new(
         command_name: &'static str,
-        reply_tx: oneshot::Sender<Result<ParsedResponse, Error>>,
+        reply_tx: oneshot::Sender<RequestOutcome>,
+    ) -> Arc<Self> {
+        Self::new_with_target(command_name, reply_tx, None)
+    }
+
+    pub(crate) fn new_with_target(
+        command_name: &'static str,
+        reply_tx: oneshot::Sender<RequestOutcome>,
+        target: Option<EstablishedSessionId>,
     ) -> Arc<Self> {
         Arc::new(Self {
             command_name,
+            target,
             inner: Mutex::new(SlotInner {
                 phase: RequestPhase::Reserved,
                 caller_dropped: false,
                 reply_tx: Some(reply_tx),
+                observation: None,
             }),
         })
+    }
+
+    pub(crate) fn take_observation(&self) -> Option<ExchangeObservation> {
+        self.inner.lock().ok()?.observation.take()
+    }
+
+    fn prepare_dispatch(&self, reject: impl FnOnce() -> Option<Error>) -> DispatchDecision {
+        let Ok(mut slot) = self.inner.lock() else {
+            return DispatchDecision::Stop(None);
+        };
+        if slot.phase != RequestPhase::ClaimedForDispatch {
+            return DispatchDecision::Stop(None);
+        }
+        if slot.caller_dropped {
+            slot.phase = RequestPhase::Abandoned;
+            return DispatchDecision::Stop(None);
+        }
+        let Some(error) = reject() else {
+            return DispatchDecision::Proceed;
+        };
+        slot.phase = RequestPhase::Settled;
+        DispatchDecision::Stop(slot.reply_tx.take().map(|sender| (sender, Err(error))))
     }
 
     pub(crate) fn command_name(&self) -> &'static str {
@@ -128,26 +177,6 @@ impl RequestSlot {
         }
         guard.phase = RequestPhase::ClaimedForDispatch;
         true
-    }
-
-    /// Atomically abandons a pre-write request (`Reserved`/`Enqueued`/`ClaimedForDispatch`)
-    /// if the caller has already dropped, returning `true` so zero OS dispatch or
-    /// timeout commit occurs.
-    pub(crate) fn abandon_if_caller_dropped_pre_write(&self) -> bool {
-        let Ok(mut guard) = self.inner.lock() else {
-            return false;
-        };
-        if guard.caller_dropped {
-            if matches!(
-                guard.phase,
-                RequestPhase::Reserved | RequestPhase::Enqueued | RequestPhase::ClaimedForDispatch
-            ) {
-                guard.phase = RequestPhase::Abandoned;
-            }
-            guard.reply_tx = None;
-            return true;
-        }
-        guard.phase == RequestPhase::Abandoned
     }
 
     /// Final transport commitment immediately before attempting native submission.
@@ -194,6 +223,7 @@ impl RequestSlot {
     }
 
     /// Atomically commits the unique terminal outcome for this request.
+    #[cfg(test)]
     pub(crate) fn commit_terminal(&self, outcome: RequestOutcome) -> bool {
         let (committed, reply) = self.prepare_terminal(|_| outcome);
         deliver(reply);
@@ -204,13 +234,21 @@ impl RequestSlot {
         &self,
         outcome: impl FnOnce(DeliveryCertainty) -> RequestOutcome,
     ) -> (bool, Option<PendingReply>) {
+        self.prepare_terminal_observed(|certainty| (outcome(certainty), None))
+    }
+
+    fn prepare_terminal_observed(
+        &self,
+        outcome: impl FnOnce(DeliveryCertainty) -> (RequestOutcome, Option<ExchangeObservation>),
+    ) -> (bool, Option<PendingReply>) {
         let Ok(mut slot) = self.inner.lock() else {
             return (false, None);
         };
         if matches!(slot.phase, RequestPhase::Settled | RequestPhase::Abandoned) {
             return (false, None);
         }
-        let result = outcome(Self::certainty(slot.phase));
+        let (result, observation) = outcome(Self::certainty(slot.phase));
+        slot.observation = observation;
         slot.phase = RequestPhase::Settled;
         (true, slot.reply_tx.take().map(|sender| (sender, result)))
     }
@@ -296,6 +334,8 @@ pub(crate) enum CompletionDisposition {
 
 pub(crate) struct ClientStateInner {
     pub(crate) status: LifecycleStatus,
+    pub(crate) established: Option<SessionCapabilities>,
+    pub(crate) endpoint: EndpointStatus,
     pub(crate) accepting_epoch: u64,
     pub(crate) shutdown_requested: bool,
     pub(crate) shutdown_deadline: Option<Instant>,
@@ -326,6 +366,8 @@ impl ClientShared {
             config,
             state: Mutex::new(ClientStateInner {
                 status: LifecycleStatus::Starting,
+                established: None,
+                endpoint: EndpointStatus::Unverified,
                 accepting_epoch: 1,
                 shutdown_requested: false,
                 shutdown_deadline: None,
@@ -355,12 +397,51 @@ impl ClientShared {
         self.state.lock().map_or(0, |g| g.accepting_epoch)
     }
 
+    /// Publishes a successfully opened session only if lifecycle arbitration permits it.
+    pub(crate) fn establish_session(&self) -> Option<EstablishedSessionId> {
+        let mut state = self.state.lock().ok()?;
+        if state.shutdown_requested
+            || !matches!(
+                state.status,
+                LifecycleStatus::Starting | LifecycleStatus::Running
+            )
+            || state.established.is_some()
+        {
+            return None;
+        }
+        let id = EstablishedSessionId::new();
+        state.established = Some(SessionCapabilities::new(id.clone()));
+        state.status = LifecycleStatus::Running;
+        state.endpoint = EndpointStatus::Opened;
+        Some(id)
+    }
+
+    pub(crate) fn observe_connect_error(&self, error: &Error) {
+        if let Ok(mut state) = self.state.lock()
+            && !state.shutdown_requested
+            && state.status != LifecycleStatus::Poisoned
+        {
+            state.endpoint = error
+                .endpoint_status()
+                .unwrap_or(EndpointStatus::Unavailable);
+        }
+    }
+
     /// Non-waiting capacity reservation BEFORE request allocation/encoding.
     /// Reserved slots count toward `max_queued_requests` globally even across
     /// generation invalidation until this RAII guard drops or enqueues.
+    #[cfg(test)]
     pub(crate) fn try_reserve(
         self: &Arc<Self>,
         preflight_len: usize,
+    ) -> Result<QueueReservation, Error> {
+        self.try_reserve_with_target(preflight_len, None)
+    }
+
+    pub(crate) fn try_reserve_with_target(
+        self: &Arc<Self>,
+        preflight_len: usize,
+        target: Option<&EstablishedSessionId>,
     ) -> Result<QueueReservation, Error> {
         let Ok(mut guard) = self.state.lock() else {
             return Err(Error::new(
@@ -405,6 +486,21 @@ impl ClientShared {
             ));
         }
 
+        if target.is_some_and(|id| {
+            guard
+                .established
+                .as_ref()
+                .is_none_or(|session| &session.id != id)
+        }) {
+            return Err(Error::new(
+                ErrorKind::ServerClosed,
+                DeliveryCertainty::NotSent,
+                ErrorStage::Queue,
+                None,
+                None,
+            ));
+        }
+
         if guard.reserved_slots + guard.queued.len() >= self.config.max_queued_requests() {
             return Err(Error::new(
                 ErrorKind::QueueFull,
@@ -423,6 +519,7 @@ impl ClientShared {
             shared: Arc::clone(self),
             gen_epoch,
             preflight_len,
+            target: target.cloned(),
             armed: true,
         })
     }
@@ -482,7 +579,15 @@ impl ClientShared {
                     None,
                 ));
             }
-            if guard.accepting_epoch != reservation.gen_epoch {
+            if guard.accepting_epoch != reservation.gen_epoch
+                || reservation.target != slot.target
+                || reservation.target.as_ref().is_some_and(|id| {
+                    guard
+                        .established
+                        .as_ref()
+                        .is_none_or(|session| &session.id != id)
+                })
+            {
                 return Err(Error::new(
                     ErrorKind::ServerClosed,
                     DeliveryCertainty::NotSent,
@@ -563,6 +668,80 @@ impl ClientShared {
         None
     }
 
+    /// Arbitrate a worker handoff with the selected session. Passing no selected
+    /// session can authorize an ordinary connect, but never a pinned connect.
+    pub(crate) fn may_dispatch(
+        &self,
+        entry: &QueuedEntry,
+        selected: Option<&EstablishedSessionId>,
+        stage: ErrorStage,
+    ) -> bool {
+        let outcome = {
+            let state = self.state.lock();
+            entry.slot.prepare_dispatch(|| {
+                let error = |kind, stage| {
+                    Error::new(
+                        kind,
+                        DeliveryCertainty::NotSent,
+                        stage,
+                        Some(entry.slot.command_name()),
+                        None,
+                    )
+                };
+                let Ok(state) = &state else {
+                    return Some(error(ErrorKind::WorkerLost, stage));
+                };
+                let expired = Instant::now() >= entry.deadline;
+                if stage == ErrorStage::Queue && expired {
+                    return Some(error(ErrorKind::Timeout, stage));
+                }
+                if state.status == LifecycleStatus::Poisoned {
+                    return Some(error(ErrorKind::CoordinatorPoisoned, stage));
+                }
+                if state.shutdown_requested {
+                    return Some(error(ErrorKind::ClientClosed, stage));
+                }
+                if expired {
+                    return Some(error(ErrorKind::Timeout, stage));
+                }
+                let session = state
+                    .established
+                    .as_ref()
+                    .filter(|session| Some(&session.id) == selected);
+                if entry
+                    .slot
+                    .target
+                    .as_ref()
+                    .is_some_and(|id| session.is_none_or(|session| &session.id != id))
+                {
+                    return Some(error(ErrorKind::ServerClosed, ErrorStage::Queue));
+                }
+                if !matches!(
+                    entry.command_id,
+                    CommandId::Rc29 | CommandId::Rc30 | CommandId::Rc58
+                ) && let Some(session) = session
+                {
+                    let form = CommandForm::from_id(entry.command_id);
+                    if let CommandSupport::Unsupported(reason) = session.snapshot.evaluate(form) {
+                        return Some(error(
+                            ErrorKind::UnsupportedCapability { form, reason },
+                            ErrorStage::CapabilityCheck,
+                        ));
+                    }
+                }
+                None
+            })
+        };
+        match outcome {
+            DispatchDecision::Proceed => true,
+            DispatchDecision::Stop(reply) => {
+                deliver(reply);
+                self.clear_active_exchange();
+                false
+            }
+        }
+    }
+
     /// Serialize admission, shutdown and terminal commitment. Once an
     /// invalidating outcome is visible, admission can only use the new epoch
     /// (or observe shutdown or sticky poison). The old queue and active slot
@@ -572,31 +751,49 @@ impl ClientShared {
         entry: &QueuedEntry,
         outcome: RequestOutcome,
         mut disposition: CompletionDisposition,
+        exchanged: Option<ExchangeObservation>,
     ) -> CompletionDisposition {
         let parsed_response = outcome.is_ok();
         let reply = {
             let mut state = self.state.lock().unwrap_or_else(|err| err.into_inner());
             // Lock order is shared state, then request slot. Check deadlines at
             // slot commitment, including when lock acquisition was delayed.
-            let (committed, reply) = entry.slot.prepare_terminal(|_| {
+            let (committed, reply) = entry.slot.prepare_terminal_observed(|_| {
+                let matches_session = exchanged.as_ref().is_some_and(|observed| {
+                    state
+                        .established
+                        .as_ref()
+                        .is_some_and(|session| session.id == observed.session)
+                });
+                let stamp = matches_session
+                    && entry.slot.target.is_some()
+                    && !state.shutdown_requested
+                    && disposition == CompletionDisposition::Reuse
+                    && (parsed_response || exchanged.as_ref().is_some_and(|e| e.reusable_error));
                 let Ok(response) = outcome else {
-                    return outcome;
+                    return (outcome, exchanged.filter(|_| stamp));
                 };
                 let kind = if state.shutdown_requested {
                     ErrorKind::Cancelled
                 } else if Instant::now() >= entry.deadline {
                     ErrorKind::Timeout
                 } else {
-                    return Ok(response);
+                    if matches_session {
+                        state.endpoint = EndpointStatus::Reachable;
+                    }
+                    return (Ok(response), exchanged.filter(|_| stamp));
                 };
                 disposition = CompletionDisposition::Retire;
-                Err(Error::new(
-                    kind,
-                    DeliveryCertainty::MayHaveExecuted,
-                    ErrorStage::Read,
-                    Some(entry.slot.command_name()),
+                (
+                    Err(Error::new(
+                        kind,
+                        DeliveryCertainty::MayHaveExecuted,
+                        ErrorStage::Read,
+                        Some(entry.slot.command_name()),
+                        None,
+                    )),
                     None,
-                ))
+                )
             });
             if disposition == CompletionDisposition::Reuse
                 && (state.shutdown_requested || (parsed_response && !committed))
@@ -610,6 +807,12 @@ impl ClientShared {
                     state.accepting_epoch = next_epoch;
                 } else {
                     disposition = CompletionDisposition::Poison;
+                }
+            }
+            if disposition != CompletionDisposition::Reuse {
+                state.established = None;
+                if !state.shutdown_requested || disposition == CompletionDisposition::Poison {
+                    state.endpoint = EndpointStatus::Unavailable;
                 }
             }
             if disposition == CompletionDisposition::Poison {
@@ -678,6 +881,13 @@ impl ClientShared {
             };
             let first = !guard.shutdown_requested;
             guard.shutdown_requested = true;
+            guard.established = None;
+            if !matches!(
+                guard.status,
+                LifecycleStatus::WorkerLost | LifecycleStatus::Poisoned
+            ) {
+                guard.endpoint = EndpointStatus::Unverified;
+            }
             if guard.shutdown_deadline.is_none() {
                 let d = now
                     .checked_add(self.config.cleanup_timeout())
@@ -727,6 +937,8 @@ impl ClientShared {
     pub(crate) fn mark_poisoned(&self) {
         if let Ok(mut guard) = self.state.lock() {
             guard.status = LifecycleStatus::Poisoned;
+            guard.established = None;
+            guard.endpoint = EndpointStatus::Unavailable;
         }
     }
 
@@ -737,6 +949,10 @@ impl ClientShared {
     ) {
         if let Ok(mut guard) = self.state.lock() {
             guard.status = terminal_status;
+            guard.established = None;
+            if terminal_status == LifecycleStatus::Poisoned {
+                guard.endpoint = EndpointStatus::Unavailable;
+            }
         }
         let _ = self.shutdown_done_tx.send_if_modified(|slot| {
             if slot.is_none() {
@@ -757,6 +973,8 @@ impl ClientShared {
                 Err(poisoned) => poisoned.into_inner(),
             };
             guard.shutdown_requested = true;
+            guard.established = None;
+            guard.endpoint = EndpointStatus::Unavailable;
             if guard.status != LifecycleStatus::Poisoned {
                 guard.status = LifecycleStatus::WorkerLost;
             }
@@ -837,6 +1055,7 @@ pub(crate) struct QueueReservation {
     shared: Arc<ClientShared>,
     gen_epoch: u64,
     preflight_len: usize,
+    target: Option<EstablishedSessionId>,
     armed: bool,
 }
 

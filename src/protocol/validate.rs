@@ -198,7 +198,7 @@ pub(crate) fn validate_audio_path_str<'a>(
     Ok(raw)
 }
 
-fn is_dos_reserved_device(component: &str) -> bool {
+pub(crate) fn is_dos_reserved_device(component: &str) -> bool {
     let trimmed = component.trim_end_matches([' ', '.']);
     let stem = trimmed.split('.').next().unwrap_or(trimmed);
     matches_ascii_ci(stem, "CON")

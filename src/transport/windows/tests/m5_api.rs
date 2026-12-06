@@ -374,6 +374,7 @@ fn l63_native_lifecycle_reply_wake_admits_new_epoch_before_reconnect() {
                 let client = Client::connect_with_backend(gate_config(), backend.clone())
                     .await
                     .unwrap();
+                let first_snapshot = client.capability_snapshot().unwrap();
                 let shared = client.shared_for_test();
                 let old_epoch = shared.accounting_snapshot().accepting_epoch;
                 let (waker, observed, resume) = reply_gate();
@@ -386,6 +387,7 @@ fn l63_native_lifecycle_reply_wake_admits_new_epoch_before_reconnect() {
                 assert_eq!(mutation.await.unwrap(), b"SetVolume(37)");
                 disconnect.send(()).unwrap();
                 observed.await.unwrap();
+                assert!(client.capability_snapshot().is_none());
                 let error = sent.await.unwrap_err();
                 assert_eq!(error.stage(), ErrorStage::Read);
                 assert_eq!(
@@ -408,6 +410,14 @@ fn l63_native_lifecycle_reply_wake_admits_new_epoch_before_reconnect() {
                 assert_eq!(writes.load(Ordering::Acquire), 1);
                 resume.send(()).unwrap();
                 assert_eq!(fresh.await.unwrap().get(), 37);
+                assert!(!client.is_current_capability_snapshot(&first_snapshot));
+                assert_eq!(
+                    client
+                        .capability_snapshot()
+                        .unwrap()
+                        .remote_control_version(),
+                    crate::Evidence::Unknown
+                );
                 client.shutdown().await.unwrap();
             })
             .await

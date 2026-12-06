@@ -42,3 +42,9 @@ M4 promotes `DeliveryCertainty` (exhaustive binary `{ NotSent, MayHaveExecuted }
 
 - **Non-command lifecycle errors:** `ClientConfig` validation (`InvalidConfig`), platform/runtime checks (`UnsupportedPlatform`, `RuntimeUnavailable`), initial `Client::connect` failures, and `Client::shutdown` errors (`CleanupTimedOut`, `WorkerLost`) report `command() == None` and `DeliveryCertainty::NotSent`.
 - **Per-command certainty & redaction:** Pre-dispatch queue, invalidation-drain, pre-write peek/cancel failures, and pre-write timeouts report `DeliveryCertainty::NotSent`; post-write I/O, framing loss, worker abort mid-exchange, late timeout, and `CompleteFrame` protocol/application errors report `DeliveryCertainty::MayHaveExecuted`. `Error::source()` always returns `None` and `Debug`/`Display` carry only static command names, kinds, stages, and numeric codes.
+
+## M6 discovery and capability errors
+
+`DiscoveryError` covers platform, input count and resource failures. A report preserves individual source outcomes and candidate validation. `CapabilityRefreshError::Query` preserves the original step error and certainty. `SessionChanged`, `NoEstablishedSession`, `DeadlineElapsed` and `Lifecycle` describe an attempt that published no evidence. A reusable complete-frame protocol or application error can appear as a per-query failure inside a completed report.
+
+`UnsupportedCapability { form, reason }` is a local `CapabilityCheck` result after serialized session selection. `Error::command()` retains the static wire name, and `form` disambiguates overloads. Delivery is `NotSent` with no Win32 or application code. Queue admission and existing terminal arbitration still apply. `Error::endpoint_status()` independently classifies endpoint setup failures. Both new error types have redacted formatting and no underlying error source.

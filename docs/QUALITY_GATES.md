@@ -66,3 +66,7 @@ Retain the M1–M4 gates. Run `cargo test --locked m5_wrappers` with a nonzero s
 | Release authorization | Verify maintainer approval, publication route, current name availability and executable integration evidence. Publish only with explicit authorization. | Maintainer approval, final version and tag, registry confirmation after authorized publication |
 
 Run `cargo fmt --all -- --check`, `cargo clippy --locked --all-targets --all-features -- -D warnings`, `cargo check --locked --all-targets --all-features` and the relevant [test commands](TESTING.md). Treat a missing runner, ready-to-test paid edition, or untested boundary condition as evidence still owed for a supported claim. Document known lower-severity limitations with workaround and follow-up where appropriate.
+
+## M6 local verification
+
+Retain all M5 gates and current CI platforms. Run the [named M6 filters](TESTING.md#m6-discovery-and-capability-suites), locked all-target check and tests, explicit doctests and warning-denied Rustdoc on both toolchains. Preserve pinned fmt, default Clippy with warnings denied, protocol, transport, lifecycle and M5 filters, unsafe source audit, cargo-deny, Actionlint, locked package inventory and offline package verification. Inspect the final changes and verify the existing pipe FFI files and dependency lockfile. Keep fixture, hosted and live evidence separate. Any L48 occurrence requires investigation and maintainer disposition. [Independent review](reviews/M6_DISCOVERY_CAPABILITIES_REVIEW.md)

@@ -39,3 +39,9 @@ Key constraints from [the connection lifecycle contract](../CONNECTION_LIFECYCLE
 - `tokio` `1.54.1` (`rt`, `sync`, `time`; dev `rt-multi-thread`, `test-util`) joins `[dependencies]` / `[dev-dependencies]` resolving only `tokio 1.54.1` and `pin-project-lite 0.2.19` cleanly under `deny.toml` and MSRV `1.88.0`.
 - `cargo test --locked lifecycle` executes deterministic portable lifecycle suites across Windows, Linux, and macOS alongside Windows fake-pipe native teardown/abort/dormant-drop/startup-destruction tests.
 - [ADR 0002](0002-response-framing.md) remains provisional pending full P01–P14 live Soundpad qualification, and M3's `ffi.rs` boundary ([ADR 0003](0003-unsafe-win32-boundary.md)) remains untouched (`0` new unsafe modules).
+
+## M6 established session evidence
+
+Retain M4 native commitment and M5 admission fencing. Publish the distinct established token only when a usable handshake wins shared lifecycle arbitration. Revoke it in the invalidation transition before caller wake. Preserve shared-state then slot lock order, active ownership during terminal delivery, one-at-a-time stale queue drain and runtime-independent settlement.
+
+Explicit refresh uses the typed FIFO and shares one deadline across up to three exchanges. A queued pin cannot connect. A matching committed reusable-frame classification permits partial observations. Publication rechecks the target and merges atomically. Sticky conflicts belong to the session. Authoritative enforcement uses the selected session at handoff to the original transport. [Lifecycle](../CONNECTION_LIFECYCLE.md#m6-established-sessions-and-refresh)

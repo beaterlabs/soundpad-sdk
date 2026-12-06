@@ -1179,6 +1179,8 @@ impl StdError for TransportError {
     }
 }
 
+use crate::capabilities::{CommandForm, EndpointStatus, UnsupportedCapability};
+
 /// Lifecycle stage at which a public SDK [`Error`] occurred.
 #[non_exhaustive]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -1199,6 +1201,8 @@ pub enum ErrorStage {
     Queue,
     /// Failed during pre-write pipe cleanliness check (`PeekNamedPipe`).
     PreflightPeek,
+    /// Proven unsupported after session selection and before native submission.
+    CapabilityCheck,
     /// Failed before or during pipe request write submission.
     Write,
     /// Failed while waiting for or reading response frame chunks.
@@ -1222,6 +1226,7 @@ impl ErrorStage {
             Self::PipeSetup => "pipe setup",
             Self::Queue => "queue",
             Self::PreflightPeek => "preflight peek",
+            Self::CapabilityCheck => "capability check",
             Self::Write => "write",
             Self::Read => "read",
             Self::Parse => "parse",
@@ -1415,6 +1420,13 @@ pub enum ErrorKind {
     AccessDenied,
     /// Named pipe was not configured in Windows message mode (`PIPE_TYPE_MESSAGE`).
     UnsupportedPipeMode,
+    /// The selected session's refreshed evidence rules out a documented command form.
+    UnsupportedCapability {
+        /// Static identity of the form that was rejected.
+        form: CommandForm,
+        /// Documented prerequisite that was not met.
+        reason: UnsupportedCapability,
+    },
     /// Peer closed or disconnected the named pipe.
     ServerClosed,
     /// Bounded client request/reservation queue is full (`DeliveryCertainty::NotSent`, active connection stays healthy).
@@ -1454,6 +1466,9 @@ impl ErrorKind {
             Self::PipeBusy => "all Soundpad named-pipe instances are busy",
             Self::AccessDenied => "access denied opening Soundpad named pipe",
             Self::UnsupportedPipeMode => "named pipe does not operate in message mode",
+            Self::UnsupportedCapability { .. } => {
+                "selected session does not meet a documented prerequisite"
+            }
             Self::ServerClosed => "Soundpad named pipe closed or disconnected",
             Self::QueueFull => "client request queue capacity is full",
             Self::ClientClosed => "client has shut down or closed",
@@ -1526,6 +1541,31 @@ impl Error {
     /// connect, or shutdown operations.
     pub const fn command(&self) -> Option<&'static str> {
         self.command
+    }
+
+    /// Classifies endpoint availability evidence from a connect or setup error.
+    ///
+    /// Returns no observation for errors unrelated to endpoint availability.
+    pub const fn endpoint_status(&self) -> Option<EndpointStatus> {
+        if !matches!(
+            self.stage,
+            ErrorStage::Connect | ErrorStage::PipeSetup | ErrorStage::Coordination
+        ) {
+            return None;
+        }
+        match self.kind {
+            ErrorKind::PipeAbsent => Some(EndpointStatus::Missing),
+            ErrorKind::PipeBusy => Some(EndpointStatus::Busy),
+            ErrorKind::AccessDenied => Some(EndpointStatus::Denied),
+            ErrorKind::UnsupportedPipeMode
+            | ErrorKind::ServerClosed
+            | ErrorKind::Timeout
+            | ErrorKind::Io
+            | ErrorKind::Framing(_)
+            | ErrorKind::CoordinatorPoisoned
+            | ErrorKind::CleanupTimedOut => Some(EndpointStatus::Unavailable),
+            _ => None,
+        }
     }
 
     /// Returns the raw numeric Win32 error code when reported by native pipe I/O.

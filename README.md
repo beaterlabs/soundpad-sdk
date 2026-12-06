@@ -4,7 +4,7 @@ An independent Rust SDK design for Leppsoft Soundpad's official Remote Control A
 
 ## Project status
 
-The unpublished Cargo crate is `soundpad-sdk` 0.1.0, imported as `soundpad_sdk`. It uses Rust edition 2024, targets Rust 1.88.0 or newer (`1.100.1` pinned for development), and exposes a typed asynchronous `Client` with all 58 documented Remote Control forms, validated request types, redacted typed errors, and provisional structured results. The [API inventory](docs/API_COVERAGE.md) lists every form, its minimum Remote Control version, and the evidence still needed for release. Installation discovery and release hardening remain planned for M6–M10. Normal dependencies are `quick-xml` (`0.42.0`), `tokio` (`1.54.1` with `rt`, `sync`, `time` — callers must supply an active Tokio runtime with `.enable_time()` enabled on Windows), and Windows-only `windows-sys` (`0.101.0`), plus dev-only `proptest` (`1.12.0`). [MIT license](LICENSE) · [Changelog](CHANGELOG.md)
+The unpublished Cargo crate is `soundpad-sdk` 0.1.0, imported as `soundpad_sdk`. It uses Rust edition 2024, targets Rust 1.88.0 or newer (`1.100.1` pinned for development), and exposes a typed asynchronous `Client` with all 58 documented Remote Control forms, validated request types, redacted typed errors, and provisional structured results. The [API inventory](docs/API_COVERAGE.md) lists every form, its minimum Remote Control version, and the evidence still needed for release. M6 adds explicit-path installation discovery and session capability snapshots. Registry discovery is fixture-backed and all four production sources remain disabled pending P14. Release hardening and full Soundpad qualification remain open. Normal dependencies are `quick-xml` (`0.42.0`), `tokio` (`1.54.1` with `rt`, `sync`, `time` — callers must supply an active Tokio runtime with `.enable_time()` enabled on Windows), and Windows-only `windows-sys` (`0.101.0`), plus dev-only `proptest` (`1.12.0`). [MIT license](LICENSE) · [Changelog](CHANGELOG.md)
 
 The M1 engineering foundation passed hosted CI on Windows Server 2025 x64, Ubuntu 24.04 x64, and macOS 15 ARM64. [Qualification evidence](https://github.com/beaterlabs/soundpad-rs/blob/main/PLANS.md#hosted-qualification)
 
@@ -27,3 +27,9 @@ The engineering documentation is available to collaborators in the [private sour
 - See [repository instructions](https://github.com/beaterlabs/soundpad-rs/blob/main/AGENTS.md), [milestone evidence and handoff](https://github.com/beaterlabs/soundpad-rs/blob/main/PLANS.md), and the [security policy](https://github.com/beaterlabs/soundpad-rs/blob/main/SECURITY.md).
 
 Soundpad is a Leppsoft product. Consult Leppsoft for Soundpad downloads and licensing. [Leppsoft Remote Control API](https://www.leppsoft.com/soundpad/en/rc/)
+
+## Discover or refresh explicitly
+
+On Windows, call `discover_installations` with zero to eight borrowed `ExplicitInstallation` paths. It runs synchronously on your thread and may block in Windows. Its results can become stale immediately.
+
+Use `Client::refresh_capabilities().await` to observe the established session's product version, Remote Control version and edition when applicable. `Client::capability_snapshot()` reads the immutable evidence without traffic. After explicit refresh, the worker can reject a proven unsupported command before sending it. Uncertain or contradictory evidence permits normal dispatch. [Public contract](https://github.com/beaterlabs/soundpad-rs/blob/main/docs/PUBLIC_API.md#m6-discovery-and-capabilities)

@@ -25,3 +25,17 @@ Retain the single-crate package (`Option U2`) with a compiler-enforced lint hier
 - Non-Windows targets (`ubuntu-24.04`, `macos-15`) compile zero `windows-sys` crates and zero `unsafe` files.
 - A second helper crate is avoided prior to M4–M10 public stabilization.
 - Any modification to `src/transport/windows/ffi.rs` or `src/transport/windows/tests/ffi.rs` requires independent safety review ([M3 review](../reviews/M3_WINDOWS_TRANSPORT_REVIEW.md)).
+
+## M6 read-only discovery boundary
+
+M6 extends the exact M3 FFI allowlist by `src/discovery/windows/ffi.rs`. The crate and ancestor discovery modules deny unsafe code and safe discovery leaves forbid it. The source audit checks these paths. Caller-owned discovery stays outside session ownership and pipe cleanup.
+
+| Calls | Safety contract |
+| --- | --- |
+| `RegOpenKeyExW` | Borrow predefined hives. Supply a nonempty terminated path, options zero, `KEY_QUERY_VALUE` and one view selector. The output is initialized and uniquely borrowed. Only a successfully opened, non-predefined handle becomes owned. |
+| `RegQueryValueExW` | Borrow the key. Null name and reserved pointers select the default value. Pass one initialized 4,096-byte buffer with disjoint type and length outputs. Discard data on failure and validate successful lengths and type before use. |
+| `RegCloseKey` | One non-cloneable thread-bound owner closes an opened HKEY exactly once. Drop never panics and discards close diagnostics. |
+| `QueryDosDeviceW` and `GetDriveTypeW` | Use terminated drive forms and keep them live through each call. The mapping output holds 4,096 initialized UTF-16 units. Validate the observed count and multi-string termination before using the current target. |
+| `GetFileAttributesW` and `GetLastError` | Use one live terminated path or prefix per call. Stop at a reparse point before issuing any descendant check. Read last error immediately on the same thread after relevant failure and return a bounded typed observation. |
+
+Native file/drive fixtures and isolated handle cleanup checks qualify this boundary separately from synthetic registry length/type fixtures. Production registry slots await individual P14 authorization. Both pipe FFI files retain the M3 contract. [Independent review](../reviews/M6_DISCOVERY_CAPABILITIES_REVIEW.md)

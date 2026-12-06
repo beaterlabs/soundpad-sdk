@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Add synchronous Windows explicit-path installation discovery, with advisory metadata, redacted provenance and a portable unsupported-platform error. The four fixture-backed association slots remain unqualified pending P14.
+- Add immutable capability snapshots for established pipe sessions. Explicit refresh shares a deadline across its typed queries. Proven unsupported ordinary forms can return a typed, definitely-unsent error. All 58 command signatures and the three evidence queries remain available.
+
 - Expose all 58 documented command forms through typed asynchronous methods on the shared `Client`. Add validated selectors, explicit routing and removal types, scalar responses, provisional sound and category views, and W-01 through W-58 scripted qualification. Structured models separate requested fields from response presence and redact payloads in `Debug`. Full Soundpad release qualification remains open.
 
 - Establish the unpublished `soundpad-sdk` 0.1.0 library package under the MIT license.

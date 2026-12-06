@@ -153,6 +153,7 @@ fn l57_invalidating_error_publication_fences_fresh_admission_and_retirement() {
         exchange_control.release();
         timeout(WATCHDOG, observed).await.unwrap().unwrap();
 
+        assert!(client.capability_snapshot().is_none());
         let Poll::Ready(Err(error)) = original.as_mut().poll(&mut context) else {
             panic!("active failure must be observable at its wake");
         };
@@ -199,6 +200,7 @@ fn l57_invalidating_error_publication_fences_fresh_admission_and_retirement() {
         mock.push_exchange(ExchangeStep::Response(Ok(ParsedResponse::Volume(Volume::try_new(37).unwrap()))));
         retire_control.release();
         assert_eq!(timeout(WATCHDOG, trigger).await.unwrap().unwrap().get(), 37);
+        assert_eq!(client.capability_snapshot().unwrap().remote_control_version(), crate::Evidence::Unknown);
         let after = mock.snapshot();
         assert_eq!(after.connect_calls, 2);
         assert_eq!(after.completed_retires, 1);
@@ -213,15 +215,22 @@ fn l57_invalidating_error_publication_fences_fresh_admission_and_retirement() {
 
 #[test]
 fn l58_late_parsed_response_advances_epoch_at_publication() {
+    type EpochObservation = Option<(u64, bool)>;
+
     struct ObserveEpoch {
         shared: Arc<ClientShared>,
-        epoch: Mutex<Option<oneshot::Sender<Option<u64>>>>,
+        epoch: Mutex<Option<oneshot::Sender<EpochObservation>>>,
     }
     impl Wake for ObserveEpoch {
         fn wake(self: Arc<Self>) {
             let sender = self.epoch.lock().unwrap().take();
             if let Some(sender) = sender {
-                let epoch = self.shared.state.try_lock().ok().map(|s| s.accepting_epoch);
+                let epoch = self
+                    .shared
+                    .state
+                    .try_lock()
+                    .ok()
+                    .map(|s| (s.accepting_epoch, s.established.is_none()));
                 let _ = sender.send(epoch);
             }
         }
@@ -273,7 +282,7 @@ fn l58_late_parsed_response_advances_epoch_at_publication() {
             control.release();
             assert_eq!(
                 timeout(WATCHDOG, rx).await.unwrap().unwrap(),
-                Some(old_epoch + 1)
+                Some((old_epoch + 1, true))
             );
             let error = expired.await.unwrap_err();
             assert_error(
@@ -382,6 +391,7 @@ fn l59_exchange_and_reconnect_poison_fence_admission_before_publication() {
                 stage,
                 certainty,
             );
+            assert!(client.capability_snapshot().is_none());
             assert_eq!(shared.lifecycle_status(), LifecycleStatus::Poisoned);
             assert_eq!(shared.accounting_snapshot().accepting_epoch, old_epoch + 1);
             assert_error(
@@ -453,6 +463,7 @@ fn l60_shutdown_during_error_delivery_drains_new_admission_without_reconnect() {
         );
         let mut shutdown = Box::pin(client.shutdown());
         assert!(shutdown.as_mut().poll(&mut ctx).is_pending());
+        assert!(client.capability_snapshot().is_none());
         assert_error(
             &timeout(WATCHDOG, fresh).await.unwrap().unwrap_err(),
             ErrorKind::ClientClosed,
@@ -558,6 +569,7 @@ fn l61_worker_panic_during_error_publication_settles_both_epochs() {
             );
         }
         assert_eq!(shared.lifecycle_status(), LifecycleStatus::WorkerLost);
+        assert!(client.capability_snapshot().is_none());
         let accounting = shared.accounting_snapshot();
         assert_eq!(
             (
@@ -599,6 +611,7 @@ fn l62_complete_frame_error_preserves_epoch_at_publication() {
         let client = Client::connect_with_backend(gate_config(), mock.clone())
             .await
             .unwrap();
+        let current = client.capability_snapshot().unwrap();
         let shared = client.shared_for_test();
         let old_epoch = shared.accounting_snapshot().accepting_epoch;
         let (waker, observed, resume) = reply_gate();
@@ -620,6 +633,7 @@ fn l62_complete_frame_error_preserves_epoch_at_publication() {
             ErrorStage::Parse,
             DeliveryCertainty::MayHaveExecuted,
         );
+        assert!(client.is_current_capability_snapshot(&current));
         let mut fresh = Box::pin(client.volume());
         assert!(
             fresh

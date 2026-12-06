@@ -46,7 +46,9 @@
 #![deny(unsafe_code)]
 #![warn(missing_docs)]
 
+mod capabilities;
 mod client;
+mod discovery;
 mod error;
 
 mod model;
@@ -79,4 +81,16 @@ pub use model::{
     CategorySelector, CategoryTree, CategoryView, MillisecondOffset, OutputLines, PlayStatus,
     PlaybackTime, ProductVersion, RecordingPeak, RecordingTime, RemoteControlVersion, RemovalMode,
     SeekPosition, Sound, SoundIndex, SoundList, SoundRange, SoundRow, Volume,
+};
+
+pub use capabilities::{
+    CapabilityQuery, CapabilityQueryStatus, CapabilityRefresh, CapabilityRefreshError,
+    CapabilitySnapshot, CommandForm, CommandSupport, EndpointStatus, Evidence, SessionEdition,
+    UnsupportedCapability,
+};
+pub use discovery::{
+    AssociationHive, DiscoveryError, DiscoveryObservation, DiscoveryOutcome,
+    DiscoveryPathRejection, DiscoveryReport, DiscoverySource, ExplicitInstallation,
+    InstallationCandidate, InstallationDistribution, InstallationValidation, ProcessStatus,
+    RegistryView, discover_installations,
 };

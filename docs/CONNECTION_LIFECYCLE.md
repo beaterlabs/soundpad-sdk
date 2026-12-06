@@ -44,3 +44,18 @@ The Windows cancellation hook can signal the native event for as long as the con
 
 - **Pre-poll & runtime teardown ownership:** Spawned worker task uses `WorkerTaskFuture` holding `WorkerGuard` outside the coroutine body (`fail_closed_on_worker_loss` on drop/abort/panic even before first poll). Caller `Client` clones wrap `Arc<ExternalGuard>` separately from worker `Arc<ClientShared>`, so final handle drop calls `initiate_shutdown` synchronously — draining queued calls (`ClientClosed / NotSent`), signaling `GenerationCancelToken::cancel()` (`ManualResetEvent`), calling `RetirementCoordinator::begin_retire`, and calling `try_send(OwnerCommand::Shutdown)` so even an idle native owner exits on a dormant `current_thread` runtime without waiting for a worker poll. Async completion waits require the owning runtime to remain driven; unbounded instantaneous teardown or panic-free `panic = "abort"` runtime drop is not promised.
 - **Independent queued timeouts & reservation continuity:** Worker runs one `std::future::poll_fn` loop multiplexing the active transport future with `WorkNotify`, `ShutdownWatch`, and a reusable `tokio::time::sleep_until` armed to the earliest queued/shutdown deadline — sweeping expired and abandoned queue items (`Vec<u8>` capacity released immediately) independently of blocked active pipe I/O. Old-generation `QueueReservation` guards continue counting toward global `max_queued_requests` across invalidations until dropped or enqueued, preventing counter underflow or old-epoch enqueue. `RequestSlot` serializes terminal result delivery once without extending success deadlines by channel grace or cleanup timeout.
+
+## M6 established sessions and refresh
+
+The worker publishes an established token when a usable initial or lazy connection wins shared lifecycle arbitration. Its initial snapshot is unknown. Advancing the admission epoch during retirement creates no replacement identity. On invalidation the completion transition revokes the token and snapshot under the shared mutex before the terminal reply. Shutdown, worker loss, and poison revoke before notifications. Healthy complete-frame errors preserve the token and snapshot.
+
+    Successful usable handshake -> state [publish token and snapshot] -> unlock -> reply or dispatch
+    Exchange completion -> state -> slot [prepare terminal] -> release slot -> revoke/fence under state
+                        -> unlock -> send reply -> drain stale FIFO and clear active -> native retirement
+    Shutdown or worker loss -> state [revoke and update status] -> unlock -> notify and settle
+
+Lock order is shared state then request slot. Delivery and native work happen outside those locks. The corrected M5 active ownership, stale drain, reservation accounting and native settlement fence still apply.
+
+Refresh pins one established token through reservation, enqueue, claim, committed exchange disposition and publication. A stale pin cannot construct a reconnect future. Every step uses the ordinary FIFO and original absolute deadline. Reusable complete-frame disposition permits partial observations. Publication merges successes atomically. Unknown cannot erase evidence. Contradictory values and older-RC/trial-flag history stay sticky until replacement.
+
+Worker enforcement uses the selected token and current snapshot at handoff. Queue deadline, cancellation, lifecycle and poison arbitration precede proven denial. Native submission checks still govern writes. Initial, replacement and ordinary dispatch send only caller-requested commands. [ADR 0004](adr/0004-async-client-ownership-and-commitment.md)

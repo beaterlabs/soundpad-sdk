@@ -1618,7 +1618,8 @@ fn l43_shutdown_and_terminal_response_commit_share_one_arbitration_boundary() {
         shared_before.complete_active_request(
             &entry,
             Ok(ParsedResponse::Ack),
-            CompletionDisposition::Reuse
+            CompletionDisposition::Reuse,
+            None,
         ),
         CompletionDisposition::Reuse
     );
@@ -1632,7 +1633,8 @@ fn l43_shutdown_and_terminal_response_commit_share_one_arbitration_boundary() {
         shared_after.complete_active_request(
             &entry,
             Ok(ParsedResponse::Ack),
-            CompletionDisposition::Reuse
+            CompletionDisposition::Reuse,
+            None,
         ),
         CompletionDisposition::Retire
     );

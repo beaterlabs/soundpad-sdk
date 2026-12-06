@@ -28,7 +28,7 @@ use crate::transport::windows::tests::fake_server::{
 use crate::transport::{AsyncTransportBackend, CancelSignal};
 use crate::{Client, ClientConfig};
 
-const CHILD_ENV: &str = "SOUNDPAD_SDK_CLIENT_CHILD";
+pub(crate) const CHILD_ENV: &str = "SOUNDPAD_SDK_CLIENT_CHILD";
 
 fn pause_after_startup_hooks() -> (TestOwnerHooks, mpsc::Receiver<()>, mpsc::SyncSender<()>) {
     let (entered_tx, entered_rx) = mpsc::sync_channel(1);
@@ -59,7 +59,7 @@ fn wait_native_settlement(runtime: &tokio::runtime::Runtime, coordinator: &Retir
     });
 }
 
-fn run_in_isolated_subprocess(test_full_name: &str, child_id: &str) {
+pub(crate) fn run_in_isolated_subprocess(test_full_name: &str, child_id: &str) {
     if std::env::var_os(CHILD_ENV).is_some() {
         return;
     }
