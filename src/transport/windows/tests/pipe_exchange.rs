@@ -34,23 +34,13 @@ use crate::transport::windows::tests::ffi::{
 const CHILD_ENV: &str = "SOUNDPAD_SDK_TEST_CHILD";
 
 fn run_in_isolated_subprocess(test_full_name: &str, child_id: &str) {
-    if std::env::var_os(CHILD_ENV).is_some() {
+    if crate::test_support::watchdog::child_mode(CHILD_ENV).is_some() {
         return;
     }
-    let exe = std::env::current_exe().expect("locate current test executable");
-    let out = std::process::Command::new(exe)
-        .env(CHILD_ENV, child_id)
-        .arg("--exact")
-        .arg(test_full_name)
-        .arg("--nocapture")
-        .output()
-        .expect("spawn isolated test child process");
-    assert!(
-        out.status.success(),
-        "isolated child {child_id} failed (status: {:?})\nstdout:\n{}\nstderr:\n{}",
-        out.status,
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
+    crate::test_support::watchdog::isolated(
+        test_full_name,
+        (CHILD_ENV, child_id),
+        crate::test_support::watchdog::NATIVE_BUDGET,
     );
 }
 
@@ -575,7 +565,7 @@ fn t09_deterministic_access_denied_fixture_without_privilege_escalation() {
 
 #[test]
 fn t10_impersonation_security_qos_isolated_in_subprocess() {
-    if std::env::var_os(CHILD_ENV).as_deref() == Some("t10_qos".as_ref()) {
+    if crate::test_support::watchdog::child_mode(CHILD_ENV).as_deref() == Some("t10_qos".as_ref()) {
         // Case A: SECURITY_IDENTIFICATION -> server ImpersonateNamedPipeClient succeeds
         // cleanly at `SecurityIdentification` (never Impersonation or Delegation).
         let srv_id = spawn_fake_server(
@@ -874,7 +864,11 @@ fn t14_t15_deadlines_and_t16_pending_read_cancel_drain() {
 
 #[test]
 fn t17_isolated_subprocess_handle_count_churn_returns_to_baseline() {
-    if std::env::var_os(CHILD_ENV).as_deref() == Some("t17_handles".as_ref()) {
+    use crate::test_support::watchdog::event;
+    if crate::test_support::watchdog::child_mode(CHILD_ENV).as_deref()
+        == Some("t17_handles".as_ref())
+    {
+        event(20, u64::from(current_process_handle_count().unwrap()));
         let srv = spawn_fake_server("t17", ServerPipeSpec::default(), |s, cancel, stop, _| {
             let mut cycle = 0usize;
             while !stop.load(Ordering::Acquire) {
@@ -914,6 +908,7 @@ fn t17_isolated_subprocess_handle_count_churn_returns_to_baseline() {
             c.shutdown().unwrap();
         }
         let baseline = current_process_handle_count().unwrap();
+        event(21, u64::from(baseline));
 
         // 100 healthy round-trip cycles
         for _ in 0..100 {
@@ -926,6 +921,8 @@ fn t17_isolated_subprocess_handle_count_churn_returns_to_baseline() {
             let _ = c.exchange(&Command::IsAlive).unwrap();
             c.shutdown().unwrap();
         }
+        event(22, u64::from(current_process_handle_count().unwrap()));
+        assert_eq!(coord.snapshot().unwrap(), (None, None, false));
         // Plus 25 absent/failure cycles and mixed fault/timeout/oversize/panic cycles
         // returning cleanly to handle baseline.
         let absent_name = unique_test_pipe_name("t17_absent");
@@ -936,6 +933,7 @@ fn t17_isolated_subprocess_handle_count_churn_returns_to_baseline() {
                 &coord,
             );
         }
+        event(23, u64::from(current_process_handle_count().unwrap()));
 
         let fault_srv = spawn_fake_server("t17_fault", ServerPipeSpec::default(), |s, cancel, stop, _| {
             let mut mode = 0usize;
@@ -1016,7 +1014,10 @@ fn t17_isolated_subprocess_handle_count_churn_returns_to_baseline() {
         fault_srv.stop_and_join();
 
         let after = current_process_handle_count().unwrap();
+        event(24, u64::from(after));
         srv.stop_and_join();
+        event(25, u64::from(current_process_handle_count().unwrap()));
+        assert_eq!(coord.snapshot().unwrap(), (None, None, false));
         assert_eq!(
             after, baseline,
             "Windows handle leak detected across 150+ healthy & fault cycles: before={baseline}, after={after}"
@@ -1613,7 +1614,9 @@ fn t25_natural_completion_racing_cancellation_and_t26_complete_malformed_vs_lost
 
 #[test]
 fn t27_sticky_completion_uncertain_fallback_isolated_in_subprocess() {
-    if std::env::var_os(CHILD_ENV).as_deref() == Some("t27_uncertain".as_ref()) {
+    if crate::test_support::watchdog::child_mode(CHILD_ENV).as_deref()
+        == Some("t27_uncertain".as_ref())
+    {
         // Test simulated unsettled GetOverlappedResult inside isolated child process:
         // verifies native resources are retained (`CompletionUncertain`) and coordinator
         // becomes permanently sticky-poisoned so later connections are rejected cleanly!

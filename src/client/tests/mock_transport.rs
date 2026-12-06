@@ -190,7 +190,10 @@ pub(crate) struct MockTransport {
     is_trial_flag: Arc<AtomicBool>,
     retire_drop_counter: Arc<AtomicUsize>,
     settled_tx: watch::Sender<bool>,
+    responder: Option<Arc<TestResponder>>,
 }
+
+type TestResponder = dyn Fn(CommandId, &[u8]) -> ParsedResponse + Send + Sync;
 
 impl MockTransport {
     pub(crate) fn new() -> Self {
@@ -200,7 +203,16 @@ impl MockTransport {
             is_trial_flag: Arc::new(AtomicBool::new(false)),
             retire_drop_counter: Arc::new(AtomicUsize::new(0)),
             settled_tx,
+            responder: None,
         }
+    }
+
+    pub(crate) fn with_responder(
+        mut self,
+        responder: impl Fn(CommandId, &[u8]) -> ParsedResponse + Send + Sync + 'static,
+    ) -> Self {
+        self.responder = Some(Arc::new(responder));
+        self
     }
 
     pub(crate) fn set_is_trial(&self, val: bool) {
@@ -345,6 +357,11 @@ impl TransportSession for MockSession {
                 });
             }
 
+            let responder_bytes = self
+                .transport
+                .responder
+                .as_ref()
+                .map(|_| request_bytes.clone());
             let step = {
                 let mut g = self.transport.state.lock().unwrap();
                 let step = g
@@ -370,7 +387,10 @@ impl TransportSession for MockSession {
             };
 
             let res: Result<ParsedResponse, TransportError> = match step {
-                ExchangeStep::AutoOk => Ok(self.transport.default_reply_for(command_id)),
+                ExchangeStep::AutoOk => Ok(match &self.transport.responder {
+                    Some(respond) => respond(command_id, responder_bytes.as_deref().unwrap()),
+                    None => self.transport.default_reply_for(command_id),
+                }),
                 ExchangeStep::Response(r) => r,
                 ExchangeStep::Hold {
                     barrier,

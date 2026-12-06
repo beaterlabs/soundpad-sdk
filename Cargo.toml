@@ -15,6 +15,11 @@ include = [
     "/LICENSE",
 ]
 
+[[bench]]
+name = "sdk"
+path = "src/m7_bench_driver.rs"
+harness = false
+
 [dependencies]
 quick-xml = { version = "0.42.0", default-features = false }
 tokio = { version = "1.54.1", default-features = false, features = ["rt", "sync", "time"] }

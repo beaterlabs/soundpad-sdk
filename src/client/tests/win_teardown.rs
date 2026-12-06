@@ -60,30 +60,16 @@ fn wait_native_settlement(runtime: &tokio::runtime::Runtime, coordinator: &Retir
 }
 
 pub(crate) fn run_in_isolated_subprocess(test_full_name: &str, child_id: &str) {
-    if std::env::var_os(CHILD_ENV).is_some() {
+    if crate::test_support::watchdog::child_mode(CHILD_ENV).is_some() {
         return;
     }
     let trimmed = test_full_name
         .strip_prefix("soundpad_sdk::")
         .unwrap_or(test_full_name);
-    let exe = std::env::current_exe().expect("locate current test executable");
-    let out = std::process::Command::new(exe)
-        .env(CHILD_ENV, child_id)
-        .arg("--exact")
-        .arg(trimmed)
-        .arg("--nocapture")
-        .output()
-        .expect("spawn isolated client child process");
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        out.status.success(),
-        "isolated client child {child_id} failed (status: {:?})\nstdout:\n{stdout}\nstderr:\n{stderr}",
-        out.status
-    );
-    assert!(
-        stdout.contains("running 1 test"),
-        "isolated child {child_id} did not execute `--exact {trimmed}` cleanly\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    crate::test_support::watchdog::isolated(
+        trimmed,
+        (CHILD_ENV, child_id),
+        crate::test_support::watchdog::NATIVE_BUDGET,
     );
 }
 
@@ -120,7 +106,7 @@ fn l19_fake_pipe_runtime_teardown_completes_native_cleanup_and_releases_handles(
         module_path!(),
         "::l19_fake_pipe_runtime_teardown_completes_native_cleanup_and_releases_handles"
     );
-    if std::env::var_os(CHILD_ENV).is_none() {
+    if crate::test_support::watchdog::child_mode(CHILD_ENV).is_none() {
         run_in_isolated_subprocess(test_name, "l19");
         return;
     }
@@ -189,7 +175,7 @@ fn l20_worker_abort_while_fake_pipe_read_pending_fails_closed_and_settles() {
         module_path!(),
         "::l20_worker_abort_while_fake_pipe_read_pending_fails_closed_and_settles"
     );
-    if std::env::var_os(CHILD_ENV).is_none() {
+    if crate::test_support::watchdog::child_mode(CHILD_ENV).is_none() {
         run_in_isolated_subprocess(test_name, "l20");
         return;
     }
@@ -291,7 +277,7 @@ fn l32_dormant_current_thread_drop_of_final_client_closes_idle_native_owner() {
         module_path!(),
         "::l32_dormant_current_thread_drop_of_final_client_closes_idle_native_owner"
     );
-    if std::env::var_os(CHILD_ENV).is_none() {
+    if crate::test_support::watchdog::child_mode(CHILD_ENV).is_none() {
         run_in_isolated_subprocess(test_name, "l32");
         return;
     }
@@ -341,7 +327,7 @@ fn l35_runtime_destruction_during_native_connection_establishment_settles() {
         module_path!(),
         "::l35_runtime_destruction_during_native_connection_establishment_settles"
     );
-    if std::env::var_os(CHILD_ENV).is_none() {
+    if crate::test_support::watchdog::child_mode(CHILD_ENV).is_none() {
         run_in_isolated_subprocess(test_name, "l35");
         return;
     }
@@ -399,7 +385,7 @@ fn l35_runtime_destruction_during_native_connection_establishment_settles() {
 #[test]
 fn l44_timerless_runtime_panics_before_windows_pipe_owner_resources_start() {
     const TEST_NAME: &str = "soundpad_sdk::client::tests::win_lifecycle::l44_timerless_runtime_panics_before_windows_pipe_owner_resources_start";
-    if std::env::var_os(CHILD_ENV).is_none() {
+    if crate::test_support::watchdog::child_mode(CHILD_ENV).is_none() {
         run_in_isolated_subprocess(TEST_NAME, "l44_timerless");
         return;
     }

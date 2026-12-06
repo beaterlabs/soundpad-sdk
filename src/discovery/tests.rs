@@ -2,6 +2,8 @@
 
 use std::collections::VecDeque;
 
+use proptest::prelude::*;
+
 use super::parse::{DiscoveryIo, REGISTRY_BYTES, scan};
 use super::*;
 
@@ -56,6 +58,45 @@ fn registered(raw: Vec<u8>) -> DiscoveryOutcome {
     .unwrap()
     .observations()[0]
         .outcome()
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig {
+        cases: 128,
+        failure_persistence: None,
+        ..ProptestConfig::default()
+    })]
+
+    #[test]
+    fn m7_limits_registration_terminator_and_utf16(
+        name in "[a-zA-Z0-9]{8,24}",
+        broken in 0xd800u16..=0xdbff,
+        fault in 0u8..3,
+    ) {
+        let mut value = wide(&format!(r"C:\{name}\Soundpad.exe"));
+        match fault {
+            0 => { value.truncate(value.len() - 2); }
+            1 => { value.pop(); }
+            _ => { value.splice(6..8, broken.to_le_bytes()); }
+        }
+        prop_assert_eq!(registered(value), DiscoveryOutcome::MalformedRegistration);
+    }
+
+    #[test]
+    fn m7_limits_quoted_path_round_trip_and_rejected_suffix(
+        name in "[a-zA-Z0-9]{8,24}",
+        padding in 1usize..24,
+    ) {
+        let separator = " ".repeat(padding);
+        let value = format!(r#""C:\{name}{separator}fixture\Soundpad.exe" "%1""#);
+        let report = scan(&[], [true, false, false, false], &mut Fixture {
+            values: [Ok(wide(&value))].into(),
+            ..Fixture::default()
+        }).unwrap();
+        prop_assert_eq!(report.candidates().len(), 1);
+        let malformed = format!("{value} \"");
+        prop_assert_eq!(registered(wide(&malformed)), DiscoveryOutcome::MalformedRegistration);
+    }
 }
 
 #[test]

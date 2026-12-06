@@ -191,7 +191,7 @@ fn native_retirement_replacement_and_no_replay() {
 #[test]
 fn native_worker_loss_revokes_before_reply() {
     use crate::client::tests::win_lifecycle::{CHILD_ENV, run_in_isolated_subprocess};
-    if std::env::var_os(CHILD_ENV).is_none() {
+    if crate::test_support::watchdog::child_mode(CHILD_ENV).is_none() {
         run_in_isolated_subprocess(
             "transport::windows::tests::m6_capabilities::native_worker_loss_revokes_before_reply",
             "m6_worker_loss",

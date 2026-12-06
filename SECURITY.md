@@ -1,5 +1,9 @@
 # Security policy
 
+## M7 synthetic harness boundaries
+
+Synthetic peer tests use unique local pipe names and existing private native APIs. Fixtures cover unsolicited, fragmented, invalid, oversized, or withheld frames and faults around submission. Timeouts supervise direct test children independently of Tokio. Their structured traces contain numeric phases, typed result codes and counts. They discard command payloads, response bytes, paths and panic text. Timeout containment and native retirement are separate checks. Registry fixture inputs are synthetic, and the four production association sources remain unqualified. These tests preserve the documented SQOS policy and the endpoint trust limitations below.
+
 ## Reporting
 
 Report SDK vulnerabilities privately to the maintainer. If available on the hosted repository, use GitHub Private Vulnerability Reporting. Verify and document an active private reporting route before public release. Include the affected revision, OS, Soundpad version and edition, impact, and a minimal sanitized demonstration. Report Soundpad product issues through Leppsoft's support channel. [Leppsoft contact](https://www.leppsoft.com/soundpad/en/contact/)

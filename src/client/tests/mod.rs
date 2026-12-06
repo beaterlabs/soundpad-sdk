@@ -7,6 +7,8 @@
 mod capabilities;
 pub(crate) mod lifecycle_epoch;
 mod m5_wrappers;
+pub(crate) mod m7_recovery;
+pub(crate) mod m7_workload;
 pub(crate) mod mock_transport;
 
 #[path = "matrix.rs"]

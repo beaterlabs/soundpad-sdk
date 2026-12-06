@@ -37,7 +37,9 @@ Planned invocation after the suite exists is `cargo test --locked --test soundpa
 
 ## Performance and resource measurements
 
-Use `cargo bench --locked --bench sdk` once the harness exists. Benchmark protocol parse throughput at small, typical and cap-adjacent sizes, Tokio queue wait under concurrent load, the Windows fake-pipe round trip, and optional real-Soundpad latency. Record p50/p95/p99, throughput, peak bytes/allocations, CPU, live handles/tasks, run length, concurrency, hardware, OS, and exact fixture sizes. Use warm-up and multiple samples under the same workload for release comparisons. Separate application server latency from SDK costs. Baselines and results are pending implementation.
+Run `pwsh -File scripts/m7-bench.ps1 -Toolchain 1.100.1` and repeat for `1.88.0`. The script builds the optimized private test harness, passes its exact executable to `cargo bench --locked --bench sdk`, and verifies one completed test and every expected sample row. The custom target skips measurement during ordinary all-target runs. Each case has 32 warm-up operations and five runs. Each run uses 1,000 samples, or 50 for the 16 MiB minus one byte fixture. It reports nearest-rank p50/p95/p99 in nanoseconds and batch throughput.
+
+The suite samples five-byte numeric parsing, a 9,115-byte structured fixture, cap-adjacent text parsing, 16-lane scripted batch admission to responder, and the Windows fake-pipe round trip. Windows counts process handles before fixture creation, while connected, and after worker join and fixture teardown. The sustained workloads record queue capacity and native pre-submission process-handle high-water separately. Record hardware, OS, toolchain, fixture and runner load for comparisons. Use the identical harness and controlled runner for the existing greater-than-15% p95 review gate. Per-class allocation and CPU profiling and real Soundpad measurements require separate authorization.
 
 ## M2 & M3.2 portable protocol test suite
 
@@ -70,3 +72,17 @@ Run `cargo test --locked --lib` with each filter. Confirm selection using `-- --
 | `lifecycle` | Existing lifecycle cases including L48 and augmented L57–L63. Verify before-reply revocation, retirement fencing and healthy frame reuse. |
 
 The four ignored live smoke tests preserve their exact opt-in invocations. The planned M8 integration target owns full real-Soundpad qualification. P12 and P14 require separate authorization. [Read-only procedures](PROTOCOL.md#m6-read-only-p12-and-p14-qualification)
+
+## M7 synthetic qualification
+
+| Filter | Evidence |
+| --- | --- |
+| `m7_watchdog` | Exact libtest selection, bounded output, failed child, timeout and reap, and late observation. |
+| `m7_workload` | Three 1,000-call schedules across 16 clones, with 1,100 exchanges per schedule. Scripted transport on every platform and a unique local Windows fake pipe. |
+| `m7_recovery` | Two concurrent pinned refreshes across an invalidating mutation, five 20-cycle scripted and Windows fault cohorts, and 100 consecutive replacements on one native-backed client. |
+| `m7_prolonged` | Windows cleanup before and after caller expiry, abandonment by both Tokio runtime flavors, and the idle handle-count control for `t17`. |
+| `m7_limits` | Bounded properties for byte-size accounting, malformed UTF-8 and XML, and UTF-16 registry fixtures. |
+
+Run each non-empty platform filter with `cargo test --locked --lib <filter>`. Linux and macOS have scripted workload, recovery, watchdog, and limit suites. Windows additionally exercises native workload, recovery, and prolonged cleanup. Run `pwsh -File scripts/m7-history.ps1 -Toolchain 1.100.1` and repeat for `1.88.0` on Windows. It runs 100 focused L48 cases, 20 full lifecycle suites with normal parallelism, and 10 isolated `t17` repetitions. Keep the first unexpected result and stop for investigation before repeating qualification.
+
+The watchdog supervises direct synthetic children without descendants. It observes process status with a monotonic clock, with separate 75-second L48 and 180-second native budgets and five seconds to confirm reap. Its bounded trace keeps only 256 numeric events and no raw output, paths or panic payloads. Native settlement is verified by the coordinator and the live resource checks within successful children. Handle measurement before recovery also allows the worker to finish retirement and release its cancellation hook.
