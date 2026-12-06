@@ -4,6 +4,7 @@
 
 #![forbid(unsafe_code)]
 
+pub(crate) mod lifecycle_epoch;
 mod m5_wrappers;
 pub(crate) mod mock_transport;
 

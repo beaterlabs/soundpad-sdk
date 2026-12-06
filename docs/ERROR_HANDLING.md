@@ -21,7 +21,7 @@ Fallible model constructors report `InvalidInput` at `Validation` with `NotSent`
 
 ## Recovery and caller action
 
-The worker drops a connection whose exchange boundary is uncertain, then fails the pending backlog as unsent. A fresh call can reopen the pipe and issue a new command. The caller may issue a new read-only query after availability recovers, or reconcile a possibly executed mutation through read-only queries or UI observation. Queued mutations never cross a broken connection automatically. An unsupported-platform outcome requires a caller fallback. An application rejection prompts the documented corrective action for that code when applicable. [Connection lifecycle](CONNECTION_LIFECYCLE.md) · [Coverage matrix](API_COVERAGE.md)
+The worker advances the admission epoch before it publishes a connection-invalidating outcome. Old queued work settles as unsent. A fresh request can reserve in the new epoch while native retirement is pending. It remains subject to capacity, deadlines, shutdown, poison and endpoint availability, and replacement submission remains fenced by native settlement. The caller may issue a new read-only query after availability recovers, or reconcile a possibly executed mutation through read-only queries or UI observation. Queued mutations never cross a broken connection automatically. An unsupported-platform outcome requires a caller fallback. An application rejection prompts the documented corrective action for that code when applicable. [Connection lifecycle](CONNECTION_LIFECYCLE.md) · [Coverage matrix](API_COVERAGE.md)
 
 ## M2 portable error implementation
 

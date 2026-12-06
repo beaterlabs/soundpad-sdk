@@ -32,6 +32,7 @@ const REQUIRED_FORBID_MODULES: &[&str] = &[
     "src/client/tests/mod.rs",
     "src/client/tests/mock_transport.rs",
     "src/client/tests/m5_wrappers.rs",
+    "src/client/tests/lifecycle_epoch.rs",
     "src/client/tests/matrix.rs",
     "src/client/tests/win_teardown.rs",
     "src/protocol/mod.rs",

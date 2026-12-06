@@ -31,16 +31,20 @@ pub(crate) struct BarrierPair {
 }
 
 pub(crate) struct BarrierController {
-    reached_rx: Option<oneshot::Receiver<()>>,
+    reached_rx: oneshot::Receiver<()>,
     release_tx: Arc<Notify>,
     released: Arc<AtomicBool>,
 }
 
 impl BarrierController {
     pub(crate) async fn wait_reached(&mut self) {
-        if let Some(rx) = self.reached_rx.take() {
-            let _ = rx.await;
-        }
+        self.reached()
+            .await
+            .expect("phase barrier closed before it was reached");
+    }
+
+    pub(crate) async fn reached(&mut self) -> Result<(), oneshot::error::RecvError> {
+        (&mut self.reached_rx).await
     }
 
     pub(crate) fn release(&self) {
@@ -60,7 +64,7 @@ pub(crate) fn phase_barrier() -> (BarrierPair, BarrierController) {
             released: Arc::clone(&released),
         },
         BarrierController {
-            reached_rx: Some(reached_rx),
+            reached_rx,
             release_tx,
             released,
         },

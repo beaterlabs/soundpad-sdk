@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use tokio::sync::oneshot;
 
+use crate::client::tests::lifecycle_epoch::{gate_config, reply_gate};
 use crate::error::TransportError;
 use crate::transport::policy::{DEFAULT_READ_CHUNK_BYTES, TransportConfig};
 use crate::transport::windows::engine::TestOwnerHooks;
@@ -319,6 +320,100 @@ fn m5_native_disconnect_after_mutation_recovers_without_replaying() {
         .await
         .expect("native mutation recovery and shared shutdown");
     });
+    assert_eq!(backend.connects.load(Ordering::Relaxed), 2);
+    assert_eq!(writes.load(Ordering::Acquire), 2);
+    assert_eq!(
+        server.observation().received_messages,
+        [b"SetVolume(37)".as_slice(), b"GetVolume()"]
+    );
+    server.stop_and_join();
+}
+
+#[test]
+fn l63_native_lifecycle_reply_wake_admits_new_epoch_before_reconnect() {
+    let (seen, mutation) = oneshot::channel();
+    let (disconnect, permission) = mpsc::channel();
+    let server = spawn_fake_server(
+        "m54_reply_epoch",
+        ServerPipeSpec::default(),
+        move |pipe, cancel, _, observations| {
+            assert!(pipe.accept_overlapped(cancel, WATCHDOG_MS).unwrap());
+            seen.send(record_request(pipe, cancel, observations))
+                .unwrap();
+            permission.recv_timeout(WATCHDOG).unwrap();
+            pipe.disconnect();
+            assert!(pipe.accept_overlapped(cancel, WATCHDOG_MS).unwrap());
+            assert_eq!(record_request(pipe, cancel, observations), b"GetVolume()");
+            pipe.write_single_message(cancel, b"37", WATCHDOG_MS)
+                .unwrap();
+            let _ = cancel.wait_bounded(WATCHDOG_MS);
+        },
+    )
+    .unwrap();
+    let retirement = RetirementCoordinator::new();
+    let writes = Arc::new(AtomicUsize::new(0));
+    let backend = Arc::new(SettlementCheckedBackend {
+        pipe: TestPipeTransportBackend::new_with_hooks(
+            server.pipe_name(),
+            retirement.clone(),
+            TestOwnerHooks {
+                write_call_counter: Some(writes.clone()),
+                ..TestOwnerHooks::default()
+            },
+        ),
+        retirement: retirement.clone(),
+        connects: AtomicUsize::new(0),
+    });
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            tokio::time::timeout(WATCHDOG, async {
+                let client = Client::connect_with_backend(gate_config(), backend.clone())
+                    .await
+                    .unwrap();
+                let shared = client.shared_for_test();
+                let old_epoch = shared.accounting_snapshot().accepting_epoch;
+                let (waker, observed, resume) = reply_gate();
+                let mut sent = Box::pin(client.set_volume(Volume::try_new(37).unwrap()));
+                assert!(
+                    sent.as_mut()
+                        .poll(&mut Context::from_waker(&waker))
+                        .is_pending()
+                );
+                assert_eq!(mutation.await.unwrap(), b"SetVolume(37)");
+                disconnect.send(()).unwrap();
+                observed.await.unwrap();
+                let error = sent.await.unwrap_err();
+                assert_eq!(error.stage(), ErrorStage::Read);
+                assert_eq!(
+                    error.delivery_certainty(),
+                    DeliveryCertainty::MayHaveExecuted
+                );
+                assert!(error.win32_code().is_some_and(is_pipe_termination_error));
+                let mut fresh = Box::pin(client.volume());
+                assert!(
+                    fresh
+                        .as_mut()
+                        .poll(&mut Context::from_waker(Waker::noop()))
+                        .is_pending()
+                );
+                let queued = shared.accounting_snapshot();
+                assert_eq!(queued.accepting_epoch, old_epoch + 1);
+                assert_eq!(queued.queued_len, 1);
+                assert!(queued.active_in_flight);
+                assert_eq!(backend.connects.load(Ordering::Relaxed), 1);
+                assert_eq!(writes.load(Ordering::Acquire), 1);
+                resume.send(()).unwrap();
+                assert_eq!(fresh.await.unwrap().get(), 37);
+                client.shutdown().await.unwrap();
+            })
+            .await
+            .expect("native response and replacement settle");
+        });
+    assert_eq!(retirement.snapshot().unwrap(), (None, None, false));
     assert_eq!(backend.connects.load(Ordering::Relaxed), 2);
     assert_eq!(writes.load(Ordering::Acquire), 2);
     assert_eq!(
