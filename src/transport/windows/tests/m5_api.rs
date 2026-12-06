@@ -2,25 +2,92 @@
 
 #![forbid(unsafe_code)]
 
+use std::fmt::Write as _;
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
+use std::task::{Context, Waker};
 use std::time::Duration;
 
+use tokio::sync::oneshot;
+
+use crate::error::TransportError;
+use crate::transport::policy::{DEFAULT_READ_CHUNK_BYTES, TransportConfig};
 use crate::transport::windows::engine::TestOwnerHooks;
+use crate::transport::windows::ffi::{ManualResetEvent, is_pipe_termination_error};
 use crate::transport::windows::retirement::RetirementCoordinator;
-use crate::{Client, ClientConfig, DeliveryCertainty, ErrorKind, ProtocolFailureKind, Volume};
+use crate::transport::{AsyncTransportBackend, CancelSignal, TransportSession};
+use crate::{
+    Client, ClientConfig, DeliveryCertainty, ErrorKind, ErrorStage, FramingKind,
+    ProtocolFailureKind, Volume,
+};
 
 use super::fake_server::{
-    TestPipeTransportBackend, spawn_fake_server, spawn_pending_read_fake_server,
+    RecordedServerObservation, TestPipeTransportBackend, spawn_fake_server,
+    spawn_pending_read_fake_server,
 };
-use super::ffi::ServerPipeSpec;
+use super::ffi::{ServerPipeSpec, TestPipeServer};
+
+const WATCHDOG_MS: u32 = 10_000;
+const WATCHDOG: Duration = Duration::from_millis(WATCHDOG_MS as u64);
+
+fn record_request(
+    pipe: &mut TestPipeServer,
+    cancel: &ManualResetEvent,
+    observations: &Mutex<RecordedServerObservation>,
+) -> Vec<u8> {
+    let message = pipe
+        .read_single_message(cancel, 4096, WATCHDOG_MS)
+        .expect("fake pipe read")
+        .expect("complete request message");
+    observations
+        .lock()
+        .unwrap()
+        .received_messages
+        .push(message.clone());
+    message
+}
+
+struct SettlementCheckedBackend {
+    pipe: TestPipeTransportBackend,
+    retirement: Arc<RetirementCoordinator>,
+    connects: AtomicUsize,
+}
+
+impl AsyncTransportBackend for SettlementCheckedBackend {
+    fn connect_with_deadline<'a>(
+        &'a self,
+        config: &'a TransportConfig,
+        deadline: tokio::time::Instant,
+        cancel: &'a CancelSignal,
+    ) -> Pin<Box<dyn Future<Output = Result<Box<dyn TransportSession>, TransportError>> + Send + 'a>>
+    {
+        assert_eq!(
+            self.retirement.snapshot().unwrap(),
+            (None, None, false),
+            "the old generation must settle before the next native connect attempt"
+        );
+        self.connects.fetch_add(1, Ordering::Relaxed);
+        self.pipe.connect_with_deadline(config, deadline, cancel)
+    }
+
+    fn wait_until_settled_by(
+        &self,
+        deadline: tokio::time::Instant,
+    ) -> Pin<Box<dyn Future<Output = Result<(), TransportError>> + Send + '_>> {
+        self.pipe.wait_until_settled_by(deadline)
+    }
+}
 
 #[test]
 fn m5_native_mixed_calls_use_message_framing_and_bounded_structured_parsing() {
+    let (oversized_observed, wait_for_oversized) = mpsc::sync_channel(1);
+    let (reaccepting, ready) = oneshot::channel();
     let server = spawn_fake_server(
         "m5_wrappers",
         ServerPipeSpec::default(),
-        |pipe, cancel, _, observations| {
+        move |pipe, cancel, _, observations| {
             if !pipe.accept_overlapped(cancel, 3000).unwrap_or(false) {
                 return;
             }
@@ -39,6 +106,16 @@ fn m5_native_mixed_calls_use_message_framing_and_bounded_structured_parsing() {
                     return;
                 }
             }
+            // Let the client consume the oversized message before explicitly
+            // disconnecting and listening on the same name again.
+            wait_for_oversized.recv_timeout(WATCHDOG).unwrap();
+            pipe.disconnect();
+            reaccepting.send(()).unwrap();
+            assert!(pipe.accept_overlapped(cancel, WATCHDOG_MS).unwrap());
+            assert_eq!(record_request(pipe, cancel, observations), b"IsAlive()");
+            pipe.write_single_message(cancel, b"R-200", WATCHDOG_MS)
+                .unwrap();
+            let _ = cancel.wait_bounded(WATCHDOG_MS);
         },
     )
     .unwrap();
@@ -56,6 +133,7 @@ fn m5_native_mixed_calls_use_message_framing_and_bounded_structured_parsing() {
             .with_max_response_bytes(128)
             .unwrap();
         let client = Client::connect_with_backend(config, backend).await.unwrap();
+        let initial_generation = retirement.snapshot().unwrap().0.unwrap();
         let list = client.sound_list().await.unwrap();
         assert_eq!(list.sounds()[0].index().get(), 3);
         assert_eq!(list.sounds()[0].title(), Some("fixture"));
@@ -82,6 +160,16 @@ fn m5_native_mixed_calls_use_message_framing_and_bounded_structured_parsing() {
             oversized.delivery_certainty(),
             DeliveryCertainty::MayHaveExecuted
         );
+        oversized_observed.send(()).unwrap();
+        tokio::time::timeout(WATCHDOG, ready)
+            .await
+            .unwrap()
+            .unwrap();
+        client.ping().await.unwrap();
+        assert_eq!(
+            retirement.snapshot().unwrap(),
+            (Some(initial_generation + 1), None, false)
+        );
         client.shutdown().await.unwrap();
     });
     assert_eq!(retirement.snapshot().unwrap(), (None, None, false));
@@ -92,8 +180,247 @@ fn m5_native_mixed_calls_use_message_framing_and_bounded_structured_parsing() {
             b"SetVolume(37)",
             b"GetSoundlist()",
             b"GetVolume()",
-            b"GetSoundlist()"
+            b"GetSoundlist()",
+            b"IsAlive()"
         ]
+    );
+    server.stop_and_join();
+}
+
+#[test]
+fn m5_native_disconnect_after_mutation_recovers_without_replaying() {
+    let retirement = RetirementCoordinator::new();
+    let server_retirement = retirement.clone();
+    let (mutation_seen, mutation) = oneshot::channel();
+    let (disconnect, wait_for_backlog) = mpsc::sync_channel(1);
+    let (replacement_seen, replacement) = oneshot::channel();
+    let server = spawn_fake_server(
+        "m5_mutation_reconnect",
+        ServerPipeSpec::default(),
+        move |pipe, cancel, _, observations| {
+            assert!(pipe.accept_overlapped(cancel, WATCHDOG_MS).unwrap());
+            mutation_seen
+                .send(record_request(pipe, cancel, observations))
+                .unwrap();
+            wait_for_backlog.recv_timeout(WATCHDOG).unwrap();
+            pipe.disconnect();
+
+            assert!(pipe.accept_overlapped(cancel, WATCHDOG_MS).unwrap());
+            replacement_seen
+                .send(server_retirement.snapshot().unwrap())
+                .unwrap();
+            assert_eq!(record_request(pipe, cancel, observations), b"GetVolume()");
+            pipe.write_single_message(cancel, b"37", WATCHDOG_MS)
+                .unwrap();
+            let _ = cancel.wait_bounded(WATCHDOG_MS);
+        },
+    )
+    .unwrap();
+    let writes = Arc::new(AtomicUsize::new(0));
+    let backend = Arc::new(SettlementCheckedBackend {
+        pipe: TestPipeTransportBackend::new_with_hooks(
+            server.pipe_name(),
+            retirement.clone(),
+            TestOwnerHooks {
+                write_call_counter: Some(writes.clone()),
+                ..TestOwnerHooks::default()
+            },
+        ),
+        retirement: retirement.clone(),
+        connects: AtomicUsize::new(0),
+    });
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        tokio::time::timeout(WATCHDOG, async {
+            let config = ClientConfig::default()
+                .with_request_timeout(WATCHDOG)
+                .unwrap()
+                .with_cleanup_timeout(Duration::from_secs(5))
+                .unwrap();
+            let client = Client::connect_with_backend(config, backend.clone())
+                .await
+                .unwrap();
+            let first_generation = retirement.snapshot().unwrap().0.unwrap();
+            let original_epoch = client
+                .shared_for_test()
+                .accounting_snapshot()
+                .accepting_epoch;
+            let other = client.clone();
+            let sent =
+                tokio::spawn(async move { other.set_volume(Volume::try_new(37).unwrap()).await });
+            assert_eq!(mutation.await.unwrap(), b"SetVolume(37)");
+
+            // Keep both futures alive and explicitly poll them into the old
+            // epoch while the server withholds its reply.
+            let mut stale_ping = Box::pin(client.ping());
+            let mut stale_version = Box::pin(client.product_version());
+            let mut context = Context::from_waker(Waker::noop());
+            assert!(stale_ping.as_mut().poll(&mut context).is_pending());
+            assert!(stale_version.as_mut().poll(&mut context).is_pending());
+            let backlog = client.shared_for_test().accounting_snapshot();
+            assert_eq!(backlog.accepting_epoch, original_epoch);
+            assert_eq!(backlog.queued_len, 2);
+            assert!(backlog.active_in_flight);
+            disconnect.send(()).unwrap();
+
+            let interrupted = sent.await.unwrap().unwrap_err();
+            // DisconnectNamedPipe and a broken pipe can report different
+            // terminal Win32 statuses before any reply bytes arrive.
+            assert!(
+                matches!(
+                    interrupted.kind(),
+                    ErrorKind::Io | ErrorKind::Framing(FramingKind::IncompleteMessage)
+                ) && interrupted
+                    .win32_code()
+                    .is_some_and(is_pipe_termination_error),
+                "{interrupted:?}"
+            );
+            assert_eq!(interrupted.stage(), ErrorStage::Read);
+            assert_eq!(interrupted.command(), Some("SetVolume"));
+            assert_eq!(
+                interrupted.delivery_certainty(),
+                DeliveryCertainty::MayHaveExecuted
+            );
+            for error in [
+                stale_ping.await.unwrap_err(),
+                stale_version.await.unwrap_err(),
+            ] {
+                assert_eq!(error.kind(), &ErrorKind::ServerClosed);
+                assert_eq!(error.stage(), ErrorStage::Queue);
+                assert_eq!(error.delivery_certainty(), DeliveryCertainty::NotSent);
+            }
+            assert_eq!(client.shared_for_test().accounting_snapshot().queued_len, 0);
+            assert!(
+                client
+                    .shared_for_test()
+                    .accounting_snapshot()
+                    .accepting_epoch
+                    > original_epoch
+            );
+            assert_eq!(backend.connects.load(Ordering::Relaxed), 1);
+            assert_eq!(client.volume().await.unwrap().get(), 37);
+            assert_eq!(
+                replacement.await.unwrap(),
+                (Some(first_generation + 1), None, false)
+            );
+
+            let other = client.clone();
+            let mut shutdown = Box::pin(client.shutdown());
+            let mut shared_shutdown = Box::pin(other.shutdown());
+            assert!(shutdown.as_mut().poll(&mut context).is_pending());
+            assert!(shared_shutdown.as_mut().poll(&mut context).is_pending());
+            shutdown.await.unwrap();
+            shared_shutdown.await.unwrap();
+            assert_eq!(retirement.snapshot().unwrap(), (None, None, false));
+        })
+        .await
+        .expect("native mutation recovery and shared shutdown");
+    });
+    assert_eq!(backend.connects.load(Ordering::Relaxed), 2);
+    assert_eq!(writes.load(Ordering::Acquire), 2);
+    assert_eq!(
+        server.observation().received_messages,
+        [b"SetVolume(37)".as_slice(), b"GetVolume()"]
+    );
+    server.stop_and_join();
+}
+
+#[test]
+fn m5_native_multi_chunk_sound_list_preserves_structured_fields() {
+    const ENTRIES: u32 = 96;
+    let mut xml = String::from("<Soundlist>");
+    for index in 1..=ENTRIES {
+        write!(
+            xml,
+            r#"<Sound index="{index}" title="synthetic-clip-{index:03}" artist="" url="C:\Synthetic\clip-{index:03}.wav" playCount="{index}" duration="00:02"/>"#,
+        )
+        .unwrap();
+    }
+    xml.push_str("</Soundlist>");
+    assert_eq!(DEFAULT_READ_CHUNK_BYTES, 4096);
+    assert!(xml.len() > DEFAULT_READ_CHUNK_BYTES);
+    let expected_continuations = (xml.len() - 1) / DEFAULT_READ_CHUNK_BYTES;
+    let (chunk_seen, chunks) = mpsc::sync_channel(expected_continuations + 1);
+    let (release, continue_reading) = mpsc::channel::<()>();
+    // An already closed release channel lets every continuation proceed after
+    // the hook records the exact byte count.
+    drop(release);
+    let hooks = TestOwnerHooks {
+        on_more_data_chunk: Some((chunk_seen, Arc::new(Mutex::new(continue_reading)))),
+        ..TestOwnerHooks::default()
+    };
+    let server = spawn_fake_server(
+        "m5_chunked_sound_list",
+        ServerPipeSpec::default(),
+        move |pipe, cancel, _, observations| {
+            assert!(pipe.accept_overlapped(cancel, WATCHDOG_MS).unwrap());
+            assert_eq!(
+                record_request(pipe, cancel, observations),
+                b"GetSoundlist()"
+            );
+            pipe.write_single_message(cancel, xml.as_bytes(), WATCHDOG_MS)
+                .unwrap();
+            assert_eq!(
+                record_request(pipe, cancel, observations),
+                b"GetSoundFileCount()"
+            );
+            pipe.write_single_message(cancel, b"96", WATCHDOG_MS)
+                .unwrap();
+            let _ = cancel.wait_bounded(WATCHDOG_MS);
+        },
+    )
+    .unwrap();
+    let retirement = RetirementCoordinator::new();
+    let backend = Arc::new(TestPipeTransportBackend::new_with_hooks(
+        server.pipe_name(),
+        retirement.clone(),
+        hooks,
+    ));
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        tokio::time::timeout(WATCHDOG, async {
+            let client = Client::connect_with_backend(ClientConfig::default(), backend)
+                .await
+                .unwrap();
+            let generation = retirement.snapshot().unwrap();
+            let list = client.sound_list().await.unwrap();
+            assert_eq!(list.sounds().len(), ENTRIES as usize);
+            for (entry, index) in list.sounds().iter().zip(1..=ENTRIES) {
+                assert_eq!(entry.index().get(), index as i32);
+                assert_eq!(
+                    entry.title(),
+                    Some(format!("synthetic-clip-{index:03}").as_str())
+                );
+                assert_eq!(entry.artist(), Some(""));
+                assert_eq!(
+                    entry.url_text(),
+                    Some(format!(r"C:\Synthetic\clip-{index:03}.wav").as_str())
+                );
+                assert_eq!(entry.play_count(), Some(u64::from(index)));
+                assert_eq!(entry.duration_text(), Some("00:02"));
+                assert_eq!(entry.color_text(), None);
+            }
+            assert_eq!(client.sound_file_count().await.unwrap(), u64::from(ENTRIES));
+            assert_eq!(retirement.snapshot().unwrap(), generation);
+            assert_eq!(
+                chunks.try_iter().collect::<Vec<_>>(),
+                vec![DEFAULT_READ_CHUNK_BYTES; expected_continuations]
+            );
+            client.shutdown().await.unwrap();
+            assert_eq!(retirement.snapshot().unwrap(), (None, None, false));
+        })
+        .await
+        .expect("native multi-chunk reply and shutdown");
+    });
+    assert_eq!(
+        server.observation().received_messages,
+        [b"GetSoundlist()".as_slice(), b"GetSoundFileCount()"]
     );
     server.stop_and_join();
 }

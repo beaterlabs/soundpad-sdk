@@ -15,10 +15,10 @@ use crate::protocol::limits::ProtocolLimits;
 use crate::protocol::response::{ParsedResponse, parse_response};
 use crate::{
     Category, CategoryFields, CategoryIndex, CategoryParent, CategoryPosition, CategorySelector,
-    CategoryTree, Client, ClientConfig, DeliveryCertainty, Error, ErrorKind, ErrorStage,
-    MillisecondOffset, OutputLines, PlayStatus, PlaybackTime, ProductVersion, ProtocolFailureKind,
-    RecordingPeak, RecordingTime, RemoteControlVersion, RemovalMode, SeekPosition, SoundIndex,
-    SoundList, SoundRange, SoundRow, Volume,
+    CategoryTree, CategoryView, Client, ClientConfig, DeliveryCertainty, Error, ErrorKind,
+    ErrorStage, MillisecondOffset, OutputLines, PlayStatus, PlaybackTime, ProductVersion,
+    ProtocolFailureKind, RecordingPeak, RecordingTime, RemoteControlVersion, RemovalMode,
+    SeekPosition, SoundIndex, SoundList, SoundRange, SoundRow, Volume,
 };
 
 const PRIVATE_MARKER: &str = "private-fixture";
@@ -97,6 +97,114 @@ fn assert_category(result: &Category) {
     assert!(!view.sounds().was_requested());
     assert_eq!(view.sounds().present().unwrap()[0].index(), si(7));
     assert!(!format!("{result:?}").contains(PRIVATE_MARKER));
+}
+
+#[test]
+fn category_field_combinations_preserve_intent_and_observed_presence() {
+    const CATEGORY: &str = r#"<Category index="2" name="" icon="">
+        <Sound index="7" title="synthetic clip" artist=""/>
+        <Category index="4">
+            <Category index="6" name="leaf" icon="synthetic icon">
+                <Sound index="9"/>
+            </Category>
+        </Category>
+    </Category>"#;
+    let tree_response = format!("<Categories>{CATEGORY}</Categories>");
+    let cases = [
+        (
+            CategoryFields::METADATA_ONLY,
+            (false, false),
+            b"GetCategories(false, false)".as_slice(),
+            b"GetCategory(2, false, false)".as_slice(),
+        ),
+        (
+            CategoryFields::WITH_SOUNDS,
+            (true, false),
+            b"GetCategories(true, false)",
+            b"GetCategory(2, true, false)",
+        ),
+        (
+            CategoryFields::WITH_ICONS,
+            (false, true),
+            b"GetCategories(false, true)",
+            b"GetCategory(2, false, true)",
+        ),
+        (
+            CategoryFields::WITH_SOUNDS_AND_ICONS,
+            (true, true),
+            b"GetCategories(true, true)",
+            b"GetCategory(2, true, true)",
+        ),
+    ];
+    runtime().block_on(async {
+        let mock = Arc::new(MockTransport::new());
+        let client = Client::connect_with_backend(ClientConfig::default(), mock.clone())
+            .await
+            .unwrap();
+        let mut expected_sends = Vec::new();
+        for (fields, requested, tree_bytes, single_bytes) in cases {
+            mock.push_exchange(reply(CommandId::Rc53, tree_response.as_bytes()));
+            let tree = client.categories(fields).await.unwrap();
+            let mut roots = tree.categories();
+            assert_eq!(roots.len(), 1);
+            assert_nested_category_presence(roots.next().unwrap(), requested);
+
+            mock.push_exchange(reply(CommandId::Rc54, CATEGORY.as_bytes()));
+            let category = client.category(ci(2), fields).await.unwrap();
+            assert_nested_category_presence(category.as_view(), requested);
+
+            expected_sends.push((CommandId::Rc53, tree_bytes.to_vec()));
+            expected_sends.push((CommandId::Rc54, single_bytes.to_vec()));
+            let snapshot = mock.snapshot();
+            assert_eq!(snapshot.connect_calls, 1);
+            assert_eq!(snapshot.sent_commands, expected_sends);
+        }
+        client.shutdown().await.unwrap();
+    });
+}
+
+fn assert_nested_category_presence(root: CategoryView<'_>, requested: (bool, bool)) {
+    assert_eq!(root.index(), ci(2));
+    assert_eq!(root.name(), Some(""));
+    assert_eq!(root.icon_text().present(), Some(""));
+    let [sound] = root.sounds().present().unwrap() else {
+        panic!("expected exactly one direct sound");
+    };
+    assert_eq!(sound.index(), si(7));
+    assert_eq!(sound.title(), Some("synthetic clip"));
+    assert_eq!(sound.artist(), Some(""));
+
+    let mut children = root.subcategories();
+    assert_eq!(children.len(), 1);
+    let child = children.next().unwrap();
+    assert_eq!(child.index(), ci(4));
+    assert_eq!(child.name(), None);
+    assert_eq!(child.icon_text().present(), None);
+    assert!(child.sounds().present().is_none());
+
+    let mut grandchildren = child.subcategories();
+    assert_eq!(grandchildren.len(), 1);
+    let leaf = grandchildren.next().unwrap();
+    assert_eq!(leaf.index(), ci(6));
+    assert_eq!(leaf.name(), Some("leaf"));
+    assert_eq!(leaf.icon_text().present(), Some("synthetic icon"));
+    let [sound] = leaf.sounds().present().unwrap() else {
+        panic!("expected exactly one leaf sound");
+    };
+    assert_eq!(sound.index(), si(9));
+    assert_eq!(sound.title(), None);
+    assert_eq!(sound.artist(), None);
+    assert_eq!(leaf.subcategories().len(), 0);
+
+    for view in [root, child, leaf] {
+        assert_eq!(
+            (
+                view.sounds().was_requested(),
+                view.icon_text().was_requested()
+            ),
+            requested
+        );
+    }
 }
 
 fn reply(id: CommandId, frame: &[u8]) -> ExchangeStep {
