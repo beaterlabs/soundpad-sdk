@@ -1,0 +1,224 @@
+#![forbid(unsafe_code)]
+use std::{
+    future::Future,
+    hint::black_box,
+    path::Path,
+    sync::{Arc, Mutex, atomic::{AtomicUsize, Ordering}},
+    task::{Context, Waker},
+    time::{Duration, Instant},
+};
+
+use crate::client::tests::mock_transport::MockTransport;
+use crate::protocol::{
+    command::{Command, CommandId},
+    encode::encode_command,
+    limits::ProtocolLimits,
+    response::{ParsedResponse, parse_response},
+};
+use crate::transport::windows::{engine::TestOwnerHooks, retirement::RetirementCoordinator};
+use crate::{Client, ClientConfig, ExplicitInstallation, InstallationValidation, discover_installations};
+
+use super::fake_server::{TestPipeTransportBackend, spawn_fake_server, wait_handle_baseline, process_handle_count};
+use super::ffi::ServerPipeSpec;
+
+const SAMPLES: usize = 1_000;
+const WARMUP: usize = 32;
+const LANES: usize = 16;
+const WAIT_MS: u32 = 5_000;
+
+fn report(case: &str, bytes: usize, batch: usize, mut samples: Vec<Duration>, whole: Duration) {
+    samples.sort_unstable();
+    let n = samples.len();
+    let p = |percent: usize| samples[(percent * n).div_ceil(100) - 1].as_nanos();
+    println!("M72 {case} bytes={bytes} n={n} batch={batch} p50_ns={} p95_ns={} p99_ns={} rate_per_s={:.3}",
+        p(50), p(95), p(99), (n * batch) as f64 / whole.as_secs_f64());
+}
+
+fn sync_case<T>(
+    name: &str, bytes: usize, n: usize, batch: u32, mut operation: impl FnMut() -> T,
+) {
+    for _ in 0..WARMUP { black_box(operation()); }
+    let mut samples = Vec::with_capacity(n);
+    let whole = Instant::now();
+    for _ in 0..n {
+        let start = Instant::now();
+        for _ in 0..batch { black_box(operation()); }
+        samples.push(start.elapsed() / batch);
+    }
+    report(name, bytes, batch as usize, samples, whole.elapsed());
+}
+
+fn codec() {
+    use std::fmt::Write;
+    let limits = ProtocolLimits::default();
+    let term = "synthetic-media ".repeat(16);
+    let command = Command::Search { term: &term };
+    sync_case("encode_search", term.len(), SAMPLES, 32,
+        || encode_command(black_box(&command), &limits).unwrap());
+    let parse = |case, id, bytes: &[u8], n, batch| {
+        sync_case(case, bytes.len(), n, batch,
+            || parse_response(id, black_box(bytes), &limits).unwrap());
+    };
+    parse("parse_scalar", CommandId::Rc18, b"12345", SAMPLES, 128);
+    parse("parse_text", CommandId::Rc26, &[b'a'; 1024], SAMPLES, 32);
+    let mut xml = String::from("<Soundlist>");
+    for index in 1..=200 {
+        write!(xml, "<Sound index=\"{index}\" title=\"synthetic fixture\"/>").unwrap();
+    }
+    xml.push_str("</Soundlist>");
+    parse("parse_xml", CommandId::Rc23, xml.as_bytes(), SAMPLES, 1);
+    parse("parse_cap_adjacent", CommandId::Rc26,
+        &vec![b'x'; ProtocolLimits::DEFAULT_MAX_RESPONSE_BYTES - 1], 50, 1);
+}
+
+fn discovery() {
+    let path = std::env::var_os("SOUNDPAD_M72_SYNTHETIC_EXE").expect("synthetic fixture");
+    let path = Path::new(&path);
+    assert_eq!(path.file_name().unwrap(), "Soundpad.exe");
+    let input = [ExplicitInstallation::new(path)];
+    let checked = discover_installations(&input).unwrap();
+    assert_eq!(checked.candidates()[0].validation(), InstallationValidation::Validated);
+    assert_eq!(checked.observations().len(), 5);
+    sync_case("discover_explicit", 0, SAMPLES, 1,
+        || discover_installations(black_box(&input)).unwrap());
+}
+
+async fn queued(client: &Client, n: usize) {
+    let mut calls = Vec::with_capacity(n);
+    for _ in 0..n {
+        let mut call = Box::pin(client.ping());
+        assert!(call.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending());
+        calls.push(call);
+    }
+    for call in calls { call.await.unwrap(); }
+}
+
+async fn queue() {
+    let times = Arc::new(Mutex::new(Vec::with_capacity(SAMPLES)));
+    let recorded = times.clone();
+    let mock = MockTransport::new().with_responder(move |id, _| {
+        assert_eq!(id, CommandId::Rc41);
+        recorded.lock().unwrap().push(Instant::now());
+        ParsedResponse::Ack
+    });
+    let client = Client::connect_with_backend(ClientConfig::default(), Arc::new(mock)).await.unwrap();
+    for _ in 0..WARMUP / LANES { queued(&client, LANES).await; }
+    times.lock().unwrap().clear();
+    let mut samples = Vec::with_capacity(SAMPLES);
+    let whole = Instant::now();
+    for i in (0..SAMPLES).step_by(LANES) {
+        let start = Instant::now();
+        queued(&client, (SAMPLES - i).min(LANES)).await;
+        samples.extend(times.lock().unwrap().drain(..).map(|instant| instant - start));
+    }
+    assert_eq!(samples.len(), SAMPLES);
+    report("queue_batch_to_responder", 9, 1, samples, whole.elapsed());
+    client.shutdown().await.unwrap();
+}
+
+async fn ready_pipe() {
+    let idles = process_handle_count().unwrap();
+    let server = spawn_fake_server("m72_ready", ServerPipeSpec::default(), |pipe, cancel, _, _| {
+        assert!(pipe.accept_overlapped(cancel, WAIT_MS).unwrap());
+        for _ in 0..SAMPLES + WARMUP {
+            assert_eq!(pipe.read_single_message(cancel, 4096, WAIT_MS).unwrap().unwrap(), b"IsAlive()");
+            pipe.write_single_message(cancel, b"R-200", WAIT_MS).unwrap();
+        }
+        for _ in 0..SAMPLES + WARMUP {
+            for (command, reply) in [
+                (b"GetRemoteControlVersion()".as_slice(), b"1.1.2".as_slice()),
+                (b"GetVersion()", b"4.0.35"),
+                (b"IsTrial()", b"0"),
+            ] {
+                assert_eq!(pipe.read_single_message(cancel, 4096, WAIT_MS).unwrap().unwrap(), command);
+                pipe.write_single_message(cancel, reply, WAIT_MS).unwrap();
+            }
+        }
+        let _ = cancel.wait_bounded(WAIT_MS);
+    }).unwrap();
+    let coordinator = RetirementCoordinator::new();
+    let writes = Arc::new(AtomicUsize::new(0));
+    let backend = TestPipeTransportBackend::new_with_hooks(
+        server.pipe_name(), coordinator.clone(),
+        TestOwnerHooks { write_call_counter: Some(writes.clone()), ..TestOwnerHooks::default() },
+    );
+    let (client, worker, _) = Client::connect_for_abort_test(ClientConfig::default(), Arc::new(backend)).await.unwrap();
+    for _ in 0..WARMUP { client.ping().await.unwrap(); }
+    let mut samples = Vec::with_capacity(SAMPLES);
+    let whole = Instant::now();
+    for _ in 0..SAMPLES {
+        let start = Instant::now();
+        client.ping().await.unwrap();
+        samples.push(start.elapsed());
+    }
+    report("native_ping", 9, 1, samples, whole.elapsed());
+    for _ in 0..WARMUP { client.refresh_capabilities().await.unwrap(); }
+    let mut samples = Vec::with_capacity(SAMPLES);
+    let whole = Instant::now();
+    for _ in 0..SAMPLES {
+        let start = Instant::now();
+        let evidence = client.refresh_capabilities().await.unwrap();
+        samples.push(start.elapsed());
+        assert!(client.is_current_capability_snapshot(evidence.snapshot()));
+    }
+    report("native_refresh", 46, 1, samples, whole.elapsed());
+    client.shutdown().await.unwrap();
+    worker.await.unwrap();
+    assert_eq!(coordinator.snapshot(), Ok((None, None, false)));
+    assert_eq!(writes.load(Ordering::Acquire), 4 * (SAMPLES + WARMUP));
+    server.stop_and_join();
+    wait_handle_baseline(idles);
+}
+
+async fn recovery() {
+    const RECOVERIES: usize = 100;
+    const TOTAL: usize = WARMUP + RECOVERIES;
+    let server = spawn_fake_server("m72_recovery", ServerPipeSpec::default(), |pipe, cancel, _, _| {
+        assert!(pipe.accept_overlapped(cancel, WAIT_MS).unwrap());
+        for i in 0..TOTAL {
+            let command = format!("DoSearch(\"m72-{i}\")");
+            assert_eq!(pipe.read_single_message(cancel, 4096, WAIT_MS).unwrap().unwrap(), command.as_bytes());
+            pipe.disconnect();
+            assert!(pipe.accept_overlapped(cancel, WAIT_MS).unwrap());
+            assert_eq!(pipe.read_single_message(cancel, 4096, WAIT_MS).unwrap().unwrap(), b"IsAlive()");
+            pipe.write_single_message(cancel, b"R-200", WAIT_MS).unwrap();
+        }
+        let _ = cancel.wait_bounded(WAIT_MS);
+    }).unwrap();
+    let coordinator = RetirementCoordinator::new();
+    let writes = Arc::new(AtomicUsize::new(0));
+    let backend = TestPipeTransportBackend::new_with_hooks(
+        server.pipe_name(), coordinator.clone(),
+        TestOwnerHooks { write_call_counter: Some(writes.clone()), ..TestOwnerHooks::default() },
+    );
+    let (client, worker, _) = Client::connect_for_abort_test(ClientConfig::default(), Arc::new(backend)).await.unwrap();
+    let mut samples = Vec::with_capacity(RECOVERIES);
+    for i in 0..TOTAL {
+        let error = client.search(&format!("m72-{i}")).await.unwrap_err();
+        assert!(error.may_have_executed());
+        let start = Instant::now();
+        client.ping().await.unwrap();
+        let elapsed = start.elapsed();
+        if i >= WARMUP { samples.push(elapsed); }
+    }
+    let measured = samples.iter().sum();
+    report("native_lazy_recovery", 9, 1, samples, measured);
+    client.shutdown().await.unwrap();
+    worker.await.unwrap();
+    assert_eq!(coordinator.snapshot(), Ok((None, None, false)));
+    assert_eq!(writes.load(Ordering::Acquire), 2 * TOTAL);
+    server.stop_and_join();
+}
+
+#[test]
+#[ignore = "isolated synthetic comparison"]
+fn m72_benchmark_samples() {
+    codec();
+    discovery();
+    tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap()
+        .block_on(async {
+            queue().await;
+            ready_pipe().await;
+            recovery().await;
+        });
+}

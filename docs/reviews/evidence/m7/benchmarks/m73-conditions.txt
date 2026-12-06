@@ -1,0 +1,6 @@
+host=Microsoft Windows NT 10.0.26200.0
+processor=Intel64 Family 6 Model 151 Stepping 2, GenuineIntel
+logical_processors_before_affinity=12
+fixed_affinity=0xF
+fixture_sha256=9A898AA76D22F67C9C14B20D407E3C97A68CDB57E3C2AA58279F30055DE15CBD
+preregistration_sha256=FD071502C61D046C94E174F5AE9807952742F3DDEC853981FC760131D5C47A53

@@ -1,0 +1,319 @@
+diff --git a/src/client/tests/m7_workload.rs b/src/client/tests/m7_workload.rs
+index 0a984ef..5d5ff1b 100644
+--- a/src/client/tests/m7_workload.rs
++++ b/src/client/tests/m7_workload.rs
+@@ -50,7 +50,8 @@ fn assert_empty(client: &Client) {
+     assert!(!state.active_in_flight);
+ }
+␠
+-pub(crate) async fn run_mix(client: &Client, schedule: (usize, usize)) {
++pub(crate) async fn run_mix(client: &Client, schedule: (usize, usize)) -> Vec<Vec<u8>> {
++    let mut admissions = Vec::with_capacity(OPERATIONS);
+     let clients: Vec<_> = (0..CLONES).map(|_| client.clone()).collect();
+     let mut titles = 0;
+     let mut peak = (0, 0);
+@@ -103,6 +104,12 @@ pub(crate) async fn run_mix(client: &Client, schedule: (usize, usize)) {
+                     .poll(&mut Context::from_waker(Waker::noop()))
+                     .is_pending()
+             );
++            admissions.push(match id % 20 {
++                0..=11 => b"GetTitleText()".to_vec(),
++                12..=15 => format!("GetSoundlist({0},{0})", id + 1).into_bytes(),
++                16..=18 => format!("DoSearch(\"m7-{id}\")").into_bytes(),
++                _ => b"GetRemoteControlVersion()".to_vec(),
++            });
+             tasks.spawn(call);
+         }
+         let state = client.shared_for_test().accounting_snapshot();
+@@ -121,9 +128,22 @@ pub(crate) async fn run_mix(client: &Client, schedule: (usize, usize)) {
+     crate::test_support::watchdog::event(41, peak.1 as u64);
+     client.shutdown().await.unwrap();
+     assert_empty(client);
++    admissions
+ }
+␠
+-pub(crate) fn assert_wire(mut actual: Vec<Vec<u8>>) {
++pub(crate) fn assert_wire(mut actual: Vec<Vec<u8>>, admissions: &[Vec<u8>]) {
++    let first_exchanges: Vec<_> = actual
++        .iter()
++        .filter(|wire| !matches!(wire.as_slice(), b"GetVersion()" | b"IsTrial()"))
++        .cloned()
++        .collect();
++    assert_eq!(admissions.len(), OPERATIONS);
++    assert_eq!(
++        first_exchanges, admissions,
++        "first admitted steps stay ordered across the mixed workload"
++    );
++    // Subsequent refresh exchanges are admitted when their own futures advance.
++    // Preserve the independent exact multiplicity check over all wire messages.
+     let mut expected = Vec::new();
+     for id in 0..OPERATIONS {
+         match id % 20 {
+@@ -169,7 +189,7 @@ fn m7_workload_scripted_mixed_calls() {
+                     Client::connect_for_abort_test(ClientConfig::default(), mock.clone())
+                         .await
+                         .unwrap();
+-                run_mix(&client, schedule).await;
++                let admissions = run_mix(&client, schedule).await;
+                 worker.await.unwrap();
+                 let snap = mock.snapshot();
+                 assert_eq!(snap.connect_calls, 1);
+@@ -181,6 +201,7 @@ fn m7_workload_scripted_mixed_calls() {
+                         .into_iter()
+                         .map(|(_, bytes)| bytes)
+                         .collect(),
++                    &admissions,
+                 );
+             }
+         });
+diff --git a/src/client/tests/win_teardown.rs b/src/client/tests/win_teardown.rs
+index 61cf078..0c34ddd 100644
+--- a/src/client/tests/win_teardown.rs
++++ b/src/client/tests/win_teardown.rs
+@@ -508,12 +508,16 @@ fn l46_caller_drop_at_native_submission_boundary_prevents_write() {
+␠
+ #[test]
+ fn l49_async_connect_timeout_and_cancellation_return_before_native_settlement() {
++    use crate::test_support::m72_l49::{Phase, Pressure, Trace};
++    let _pressure = Pressure::start();
+     // Initial startup timeout: the owner has attached a real fake-pipe session,
+     // but the connector returns at its original deadline while that owner is held.
+     let server = spawn_lifecycle_fake_server("l48_timeout").expect("spawn fake pipe");
+     let coordinator = RetirementCoordinator::new();
+     coordinator.set_test_retirement_delay(Some(Duration::from_millis(250)));
+-    let (hooks, entered_rx, release_tx) = pause_after_startup_hooks();
++    let trace = Trace::new("timeout");
++    let (mut hooks, entered_rx, release_tx) = pause_after_startup_hooks();
++    hooks.startup_trace = Some(trace.clone());
+     let backend = Arc::new(TestPipeTransportBackend::new_with_hooks(
+         server.pipe_name(),
+         Arc::clone(&coordinator),
+@@ -529,15 +533,22 @@ fn l49_async_connect_timeout_and_cancellation_return_before_native_settlement()
+     let connect_cancel = cancel.clone();
+     let connect_deadline = tokio::time::Instant::now() + Duration::from_millis(150);
+     let started = Instant::now();
++    trace.mark(Phase::Scheduled);
++    let connector_trace = trace.clone();
+     let connect = runtime.spawn(async move {
++        connector_trace.mark(Phase::FirstPoll);
+         let config = TransportConfig::default_provisional();
+-        connect_backend
++        let outcome = connect_backend
+             .connect_with_deadline(&config, connect_deadline, &connect_cancel)
+-            .await
++            .await;
++        connector_trace.mark(Phase::ConnectorReturned);
++        connector_trace.record_outcome(&outcome);
++        outcome
+     });
+     entered_rx
+         .recv_timeout(Duration::from_secs(2))
+         .expect("owner reached startup barrier");
++    trace.mark(Phase::StartupBarrierReached);
+     let connect_result = runtime.block_on(connect).expect("connect task completed");
+     let timeout_error = match connect_result {
+         Err(err) => err,
+@@ -555,6 +566,8 @@ fn l49_async_connect_timeout_and_cancellation_return_before_native_settlement()
+         coordinator.snapshot().unwrap(),
+         (None, Some(1), false)
+     ));
++    trace.mark(Phase::RetirementObserved);
++    trace.mark(Phase::BarrierRelease);
+     release_tx.send(()).unwrap();
+     std::thread::sleep(Duration::from_millis(30));
+     assert!(matches!(
+@@ -562,6 +575,7 @@ fn l49_async_connect_timeout_and_cancellation_return_before_native_settlement()
+         (None, Some(1), false)
+     ));
+     wait_native_settlement(&runtime, &coordinator);
++    trace.mark(Phase::Settled);
+     drop(runtime);
+     server.stop_and_join();
+␠
+@@ -569,7 +583,9 @@ fn l49_async_connect_timeout_and_cancellation_return_before_native_settlement()
+     let server = spawn_lifecycle_fake_server("l48_cancel").expect("spawn fake pipe");
+     let coordinator = RetirementCoordinator::new();
+     coordinator.set_test_retirement_delay(Some(Duration::from_millis(250)));
+-    let (hooks, entered_rx, release_tx) = pause_after_startup_hooks();
++    let trace = Trace::new("cancel");
++    let (mut hooks, entered_rx, release_tx) = pause_after_startup_hooks();
++    hooks.startup_trace = Some(trace.clone());
+     let backend = Arc::new(TestPipeTransportBackend::new_with_hooks(
+         server.pipe_name(),
+         Arc::clone(&coordinator),
+@@ -584,16 +600,24 @@ fn l49_async_connect_timeout_and_cancellation_return_before_native_settlement()
+     let connect_backend = Arc::clone(&backend);
+     let connect_cancel = cancel.clone();
+     let connect_deadline = tokio::time::Instant::now() + Duration::from_secs(2);
++    trace.mark(Phase::Scheduled);
++    let connector_trace = trace.clone();
+     let connect = runtime.spawn(async move {
++        connector_trace.mark(Phase::FirstPoll);
+         let config = TransportConfig::default_provisional();
+-        connect_backend
++        let outcome = connect_backend
+             .connect_with_deadline(&config, connect_deadline, &connect_cancel)
+-            .await
++            .await;
++        connector_trace.mark(Phase::ConnectorReturned);
++        connector_trace.record_outcome(&outcome);
++        outcome
+     });
+     entered_rx
+         .recv_timeout(Duration::from_secs(2))
+         .expect("owner reached startup barrier");
++    trace.mark(Phase::StartupBarrierReached);
+     let started = Instant::now();
++    trace.mark(Phase::CancelIssued);
+     cancel.cancel_nonblocking();
+     let connect_result = runtime.block_on(connect).expect("connect task completed");
+     let cancel_error = match connect_result {
+@@ -612,6 +636,8 @@ fn l49_async_connect_timeout_and_cancellation_return_before_native_settlement()
+         coordinator.snapshot().unwrap(),
+         (None, Some(1), false)
+     ));
++    trace.mark(Phase::RetirementObserved);
++    trace.mark(Phase::BarrierRelease);
+     release_tx.send(()).unwrap();
+     std::thread::sleep(Duration::from_millis(30));
+     assert!(matches!(
+@@ -619,6 +645,7 @@ fn l49_async_connect_timeout_and_cancellation_return_before_native_settlement()
+         (None, Some(1), false)
+     ));
+     wait_native_settlement(&runtime, &coordinator);
++    trace.mark(Phase::Settled);
+     drop(runtime);
+     server.stop_and_join();
+ }
+diff --git a/src/test_support/mod.rs b/src/test_support/mod.rs
+index ee09bae..c340ce9 100644
+--- a/src/test_support/mod.rs
++++ b/src/test_support/mod.rs
+@@ -2,3 +2,6 @@
+␠
+ mod benchmark;
+ pub(crate) mod watchdog;
++
++#[cfg(windows)]
++pub(crate) mod m72_l49;
+diff --git a/src/transport/windows/engine.rs b/src/transport/windows/engine.rs
+index cfecd99..3dbfd13 100644
+--- a/src/transport/windows/engine.rs
++++ b/src/transport/windows/engine.rs
+@@ -50,6 +50,7 @@ pub(crate) type TestBoundaryHook = Arc<dyn Fn(&GenerationCancelToken) + Send + S
+ #[cfg(test)]
+ #[derive(Clone, Default)]
+ pub(crate) struct TestOwnerHooks {
++    pub(crate) startup_trace: Option<Arc<crate::test_support::m72_l49::Trace>>,
+     pub(crate) force_fail_handshake: bool,
+     pub(crate) panic_on_write: bool,
+     pub(crate) panic_when_read_pending: bool,
+@@ -652,6 +653,8 @@ impl AsyncPipeConnection {
+         hooks: TestOwnerHooks,
+         on_control: impl FnOnce(ActivePipeControl) -> bool,
+     ) -> Result<Self, TransportError> {
++        #[cfg(test)]
++        let startup_trace = hooks.startup_trace.clone();
+         let config = config.validate()?;
+         let wide_name = WidePipeName::from_str(pipe_name).map_err(|err| {
+             TransportError::InvalidInput(match err {
+@@ -691,6 +694,10 @@ impl AsyncPipeConnection {
+         let reservation = coordinator
+             .reserve_generation_async(connect_deadline, cancel_watch)
+             .await?;
++        #[cfg(test)]
++        if let Some(trace) = &startup_trace {
++            trace.mark(crate::test_support::m72_l49::Phase::Reserved);
++        }
+         let gen_id = reservation.gen_id();
+␠
+         let cancel_token =
+@@ -717,7 +724,15 @@ impl AsyncPipeConnection {
+             });
+         }
+␠
++        #[cfg(test)]
++        if let Some(trace) = &startup_trace {
++            trace.mark(crate::test_support::m72_l49::Phase::ControlPublished);
++        }
+         let owner_cancel = cancel_token.clone();
++        #[cfg(test)]
++        if let Some(trace) = &startup_trace {
++            trace.mark(crate::test_support::m72_l49::Phase::OwnerSpawnRequested);
++        }
+         let spawn_result = std::thread::Builder::new()
+             .name(format!("sp-pipe-owner-{gen_id}"))
+             .spawn(move || {
+@@ -768,6 +783,12 @@ impl AsyncPipeConnection {
+             cancel_watch,
+         )
+         .await;
++        #[cfg(test)]
++        if matches!(&outcome, AwaitOutcome::TimedOut)
++            && let Some(trace) = &startup_trace
++        {
++            trace.mark(crate::test_support::m72_l49::Phase::DeadlineObserved);
++        }
+         // Returning an error drops conn and signals native retirement. The
+         // coordinator keeps the generation fenced while its owner settles.
+         match outcome {
+@@ -1061,6 +1082,10 @@ fn owner_thread_entry(
+     hooks: TestOwnerHooks,
+ ) {
+     // Line 1 of spawned thread: transfer generation settlement ownership strictly to owner!
++    #[cfg(test)]
++    if let Some(trace) = &hooks.startup_trace {
++        trace.mark(crate::test_support::m72_l49::Phase::OwnerEntered);
++    }
+     let ticket = reservation.enter_owner_thread();
+     let mut lifecycle = OwnerLifecycle::new(ticket);
+     // Drop the owner's token before publishing settlement through lifecycle.
+@@ -1081,6 +1106,10 @@ fn owner_thread_entry(
+             }
+         };
+␠
++    #[cfg(test)]
++    if let Some(trace) = &hooks.startup_trace {
++        trace.mark(crate::test_support::m72_l49::Phase::PipeConfigured);
++    }
+     let io_event = match ManualResetEvent::new_unsignaled() {
+         Ok(ev) => ev,
+         Err(gle) => {
+@@ -1154,8 +1183,15 @@ fn owner_thread_entry(
+␠
+     lifecycle.attach_session(session);
+␠
++    #[cfg(test)]
++    if let Some(trace) = &hooks.startup_trace {
++        trace.mark(crate::test_support::m72_l49::Phase::NativeSessionAttached);
++    }
+     #[cfg(test)]
+     if let Some((tx, rx)) = &hooks.on_after_session_attached_before_startup_reply {
++        if let Some(trace) = &hooks.startup_trace {
++            trace.mark(crate::test_support::m72_l49::Phase::StartupBarrierNotification);
++        }
+         let _ = tx.send(());
+         if let Ok(release) = rx.lock() {
+             let _ = release.recv_timeout(Duration::from_secs(5));
+diff --git a/src/transport/windows/tests/m7_workload.rs b/src/transport/windows/tests/m7_workload.rs
+index f3bd8f8..f12e6ab 100644
+--- a/src/transport/windows/tests/m7_workload.rs
++++ b/src/transport/windows/tests/m7_workload.rs
+@@ -75,7 +75,7 @@ fn m7_workload_native_mixed_calls() {
+                     .unwrap();
+             assert!(coordinator.snapshot().unwrap().0.is_some());
+             event(42, u64::from(process_handle_count().unwrap()));
+-            run_mix(&client, schedule).await;
++            let admissions = run_mix(&client, schedule).await;
+             worker.await.unwrap();
+             assert_eq!(coordinator.snapshot(), Ok((None, None, false)));
+             // The fake peer stays alive at both samples.
+@@ -88,7 +88,7 @@ fn m7_workload_native_mixed_calls() {
+             event(45, peak as u64);
+             assert_eq!(settled, baseline);
+             assert_eq!(writes.load(Ordering::Acquire), 1_100);
+-            assert_wire(server.observation().received_messages);
++            assert_wire(server.observation().received_messages, &admissions);
+             server.stop_and_join();
+         }
+     });

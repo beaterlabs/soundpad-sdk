@@ -1,0 +1,240 @@
+{
+  "kind": "merge",
+  "sha": "3b6995f04ce5237527a0c5df933311a09a87a899",
+  "run": 47667154650,
+  "attempt": 1,
+  "url": "https://github.com/beaterlabs/soundpad-rs/actions/runs/47667154650",
+  "results": [
+    {
+      "os": "deps",
+      "job": 146137668110,
+      "checkout": "3b6995f04ce5237527a0c5df933311a09a87a899",
+      "categories": [
+        "advisories",
+        "bans",
+        "licenses",
+        "sources"
+      ]
+    },
+    {
+      "os": "ubuntu",
+      "toolchain": "1.100.1",
+      "job": 146137668273,
+      "checkout": "3b6995f04ce5237527a0c5df933311a09a87a899",
+      "lifecycle": {
+        "pass": 40,
+        "ignored": 0
+      },
+      "all_targets": {
+        "pass": 189,
+        "ignored": 1
+      },
+      "doctests": {
+        "pass": 3,
+        "ignored": 0
+      },
+      "regressions": [
+        "l31",
+        "l48",
+        "l57",
+        "l58",
+        "l59",
+        "l60",
+        "l61",
+        "l62"
+      ],
+      "t17": false,
+      "suites": {
+        "watchdog": 3,
+        "recovery": 2,
+        "limits": 5,
+        "workload": 1,
+        "prolonged": 0
+      }
+    },
+    {
+      "os": "ubuntu",
+      "toolchain": "1.88.0",
+      "job": 146137668273,
+      "checkout": "3b6995f04ce5237527a0c5df933311a09a87a899",
+      "lifecycle": {
+        "pass": 40,
+        "ignored": 0
+      },
+      "all_targets": {
+        "pass": 189,
+        "ignored": 1
+      },
+      "doctests": {
+        "pass": 3,
+        "ignored": 0
+      },
+      "regressions": [
+        "l31",
+        "l48",
+        "l57",
+        "l58",
+        "l59",
+        "l60",
+        "l61",
+        "l62"
+      ],
+      "t17": false,
+      "suites": {
+        "watchdog": 3,
+        "recovery": 2,
+        "limits": 5,
+        "workload": 1,
+        "prolonged": 0
+      }
+    },
+    {
+      "os": "macos",
+      "toolchain": "1.100.1",
+      "job": 146137668349,
+      "checkout": "3b6995f04ce5237527a0c5df933311a09a87a899",
+      "lifecycle": {
+        "pass": 40,
+        "ignored": 0
+      },
+      "all_targets": {
+        "pass": 189,
+        "ignored": 1
+      },
+      "doctests": {
+        "pass": 3,
+        "ignored": 0
+      },
+      "regressions": [
+        "l31",
+        "l48",
+        "l57",
+        "l58",
+        "l59",
+        "l60",
+        "l61",
+        "l62"
+      ],
+      "t17": false,
+      "suites": {
+        "watchdog": 3,
+        "recovery": 2,
+        "limits": 5,
+        "workload": 1,
+        "prolonged": 0
+      }
+    },
+    {
+      "os": "macos",
+      "toolchain": "1.88.0",
+      "job": 146137668349,
+      "checkout": "3b6995f04ce5237527a0c5df933311a09a87a899",
+      "lifecycle": {
+        "pass": 40,
+        "ignored": 0
+      },
+      "all_targets": {
+        "pass": 189,
+        "ignored": 1
+      },
+      "doctests": {
+        "pass": 3,
+        "ignored": 0
+      },
+      "regressions": [
+        "l31",
+        "l48",
+        "l57",
+        "l58",
+        "l59",
+        "l60",
+        "l61",
+        "l62"
+      ],
+      "t17": false,
+      "suites": {
+        "watchdog": 3,
+        "recovery": 2,
+        "limits": 5,
+        "workload": 1,
+        "prolonged": 0
+      }
+    },
+    {
+      "os": "windows",
+      "toolchain": "1.100.1",
+      "job": 146137668470,
+      "checkout": "3b6995f04ce5237527a0c5df933311a09a87a899",
+      "lifecycle": {
+        "pass": 55,
+        "ignored": 1
+      },
+      "all_targets": {
+        "pass": 242,
+        "ignored": 5
+      },
+      "doctests": {
+        "pass": 3,
+        "ignored": 0
+      },
+      "regressions": [
+        "l31",
+        "l48",
+        "l57",
+        "l58",
+        "l59",
+        "l60",
+        "l61",
+        "l62",
+        "l49",
+        "l63"
+      ],
+      "t17": true,
+      "suites": {
+        "watchdog": 3,
+        "recovery": 4,
+        "limits": 5,
+        "workload": 2,
+        "prolonged": 3
+      }
+    },
+    {
+      "os": "windows",
+      "toolchain": "1.88.0",
+      "job": 146137668470,
+      "checkout": "3b6995f04ce5237527a0c5df933311a09a87a899",
+      "lifecycle": {
+        "pass": 55,
+        "ignored": 1
+      },
+      "all_targets": {
+        "pass": 242,
+        "ignored": 5
+      },
+      "doctests": {
+        "pass": 3,
+        "ignored": 0
+      },
+      "regressions": [
+        "l31",
+        "l48",
+        "l57",
+        "l58",
+        "l59",
+        "l60",
+        "l61",
+        "l62",
+        "l49",
+        "l63"
+      ],
+      "t17": true,
+      "suites": {
+        "watchdog": 3,
+        "recovery": 4,
+        "limits": 5,
+        "workload": 2,
+        "prolonged": 3
+      }
+    }
+  ]
+}

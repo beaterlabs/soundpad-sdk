@@ -1,0 +1,95 @@
+import csv
+from collections import Counter, defaultdict
+from pathlib import Path
+from statistics import median
+import sys
+
+root = Path(sys.argv[1])
+cases = ("native_ping", "parse_xml")
+metrics = ("p50_ns", "p95_ns", "p99_ns")
+heads = ("M6", "M7")
+rows = list(csv.DictReader((root / "measurements.csv").open(encoding="utf-8-sig")))
+if len(rows) != 640:
+    raise SystemExit(f"Incomplete measurement series: {len(rows)} of 640 expected rows")
+primary = [row for row in rows if row["case"] in cases]
+counts = Counter((row["block"],row["position"],row["case"]) for row in rows)
+if len(counts) != 640 or set(counts.values()) != {1}:
+    raise SystemExit("Missing or duplicate fixed-sample records")
+plan = list(csv.DictReader((root / "execution-plan.csv").open(encoding="utf-8-sig")))
+index = {(row["block"], row["position"]): row for row in plan}
+labels = ("pair", "label", "binary", "order")
+if len(index) != 64 or any(any(r[k] != index[(r["block"],r["position"])][k] for k in labels) for r in rows):
+    raise SystemExit("Execution ledger disagrees with preregistered plan")
+
+def interval(values):
+    values = sorted(values)
+    assert len(values) == 16
+    return values[3], values[12]
+
+def arithmetic(values):
+    return f'{median(values):+.1f}% ({min(values):+.1f}% to {max(values):+.1f}%)'
+
+def summary(values, div=1.0):
+    return f'{median(values)/div:.3f} [{min(values)/div:.3f}, {max(values)/div:.3f}]'
+
+def f_interval(bounds):
+    return f'{bounds[0]:+.1f}% to {bounds[1]:+.1f}%'
+
+pairs_output = []
+with (root/"analysis.md").open("w",encoding="utf-8") as out:
+    print("# M7.3 matched release benchmarks, Rust 1.100.1",file=out)
+    print("\nAll 64 exact test invocations are represented. Each case has 16 independent executable invocations on each treatment side and 16 same-binary pairs split evenly across M6 and M7. Brackets in the absolute tables give min and max per-run percentiles. The sign interval uses the fourth and thirteenth ordered effects (97.9% nominal coverage under independent continuous pairs). Temporal dependence or uncontrolled host work limits that interpretation.\n",file=out)
+    for case in cases:
+        group = [row for row in primary if row["case"] == case]
+        treatment = [row for row in group if row["pair"] == "treatment"]
+        control = [row for row in group if row["pair"] == "control"]
+        assert len(treatment) == len(control) == 32
+        totals = {}
+        for label in heads:
+            totals[label] = {key:[float(r[key]) for r in treatment if r["label"] == label] for key in (*metrics,"rate_per_s")}
+            assert all(len(x) == 16 for x in totals[label].values())
+        print(f"## {case}\n\n| Build | p50 µs | p95 µs | p99 µs | Operations/sec |\n|---|---:|---:|---:|---:|",file=out)
+        for label in heads:
+            s = totals[label]
+            print(f"| {label} | {summary(s['p50_ns'],1000)} | {summary(s['p95_ns'],1000)} | {summary(s['p99_ns'],1000)} | {summary(s['rate_per_s'])} |",file=out)
+        def pairs(rs, mode):
+            result = {}
+            for block in range(1,17):
+                a,b = sorted([r for r in rs if int(r["block"]) == block], key=lambda r:r["label"])
+                assert (a["label"],b["label"]) == heads and a["order"] == b["order"]
+                assert (a["binary"] == b["binary"]) == (mode == "control")
+                result[block] = {key:100*(float(b[key])/float(a[key])-1) for key in (*metrics,"rate_per_s")}
+                pairs_output.append({"case":case,"mode":mode,"block":block,"order":a["order"],"base_binary":a["binary"],"candidate_binary":b["binary"],**result[block]})
+            return result
+        tr, co = pairs(treatment,"treatment"), pairs(control,"control")
+        paired = [x["p95_ns"] for x in tr.values()]
+        same = [x["p95_ns"] for x in co.values()]
+        ti,ci = interval(paired),interval(same)
+        strata = {
+            order:[tr[int(r["block"])]["p95_ns"] for r in treatment if r["label"] == "M6" and r["order"] == order]
+            for order in ("M6-then-M7","M7-then-M6")
+        }
+        same_by_binary = {
+            binary:[co[int(r["block"])]["p95_ns"] for r in control if r["label"] == "M6" and r["binary"] == binary] for binary in heads
+        }
+        assert all(len(xs) == 8 for xs in (*strata.values(),*same_by_binary.values()))
+        overall = 100*(median(totals["M7"]["p95_ns"])/median(totals["M6"]["p95_ns"])-1)
+        if ti[0] > 15 and overall > 15 and all(median(xs) > 15 for xs in strata.values()) and max(median(same),*(median(x) for x in same_by_binary.values())) < 15:
+            disposition = "Confirmed regression at the review threshold"
+        elif -15 <= ti[0] <= ti[1] <= 15 and overall < 15 and all(median(xs) < 15 for xs in strata.values()) and max(ti[0],ci[0]) <= min(ti[1],ci[1]):
+            disposition = "Measurement variability for the prior threshold crossing"
+        else:
+            disposition = "Inconclusive evidence"
+        print(f"\nMedian-run p95 change {overall:+.1f}%. Median paired p95 change {arithmetic(paired)}. Sign interval {f_interval(ti)}.\n",file=out)
+        print("| Paired metric | Treatment median (range) | Same-binary control median (range) |\n|---|---:|---:|",file=out)
+        for name,key in (("p50","p50_ns"),("p95","p95_ns"),("p99","p99_ns"),("Operations/sec","rate_per_s")):
+            print(f"| {name} | {arithmetic([v[key] for v in tr.values()])} | {arithmetic([v[key] for v in co.values()])} |",file=out)
+        print("\n| Stratum | Paired p95 median (range) |\n|---|---:|",file=out)
+        for label,values in (*strata.items(),*((f"{k} same binary",v) for k,v in same_by_binary.items())):
+            print(f"| {label} | {arithmetic(values)} |",file=out)
+        print(f"\nSame-binary pooled control sign interval {f_interval(ci)}. **{disposition}.**\n",file=out)
+
+with (root/"paired-effects.csv").open("w",encoding="utf-8",newline="") as stream:
+    writer = csv.DictWriter(stream,fieldnames=list(pairs_output[0]))
+    writer.writeheader()
+    writer.writerows(pairs_output)

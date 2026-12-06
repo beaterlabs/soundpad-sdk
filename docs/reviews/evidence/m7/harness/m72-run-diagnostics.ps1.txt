@@ -1,0 +1,59 @@
+param([ValidateSet('build','focused','pressure','fifo')][string]$Phase)
+$ErrorActionPreference='Stop'
+$tree='<worktree-root>\m72-l49-diagnostics\soundpad-rs'
+$evidence='<repository-root>\target\m72-evidence'
+$selector='client::tests::win_lifecycle::l49_async_connect_timeout_and_cancellation_return_before_native_settlement'
+$tools=@('1.100.1','1.88.0')
+if ($Phase -eq 'build') {
+    $bins=@{}
+    Push-Location $tree
+    try {
+        foreach ($tc in $tools) {
+            $env:CARGO_TARGET_DIR=Join-Path $evidence "diagnostic-$tc"
+            $env:RUSTFLAGS='-D warnings'
+            $json=& cargo "+$tc" test --locked --offline --lib --no-run --message-format=json
+            if ($LASTEXITCODE) { throw "Diagnostic test build failed ($tc)" }
+            $test=@($json | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object {
+               $_.reason -eq 'compiler-artifact' -and $_.target.name -eq 'soundpad_sdk' -and $_.profile.test -and $_.executable
+            })
+            if ($test.Count -ne 1) { throw "Ambiguous diagnostic test binary ($tc)" }
+            $bins[$tc]=$test[0].executable
+            $bins | ConvertTo-Json | Set-Content "$evidence/l49-binaries.json"
+        }
+    } finally { Pop-Location }
+    exit
+}
+$bins=Get-Content "$evidence/l49-binaries.json" -Raw | ConvertFrom-Json -AsHashtable
+$env:SOUNDPAD_M72_PRESSURE_WORKERS=if ($Phase -eq 'pressure') { '10' } else { '0' }
+$count=switch($Phase) { focused {100}; pressure {12}; fifo {1} }
+$dest=Join-Path $evidence "l49-$Phase"
+if (Test-Path -LiteralPath $dest) { throw 'Refusing to replace existing diagnostic evidence' }
+New-Item -ItemType Directory -Path $dest | Out-Null
+foreach ($tc in $tools) {
+    $passed=0
+    $failures=0
+    for ($i=1;$i -le $count;$i++) {
+        $out=Join-Path $dest "$tc-$i.log"
+        $err=Join-Path $dest "$tc-$i.stderr"
+        $argsList=if ($Phase -eq 'fifo') { @('m7_workload','--nocapture') } else { @('--exact',$selector,'--nocapture','--test-threads=1') }
+        $expected=if ($Phase -eq 'fifo') {2} else {1}
+        $child=Start-Process -FilePath $bins[$tc] -ArgumentList $argsList -WindowStyle Hidden -RedirectStandardOutput $out -RedirectStandardError $err -PassThru
+        try {
+            if (-not $child.WaitForExit(12000)) {
+                Stop-Process -Id $child.Id
+                if (-not $child.WaitForExit(5000)) { throw "Could not reap child: $tc $i" }
+                $failures+=1
+                Write-Output "$Phase $tc repetition $i timed out; reaped"
+                if ($Phase -ne 'pressure') { break }
+            } elseif ($child.ExitCode -ne 0 -or -not (Select-String -Path $out -Pattern "^test result: ok\. $expected passed;")) {
+                $failures+=1
+                Write-Output "$Phase $tc repetition $i failed"
+                Get-Content $out,$err
+                if ($Phase -ne 'pressure') { break }
+            } else {
+                $passed+=1
+            }
+        } finally { $child.Dispose() }
+    }
+    "$Phase $tc passed=$passed failed=$failures planned=$count" | Tee-Object -FilePath "$dest/results.txt" -Append
+}

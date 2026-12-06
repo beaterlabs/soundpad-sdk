@@ -1,0 +1,26 @@
+import re
+import sys
+from pathlib import Path
+from statistics import median
+root=Path(sys.argv[1])
+phases=['scheduled','first poll','reserved','control published','spawn requested','owner entered','pipe configured','session attached','barrier send attempted','barrier received','deadline observed','explicit cancel issued','connector returned','retirement observed','barrier release','settled']
+with (root/'l49-phase-summary.md').open('w',encoding='utf-8') as out:
+    print('| Run | Rust | Arm | Outcome | Phase | Seen | Median ms | Max ms |',file=out)
+    print('|---|---|---|---|---|---:|---:|---:|',file=out)
+    print('Elapsed from schedule in each arm. Outcome 2 is connect deadline / NotSent; 3 is connect cancelled / NotSent. Blank phases were unobserved. The cancellation clock appears only for the explicit-cancellation arm.',file=out)
+    for mode in ['focused','pressure']:
+        for tc in ['1.100.1','1.88.0']:
+            rows={}
+            under_load=[]
+            for path in (root/f'l49-{mode}').glob(f'{tc}-*.log'):
+                raw=path.read_text(encoding='utf-8-sig')
+                under_load.extend(map(int,re.findall(r'M72 pressure_batches=([0-9]+)',raw)))
+                for case, outcome, field in re.findall(r'M72 L49 case=(\w+) outcome=(\d+) phases_us=\[([^\]]*)\]',raw):
+                    vals=[int(re.search(r'\d+',piece)[0]) if piece.startswith('Some(') else None for piece in field.split(', ')]
+                    assert len(vals)==16
+                    rows.setdefault((case,outcome),[]).append(vals)
+            for (case,outcome), values in sorted(rows.items()):
+                for i,name in enumerate(phases):
+                    seen=[(v[i]-v[0])/1000 for v in values if v[i] is not None and v[0] is not None]
+                    if seen: print(f'| {mode} | {tc} | {case} | {outcome} | {name} | {len(seen)} | {median(seen):.3f} | {max(seen):.3f} |',file=out)
+            if under_load: print(f'\n{mode} {tc} CPU batch counter: {min(under_load)}–{max(under_load)}.\n',file=out)

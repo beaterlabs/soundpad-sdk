@@ -1,0 +1,9 @@
+diff --git a/src/transport/windows/tests/mod.rs b/src/transport/windows/tests/mod.rs
+index 27d50d0..fd61234 100644
+--- a/src/transport/windows/tests/mod.rs
++++ b/src/transport/windows/tests/mod.rs
+@@ -12,3 +12,4 @@ mod m7_workload;
+ mod pipe_exchange;
+ mod policy_audit;
+ mod probes;
++mod m72_bench;

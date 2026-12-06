@@ -1,0 +1,86 @@
+job 146114531649
+checkout b8160380e58ab7cf4dd50d941a8d1ef1ed50170d
+Install pinned Rust toolchains | rustc 1.100.1 (20ddd0171 2026-11-25)
+Install pinned Rust toolchains | rustc 1.88.0 (6b00bc388 2025-06-23)
+Test and build documentation | test client::tests::lifecycle::l31_single_request_slot_arbitration_and_strict_success_deadline ... ok
+Test and build documentation | test client::tests::lifecycle_epoch::l57_invalidating_error_publication_fences_fresh_admission_and_retirement ... ok
+Test and build documentation | test client::tests::lifecycle::l48_worker_abort_during_lazy_reconnect_settles_trigger_once_not_sent ... ok
+Test and build documentation | test client::tests::lifecycle_epoch::l58_late_parsed_response_advances_epoch_at_publication ... ok
+Test and build documentation | test client::tests::lifecycle_epoch::l60_shutdown_during_error_delivery_drains_new_admission_without_reconnect ... ok
+Test and build documentation | test client::tests::lifecycle_epoch::l59_exchange_and_reconnect_poison_fence_admission_before_publication ... ok
+Test and build documentation | test client::tests::lifecycle_epoch::l61_worker_panic_during_error_publication_settles_both_epochs ... ok
+Test and build documentation | test client::tests::lifecycle_epoch::l62_complete_frame_error_preserves_epoch_at_publication ... ok
+Test and build documentation | test client::tests::win_lifecycle::l49_async_connect_timeout_and_cancellation_return_before_native_settlement ... ok
+Test and build documentation | test transport::windows::tests::m5_api::l63_native_lifecycle_reply_wake_admits_new_epoch_before_reconnect ... ok
+Test and build documentation | test result: ok. 55 passed; 0 failed; 1 ignored; 0 measured; 191 filtered out; finished in 1.39s
+Test and build documentation | test client::tests::capabilities::m7_recovery_overlapping_refreshes_never_follow_replacement ... ok
+Test and build documentation | test client::tests::lifecycle::l31_single_request_slot_arbitration_and_strict_success_deadline ... ok
+Test and build documentation | test client::tests::lifecycle::l48_worker_abort_during_lazy_reconnect_settles_trigger_once_not_sent ... ok
+Test and build documentation | test client::tests::lifecycle_epoch::l58_late_parsed_response_advances_epoch_at_publication ... ok
+Test and build documentation | test client::tests::lifecycle_epoch::l57_invalidating_error_publication_fences_fresh_admission_and_retirement ... ok
+Test and build documentation | test client::tests::lifecycle_epoch::l60_shutdown_during_error_delivery_drains_new_admission_without_reconnect ... ok
+Test and build documentation | test client::tests::lifecycle_epoch::l59_exchange_and_reconnect_poison_fence_admission_before_publication ... ok
+Test and build documentation | test client::tests::lifecycle_epoch::l61_worker_panic_during_error_publication_settles_both_epochs ... ok
+Test and build documentation | test client::tests::lifecycle_epoch::l62_complete_frame_error_preserves_epoch_at_publication ... ok
+Test and build documentation | test client::tests::m7_recovery::m7_recovery_scripted_one_hundred_cycles ... ok
+Test and build documentation | test client::tests::m7_workload::m7_workload_scripted_mixed_calls ... ok
+Test and build documentation | test client::tests::win_lifecycle::l49_async_connect_timeout_and_cancellation_return_before_native_settlement ... ok
+Test and build documentation | test discovery::tests::m7_limits_quoted_path_round_trip_and_rejected_suffix ... ok
+Test and build documentation | test discovery::tests::m7_limits_registration_terminator_and_utf16 ... ok
+Test and build documentation | test protocol::tests::properties::m7_limits_invalid_utf8_and_appended_frame_remain_errors ... ok
+Test and build documentation | test protocol::tests::properties::m7_limits_utf8_wire_budget_is_in_bytes ... ok
+Test and build documentation | test protocol::tests::properties::m7_limits_xml_duplicate_attributes_never_succeed ... ok
+Test and build documentation | test test_support::watchdog::m7_watchdog_child_behaviors ... ok
+Test and build documentation | test test_support::watchdog::m7_watchdog_never_accepts_a_late_observation ... ok
+Test and build documentation | test transport::windows::tests::m5_api::l63_native_lifecycle_reply_wake_admits_new_epoch_before_reconnect ... ok
+Test and build documentation | test transport::windows::tests::m7_prolonged::m7_prolonged_native_cleanup_both_sides_of_deadline ... ok
+Test and build documentation | test transport::windows::tests::m7_prolonged::m7_prolonged_owner_outlives_both_runtime_flavors ... ok
+Test and build documentation | test transport::windows::tests::m7_prolonged::m7_prolonged_t17_idle_control ... ok
+Test and build documentation | test test_support::watchdog::m7_watchdog_checks_exact_selection_output_exit_and_reap ... ok
+Test and build documentation | test transport::windows::tests::m7_recovery::m7_recovery_native_reuses_one_client_through_one_hundred_generations ... ok
+Test and build documentation | test transport::windows::tests::m7_workload::m7_workload_native_mixed_calls ... ok
+Test and build documentation | test transport::windows::tests::pipe_exchange::t17_isolated_subprocess_handle_count_churn_returns_to_baseline ... ok
+Test and build documentation | test transport::windows::tests::m7_recovery::m7_recovery_native_one_hundred_cycles ... ok
+Test and build documentation | test result: ok. 242 passed; 0 failed; 5 ignored; 0 measured; 0 filtered out; finished in 9.30s
+Test and build documentation | test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+Verify Rust 1.88.0 MSRV | test client::tests::lifecycle::l31_single_request_slot_arbitration_and_strict_success_deadline ... ok
+Verify Rust 1.88.0 MSRV | test client::tests::lifecycle_epoch::l57_invalidating_error_publication_fences_fresh_admission_and_retirement ... ok
+Verify Rust 1.88.0 MSRV | test client::tests::lifecycle_epoch::l58_late_parsed_response_advances_epoch_at_publication ... ok
+Verify Rust 1.88.0 MSRV | test client::tests::lifecycle_epoch::l59_exchange_and_reconnect_poison_fence_admission_before_publication ... ok
+Verify Rust 1.88.0 MSRV | test client::tests::lifecycle_epoch::l60_shutdown_during_error_delivery_drains_new_admission_without_reconnect ... ok
+Verify Rust 1.88.0 MSRV | test client::tests::lifecycle_epoch::l61_worker_panic_during_error_publication_settles_both_epochs ... ok
+Verify Rust 1.88.0 MSRV | test client::tests::lifecycle_epoch::l62_complete_frame_error_preserves_epoch_at_publication ... ok
+Verify Rust 1.88.0 MSRV | test client::tests::lifecycle::l48_worker_abort_during_lazy_reconnect_settles_trigger_once_not_sent ... ok
+Verify Rust 1.88.0 MSRV | test client::tests::win_lifecycle::l49_async_connect_timeout_and_cancellation_return_before_native_settlement ... ok
+Verify Rust 1.88.0 MSRV | test transport::windows::tests::m5_api::l63_native_lifecycle_reply_wake_admits_new_epoch_before_reconnect ... ok
+Verify Rust 1.88.0 MSRV | test result: ok. 55 passed; 0 failed; 1 ignored; 0 measured; 191 filtered out; finished in 1.39s
+Verify Rust 1.88.0 MSRV | test client::tests::capabilities::m7_recovery_overlapping_refreshes_never_follow_replacement ... ok
+Verify Rust 1.88.0 MSRV | test client::tests::lifecycle::l31_single_request_slot_arbitration_and_strict_success_deadline ... ok
+Verify Rust 1.88.0 MSRV | test client::tests::lifecycle_epoch::l57_invalidating_error_publication_fences_fresh_admission_and_retirement ... ok
+Verify Rust 1.88.0 MSRV | test client::tests::lifecycle_epoch::l58_late_parsed_response_advances_epoch_at_publication ... ok
+Verify Rust 1.88.0 MSRV | test client::tests::lifecycle_epoch::l59_exchange_and_reconnect_poison_fence_admission_before_publication ... ok
+Verify Rust 1.88.0 MSRV | test client::tests::lifecycle_epoch::l60_shutdown_during_error_delivery_drains_new_admission_without_reconnect ... ok
+Verify Rust 1.88.0 MSRV | test client::tests::lifecycle_epoch::l61_worker_panic_during_error_publication_settles_both_epochs ... ok
+Verify Rust 1.88.0 MSRV | test client::tests::lifecycle_epoch::l62_complete_frame_error_preserves_epoch_at_publication ... ok
+Verify Rust 1.88.0 MSRV | test client::tests::lifecycle::l48_worker_abort_during_lazy_reconnect_settles_trigger_once_not_sent ... ok
+Verify Rust 1.88.0 MSRV | test client::tests::m7_recovery::m7_recovery_scripted_one_hundred_cycles ... ok
+Verify Rust 1.88.0 MSRV | test client::tests::m7_workload::m7_workload_scripted_mixed_calls ... ok
+Verify Rust 1.88.0 MSRV | test client::tests::win_lifecycle::l49_async_connect_timeout_and_cancellation_return_before_native_settlement ... ok
+Verify Rust 1.88.0 MSRV | test discovery::tests::m7_limits_quoted_path_round_trip_and_rejected_suffix ... ok
+Verify Rust 1.88.0 MSRV | test discovery::tests::m7_limits_registration_terminator_and_utf16 ... ok
+Verify Rust 1.88.0 MSRV | test protocol::tests::properties::m7_limits_invalid_utf8_and_appended_frame_remain_errors ... ok
+Verify Rust 1.88.0 MSRV | test protocol::tests::properties::m7_limits_utf8_wire_budget_is_in_bytes ... ok
+Verify Rust 1.88.0 MSRV | test protocol::tests::properties::m7_limits_xml_duplicate_attributes_never_succeed ... ok
+Verify Rust 1.88.0 MSRV | test test_support::watchdog::m7_watchdog_child_behaviors ... ok
+Verify Rust 1.88.0 MSRV | test test_support::watchdog::m7_watchdog_never_accepts_a_late_observation ... ok
+Verify Rust 1.88.0 MSRV | test transport::windows::tests::m5_api::l63_native_lifecycle_reply_wake_admits_new_epoch_before_reconnect ... ok
+Verify Rust 1.88.0 MSRV | test transport::windows::tests::m7_prolonged::m7_prolonged_native_cleanup_both_sides_of_deadline ... ok
+Verify Rust 1.88.0 MSRV | test transport::windows::tests::m7_prolonged::m7_prolonged_owner_outlives_both_runtime_flavors ... ok
+Verify Rust 1.88.0 MSRV | test transport::windows::tests::m7_prolonged::m7_prolonged_t17_idle_control ... ok
+Verify Rust 1.88.0 MSRV | test test_support::watchdog::m7_watchdog_checks_exact_selection_output_exit_and_reap ... ok
+Verify Rust 1.88.0 MSRV | test transport::windows::tests::m7_recovery::m7_recovery_native_reuses_one_client_through_one_hundred_generations ... ok
+Verify Rust 1.88.0 MSRV | test transport::windows::tests::m7_workload::m7_workload_native_mixed_calls ... ok
+Verify Rust 1.88.0 MSRV | test transport::windows::tests::m7_recovery::m7_recovery_native_one_hundred_cycles ... ok
+Verify Rust 1.88.0 MSRV | test transport::windows::tests::pipe_exchange::t17_isolated_subprocess_handle_count_churn_returns_to_baseline ... ok
+Verify Rust 1.88.0 MSRV | test result: ok. 242 passed; 0 failed; 5 ignored; 0 measured; 0 filtered out; finished in 10.14s
+Verify Rust 1.88.0 MSRV | test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s

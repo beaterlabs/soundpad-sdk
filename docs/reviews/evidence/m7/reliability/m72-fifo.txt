@@ -1,0 +1,9 @@
+1.100.1
+test client::tests::m7_workload::m7_workload_scripted_mixed_calls ... ok
+test transport::windows::tests::m7_workload::m7_workload_native_mixed_calls ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 245 filtered out; finished in 0.26s
+
+1.88.0
+test client::tests::m7_workload::m7_workload_scripted_mixed_calls ... ok
+test transport::windows::tests::m7_workload::m7_workload_native_mixed_calls ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 245 filtered out; finished in 0.26s

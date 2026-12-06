@@ -1,0 +1,163 @@
+param([Parameter(Mandatory)][ValidateSet('build','measure')][string]$Phase)
+$ErrorActionPreference='Stop'
+$repo='<repository-root>'
+$evidence=Join-Path $repo 'target/m73-evidence'
+$prior=Join-Path $repo 'target/m72-evidence'
+$roots=@{
+    M6='<worktree-root>\m72-m6-comparison\soundpad-rs'
+    M7='<worktree-root>\m72-m7-comparison\soundpad-rs'
+}
+$heads=@{M6='972a7bcf206d83946f70ec9fc44ada795b490374';M7='601968306c76b84289a7e843d35b76142b597b4b'}
+$selector='transport::windows::tests::m72_bench::m72_benchmark_samples'
+$expected=@{
+  encode_search=1000; parse_scalar=1000; parse_text=1000; parse_xml=1000; parse_cap_adjacent=50
+  discover_explicit=1000; queue_batch_to_responder=1000; native_ping=1000; native_refresh=1000; native_lazy_recovery=100
+}
+$protocolDigest=(Get-FileHash "$evidence/protocol.md").Hash
+if ($protocolDigest -ne (Get-Content "$evidence/protocol.sha256" -Raw).Trim()) { throw 'Protocol hash mismatch' }
+
+if ($Phase -eq 'build') {
+    $common=@(
+        'src/transport/windows/tests/m72_bench.rs',
+        'src/transport/windows/tests/fake_server.rs',
+        'src/client/tests/mock_transport.rs',
+        'src/test_support/watchdog.rs',
+        'Cargo.lock'
+    )
+    $hashes=@{}
+    $utf8=[Text.Encoding]::UTF8
+    foreach($relative in $common) {
+        $a=[IO.File]::ReadAllText((Join-Path $roots.M6 $relative)).Replace("`r`n","`n")
+        $b=[IO.File]::ReadAllText((Join-Path $roots.M7 $relative)).Replace("`r`n","`n")
+        if ($a -cne $b) { throw "Shared harness file differs: $relative" }
+        $hashes[$relative]=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($utf8.GetBytes($a)))
+    }
+    $hashes | ConvertTo-Json | Set-Content "$evidence/harness-source-hashes.json"
+    $priorFiles=Get-ChildItem -LiteralPath $prior -File | Where-Object {
+        $_.Name -match '^(bench-\d|bench-preflight|paired-benchmark|reversed-benchmark|same-binary-benchmark)'
+    }
+    $priorFiles | ForEach-Object { Get-FileHash -LiteralPath $_.FullName } | Select-Object Path,Hash | Export-Csv "$evidence/previous-series-hashes.csv"
+
+    $bins=@{}
+    foreach($side in @('M6','M7')) {
+        $head=git -C $roots[$side] rev-parse HEAD
+        if ($LASTEXITCODE -or $head -ne $heads[$side]) { throw "Detached revision mismatch: $side" }
+        git -C $roots[$side] status --porcelain -uall | Set-Content "$evidence/overlay-$side.txt"
+        if ($LASTEXITCODE) { throw "Failed to inventory $side" }
+        $env:CARGO_TARGET_DIR=Join-Path $evidence "build-$side"
+        Push-Location $roots[$side]
+        try {
+            & rustc +1.100.1 -Vv | Set-Content "$evidence/compiler-$side.txt"
+            $json=& cargo +1.100.1 test --locked --offline --release --lib --no-run --message-format=json
+            if ($LASTEXITCODE) { throw "Build failed: $side" }
+            $test=@($json | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object {
+                $_.reason -eq 'compiler-artifact' -and $_.target.name -eq 'soundpad_sdk' -and $_.profile.test -and $_.executable
+            })
+            if ($test.Count -ne 1) { throw "Could not identify the release test binary: $side" }
+            $bins[$side]=@{ Path=$test[0].executable; Hash=(Get-FileHash -LiteralPath $test[0].executable).Hash; Revision=$head }
+        } finally { Pop-Location }
+    }
+    $bins | ConvertTo-Json | Set-Content "$evidence/binaries.json"
+    exit 0
+}
+
+if (Test-Path -LiteralPath "$evidence/runs") { throw 'The M7.3 campaign already started. Preserve its evidence.' }
+$bins=Get-Content "$evidence/binaries.json" -Raw | ConvertFrom-Json -AsHashtable
+foreach($side in @('M6','M7')) {
+    if($bins[$side].Revision -ne $heads[$side] -or (Get-FileHash -LiteralPath $bins[$side].Path).Hash -ne $bins[$side].Hash) {
+        throw "Comparable binary provenance differs: $side"
+    }
+}
+$env:SOUNDPAD_M72_SYNTHETIC_EXE=Join-Path $prior 'fixture/Soundpad.exe'
+if (!(Test-Path -LiteralPath $env:SOUNDPAD_M72_SYNTHETIC_EXE -PathType Leaf)) { throw 'The inert fixture is missing' }
+$fixtureHash=(Get-FileHash -LiteralPath $env:SOUNDPAD_M72_SYNTHETIC_EXE).Hash
+$parent=[Diagnostics.Process]::GetCurrentProcess()
+$oldMask=$parent.ProcessorAffinity
+$mask=0L
+$selected=0
+for($bit=0;$bit -lt 63 -and $selected -lt 4;$bit++){
+    $value=1L -shl $bit
+    if ($oldMask.ToInt64() -band $value) { $mask=$mask -bor $value; $selected++ }
+}
+if($selected -ne 4){ throw 'Four logical CPUs unavailable for matched comparisons' }
+$rows=[Collections.Generic.List[object]]::new()
+$plan=[Collections.Generic.List[object]]::new()
+for($block=1;$block -le 16;$block++){
+    $pattern=($block-1)%4
+    $forward=$pattern -eq 0 -or $pattern -eq 3
+    $order=if($forward){@('M6','M7')}else{@('M7','M6')}
+    $control=if($pattern -lt 2){'M6'}else{'M7'}
+    $pairs=if($pattern -eq 0 -or $pattern -eq 2){@('treatment','control')}else{@('control','treatment')}
+    $position=0
+    foreach($pair in $pairs){
+        foreach($label in $order){
+            $position++
+            $side=if($pair -eq 'control'){$control}else{$label}
+            $plan.Add([pscustomobject]@{block=$block;position=$position;pair=$pair;label=$label;binary=$side;order=($order -join '-then-')})
+        }
+    }
+}
+$plan | Export-Csv "$evidence/execution-plan.csv"
+@(
+    "host=$([Environment]::OSVersion.VersionString)"
+    "processor=$env:PROCESSOR_IDENTIFIER"
+    "logical_processors_before_affinity=$([Environment]::ProcessorCount)"
+    "fixed_affinity=0x$($mask.ToString('X'))"
+    "fixture_sha256=$fixtureHash"
+    "preregistration_sha256=$protocolDigest"
+) | Set-Content "$evidence/host.txt"
+
+function RequireQuietBuildTools {
+    if (@(Get-Process -Name cargo,rustc,cl,link -ErrorAction SilentlyContinue).Count -ne 0) {
+        throw 'A compiler or link step is active; stop and retain the campaign'
+    }
+}
+RequireQuietBuildTools
+New-Item -ItemType Directory "$evidence/runs" | Out-Null
+try {
+    $parent.ProcessorAffinity=[IntPtr]$mask
+    foreach($case in $plan){
+        RequireQuietBuildTools
+        Start-Sleep -Milliseconds 250
+        $tag='block-{0:D2}-{1}' -f $case.block,$case.position
+        $log="$evidence/runs/$tag.log"
+        $err="$evidence/runs/$tag.stderr"
+        $child=Start-Process -FilePath $bins[$case.binary].Path -ArgumentList @('--ignored','--exact',$selector,'--nocapture','--test-threads=1') -WorkingDirectory $roots[$case.binary] -WindowStyle Hidden -RedirectStandardOutput $log -RedirectStandardError $err -PassThru
+        $timedOut=$false
+        try {
+            $actualMask=$child.ProcessorAffinity.ToInt64()
+            $priority=$child.PriorityClass
+            if(-not $child.WaitForExit(120000)){
+                $timedOut=$true
+                if (-not $child.HasExited) { $child.Kill() }
+                if(-not $child.WaitForExit(5000)){ throw "$tag child reap unconfirmed" }
+            }
+            if($timedOut -or $child.ExitCode -ne 0 -or $actualMask -ne $mask -or $priority -ne [Diagnostics.ProcessPriorityClass]::Normal){ throw "$tag exit, timeout or affinity mismatch" }
+            if(-not (Select-String -Path $log -Pattern '^test result: ok\. 1 passed; 0 failed; 0 ignored;')){ throw "$tag did not run exactly one passing test" }
+        } finally { $child.Dispose() }
+        $seen=@{}
+        foreach($line in (Get-Content -LiteralPath $log)){
+            if($line -match '^(?:test \S+ \.\.\. )?M72 (?<name>\S+) bytes=(?<bytes>\d+) n=(?<n>\d+) batch=(?<batch>\d+) p50_ns=(?<p50>\d+) p95_ns=(?<p95>\d+) p99_ns=(?<p99>\d+) rate_per_s=(?<rate>[\d.]+)$'){
+                $name=$Matches.name
+                if($seen.ContainsKey($name) -or [int]$Matches.n -ne $expected[$name]){ throw "$tag malformed or duplicate row $name" }
+                $seen[$name]=$true
+                $rows.Add([pscustomobject]@{
+                   block=$case.block;position=$case.position;pair=$case.pair;label=$case.label;binary=$case.binary;order=$case.order
+                   case=$name;bytes=$Matches.bytes;n=$Matches.n;batch=$Matches.batch
+                   p50_ns=$Matches.p50;p95_ns=$Matches.p95;p99_ns=$Matches.p99;rate_per_s=$Matches.rate
+                })
+            }
+        }
+        if($seen.Count -ne $expected.Count){ throw "$tag incomplete fixed benchmark set" }
+        $rows | Export-Csv "$evidence/measurements.csv"
+        if($case.position -eq 4){ "Completed block $($case.block)/16" }
+    }
+} finally {
+    $parent.ProcessorAffinity=$oldMask
+    $parent.Dispose()
+}
+foreach($old in (Import-Csv "$evidence/previous-series-hashes.csv")){
+    if((Get-FileHash -LiteralPath $old.Path).Hash -ne $old.Hash){ throw 'Prior series changed' }
+}
+if($rows.Count -ne 640 -or (Get-FileHash -LiteralPath $env:SOUNDPAD_M72_SYNTHETIC_EXE).Hash -ne $fixtureHash){ throw 'Incomplete measurement ledger or changed fixture' }
+"All 64 runs and their 640 rows retained. Previous series hashes match."

@@ -1,0 +1,95 @@
+from pathlib import Path
+import sys
+root = Path(sys.argv[1])
+evidence = Path(sys.argv[2])
+def edit(path, fun):
+    p = root/path
+    old = p.read_text()
+    new = fun(old)
+    assert old != new, path
+    p.write_text(new, newline="\n")
+def add_before(s, tag, add):
+    assert s.count(tag) == 1, tag
+    return s.replace(tag, add + tag, 1)
+def replace(s, tag, value):
+    assert s.count(tag) == 1, tag
+    return s.replace(tag, value, 1)
+(root/'src/test_support/m72_l49.rs').write_text((evidence/'l49-trace-overlay.rs').read_text(), newline='\n')
+edit('src/test_support/mod.rs', lambda s: s + '\n#[cfg(windows)]\npub(crate) mod m72_l49;\n')
+def engine(s):
+    s=add_before(s, '    pub(crate) force_fail_handshake: bool,', '    pub(crate) startup_trace: Option<Arc<crate::test_support::m72_l49::Trace>>,\n')
+    start=s.index('    async fn connect_internal_async(')
+    end=s.index('    pub(crate) fn active_control(',start)
+    r=s[start:end]
+    def mark_at(tag, phase):
+        nonlocal r
+        r=add_before(r, tag, '        #[cfg(test)]\n        if let Some(trace) = &startup_trace {\n            trace.mark(crate::test_support::m72_l49::Phase::'+phase+');\n        }\n')
+    r=add_before(r,'        let config = config.validate()?;', '        #[cfg(test)]\n        let startup_trace = hooks.startup_trace.clone();\n')
+    mark_at('        let gen_id = reservation.gen_id();', 'Reserved')
+    mark_at('        let owner_cancel = cancel_token.clone();', 'ControlPublished')
+    mark_at('        let spawn_result = std::thread::Builder::new()', 'OwnerSpawnRequested')
+    r=add_before(r,'        // Returning an error drops conn', '        #[cfg(test)]\n        if matches!(&outcome, AwaitOutcome::TimedOut) && let Some(trace) = &startup_trace {\n            trace.mark(crate::test_support::m72_l49::Phase::DeadlineObserved);\n        }\n')
+    s=s[:start]+r+s[end:]
+    i=s.index('fn owner_thread_entry(')
+    j=s.index('    while let Ok(cmd) = cmd_rx.recv()',i)
+    r=s[i:j]
+    def owner_mark(tag, phase):
+        nonlocal r
+        r=add_before(r, tag, '    #[cfg(test)]\n    if let Some(trace) = &hooks.startup_trace {\n        trace.mark(crate::test_support::m72_l49::Phase::'+phase+');\n    }\n')
+    owner_mark('    let ticket = reservation.enter_owner_thread();','OwnerEntered')
+    owner_mark('    let io_event = match ManualResetEvent::new_unsignaled() {','PipeConfigured')
+    owner_mark('    #[cfg(test)]\n    if let Some((tx, rx)) = &hooks.on_after_session_attached_before_startup_reply {','NativeSessionAttached')
+    r=add_before(r,'        let _ = tx.send(());','        if let Some(trace) = &hooks.startup_trace { trace.mark(crate::test_support::m72_l49::Phase::StartupBarrierNotification); }\n')
+    return s[:i]+r+s[j:]
+edit('src/transport/windows/engine.rs',engine)
+def l49(s):
+    i=s.index('fn l49_async_connect_timeout_and_cancellation_return_before_native_settlement() {')
+    j=s.index('#[test]\nfn l50_',i)
+    r=s[i:j]
+    r=add_before(r,'    // Initial startup timeout:', '    use crate::test_support::m72_l49::{Phase, Pressure, Trace};\n    let _pressure = Pressure::start();\n')
+    marker='    let (hooks, entered_rx, release_tx) = pause_after_startup_hooks();'
+    assert r.count(marker)==2
+    for case in ['timeout','cancel']:
+        if case=='timeout':
+            a,b=r.split(marker,1)
+            r=a+'    let trace = Trace::new("timeout");\n    let (mut hooks, entered_rx, release_tx) = pause_after_startup_hooks();\n    hooks.startup_trace = Some(trace.clone());'+b
+        else:
+            r=replace(r,marker,'    let trace = Trace::new("cancel");\n    let (mut hooks, entered_rx, release_tx) = pause_after_startup_hooks();\n    hooks.startup_trace = Some(trace.clone());')
+    tag='    let connect = runtime.spawn(async move {\n        let config = TransportConfig::default_provisional();\n        connect_backend\n            .connect_with_deadline(&config, connect_deadline, &connect_cancel)\n            .await\n    });'
+    assert r.count(tag)==2
+    r=r.replace(tag,'    trace.mark(Phase::Scheduled);\n    let connector_trace = trace.clone();\n    let connect = runtime.spawn(async move {\n        connector_trace.mark(Phase::FirstPoll);\n        let config = TransportConfig::default_provisional();\n        let outcome = connect_backend\n            .connect_with_deadline(&config, connect_deadline, &connect_cancel)\n            .await;\n        connector_trace.mark(Phase::ConnectorReturned);\n        connector_trace.record_outcome(&outcome);\n        outcome\n    });')
+    # Keep both exact barrier, prompt-return, retirement checks and all original deadlines.
+    r=r.replace('        .expect("owner reached startup barrier");','        .expect("owner reached startup barrier");\n    trace.mark(Phase::StartupBarrierReached);')
+    r=r.replace('    cancel.cancel_nonblocking();','    trace.mark(Phase::CancelIssued);\n    cancel.cancel_nonblocking();')
+    r=r.replace('    release_tx.send(()).unwrap();','    trace.mark(Phase::RetirementObserved);\n    trace.mark(Phase::BarrierRelease);\n    release_tx.send(()).unwrap();')
+    r=r.replace('    wait_native_settlement(&runtime, &coordinator);','    wait_native_settlement(&runtime, &coordinator);\n    trace.mark(Phase::Settled);')
+    return s[:i]+r+s[j:]
+edit('src/client/tests/win_teardown.rs',l49)
+def ordered(s):
+    s=replace(s,'pub(crate) async fn run_mix(client: &Client, schedule: (usize, usize)) {',
+        'pub(crate) async fn run_mix(client: &Client, schedule: (usize, usize)) -> Vec<Vec<u8>> {\n    let mut admissions = Vec::with_capacity(OPERATIONS);')
+    s=replace(s,'            tasks.spawn(call);',
+        '''            admissions.push(match id % 20 {
+                0..=11 => b"GetTitleText()".to_vec(),
+                12..=15 => format!("GetSoundlist({0},{0})", id + 1).into_bytes(),
+                16..=18 => format!("DoSearch(\\"m7-{id}\\")").into_bytes(),
+                _ => b"GetRemoteControlVersion()".to_vec(),
+            });
+            tasks.spawn(call);'''.replace('\\\"','\\"'))
+    s=replace(s,'    assert_empty(client);\n}', '    assert_empty(client);\n    admissions\n}')
+    s=replace(s,'pub(crate) fn assert_wire(mut actual: Vec<Vec<u8>>) {', '''pub(crate) fn assert_wire(mut actual: Vec<Vec<u8>>, admissions: &[Vec<u8>]) {
+    let first_exchanges: Vec<_> = actual.iter()
+        .filter(|wire| !matches!(wire.as_slice(), b"GetVersion()" | b"IsTrial()"))
+        .cloned().collect();
+    assert_eq!(admissions.len(), OPERATIONS);
+    assert_eq!(first_exchanges, admissions, "first admitted steps stay ordered across the mixed workload");
+    // Subsequent refresh exchanges are admitted when their own futures advance.
+    // Preserve the independent exact multiplicity check over all wire messages.''')
+    s=replace(s,'                run_mix(&client, schedule).await;', '                let admissions = run_mix(&client, schedule).await;')
+    s=replace(s,'                        .collect(),\n                );','                        .collect(),\n                    &admissions,\n                );')
+    return s
+edit('src/client/tests/m7_workload.rs',ordered)
+def native(s):
+    s=replace(s,'            run_mix(&client, schedule).await;', '            let admissions = run_mix(&client, schedule).await;')
+    return replace(s,'            assert_wire(server.observation().received_messages);','            assert_wire(server.observation().received_messages, &admissions);')
+edit('src/transport/windows/tests/m7_workload.rs',native)

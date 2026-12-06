@@ -1,0 +1,129 @@
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
+    thread::{self, JoinHandle},
+    time::{Duration, Instant},
+};
+
+pub(crate) enum Phase {
+    Scheduled,
+    FirstPoll,
+    Reserved,
+    ControlPublished,
+    OwnerSpawnRequested,
+    OwnerEntered,
+    PipeConfigured,
+    NativeSessionAttached,
+    StartupBarrierNotification,
+    StartupBarrierReached,
+    DeadlineObserved,
+    CancelIssued,
+    ConnectorReturned,
+    RetirementObserved,
+    BarrierRelease,
+    Settled,
+}
+
+pub(crate) struct Trace {
+    zero: Instant,
+    case: &'static str,
+    points: [AtomicU64; 16],
+    outcome: AtomicU64,
+}
+
+impl Trace {
+    pub(crate) fn new(case: &'static str) -> Arc<Self> {
+        Arc::new(Self {
+            zero: Instant::now(),
+            case,
+            points: std::array::from_fn(|_| AtomicU64::new(0)),
+            outcome: AtomicU64::new(0),
+        })
+    }
+
+    pub(crate) fn record_outcome<T>(&self, result: &Result<T, crate::error::TransportError>) {
+        use crate::error::{DeliveryCertainty, TransportError, TransportStage};
+        let code = match result {
+            Ok(_) => 1,
+            Err(TransportError::DeadlineExceeded {
+                stage: TransportStage::Connect,
+                certainty: DeliveryCertainty::NotSent,
+            }) => 2,
+            Err(TransportError::Cancelled {
+                stage: TransportStage::Connect,
+                certainty: DeliveryCertainty::NotSent,
+            }) => 3,
+            Err(_) => 4,
+        };
+        self.outcome.store(code, Ordering::Release);
+    }
+
+    pub(crate) fn mark(&self, phase: Phase) {
+        let micros = u64::try_from(self.zero.elapsed().as_micros()).unwrap();
+        self.points[phase as usize].store(micros + 1, Ordering::Release);
+    }
+}
+
+impl Drop for Trace {
+    fn drop(&mut self) {
+        let points = self
+            .points
+            .each_ref()
+            .map(|point| point.load(Ordering::Acquire).checked_sub(1));
+        println!(
+            "M72 L49 case={} outcome={} phases_us={points:?}",
+            self.case,
+            self.outcome.load(Ordering::Acquire)
+        );
+    }
+}
+
+// Only used in an independently bounded child under diagnostic CPU pressure.
+pub(crate) struct Pressure {
+    stop: Arc<AtomicBool>,
+    workers: Vec<JoinHandle<u64>>,
+}
+
+impl Pressure {
+    pub(crate) fn start() -> Self {
+        let count = std::env::var("SOUNDPAD_M72_PRESSURE_WORKERS")
+            .map_or(0, |value| value.parse::<usize>().unwrap());
+        assert!(count <= 12);
+        let stop = Arc::new(AtomicBool::new(false));
+        let until = Instant::now() + Duration::from_secs(2);
+        let workers = (0..count)
+            .map(|lane| {
+                let stop = stop.clone();
+                thread::spawn(move || {
+                    let mut churn = (lane + 1) as u64;
+                    let mut batches = 0;
+                    while !stop.load(Ordering::Relaxed) && Instant::now() < until {
+                        for _ in 0..4096 {
+                            churn = std::hint::black_box(
+                                churn.wrapping_mul(6364136223846793005).wrapping_add(1),
+                            );
+                        }
+                        batches += 1;
+                    }
+                    batches
+                })
+            })
+            .collect();
+        println!("M72 pressure_workers={count}");
+        Self { stop, workers }
+    }
+}
+
+impl Drop for Pressure {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        let batches: u64 = self
+            .workers
+            .drain(..)
+            .map(|worker| worker.join().unwrap())
+            .sum();
+        println!("M72 pressure_batches={batches}");
+    }
+}

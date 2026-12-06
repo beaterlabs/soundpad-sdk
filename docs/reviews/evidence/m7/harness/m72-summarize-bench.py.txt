@@ -1,0 +1,34 @@
+from pathlib import Path
+from collections import defaultdict
+from statistics import median
+import csv
+import sys
+
+root = Path(sys.argv[1])
+raw = root / sys.argv[2] if len(sys.argv)>2 else root / 'paired-benchmark.csv'
+rows = list(csv.DictReader(raw.open(encoding='utf-8-sig')))
+if len(rows) != 200:
+    raise SystemExit(f"Expected 200 rows, got {len(rows)}")
+groups = defaultdict(list)
+for row in rows:
+    groups[(row['toolchain'], row['case'], row['side'])].append(row)
+
+with (raw.parent / f'{raw.stem}-summary.md').open('w', encoding='utf-8') as out:
+    print('| Rust | Case | Samples × batch per run | M6 p50/p95/p99 µs | M7 p50/p95/p99 µs | M6/M7 ops/s | p95 change | p95 range µs M6, M7 | Paired p95 change range |', file=out)
+    print('|---|---|---:|---:|---:|---:|---:|---|---|', file=out)
+    for tool, case, side in sorted(groups):
+        if side != 'M6': continue
+        base, candidate = (sorted(groups[(tool,case,v)], key=lambda x:int(x['round'])) for v in ('M6','M7'))
+        assert [int(x['round']) for x in base] == list(range(1,6)) == [int(x['round']) for x in candidate]
+        assert len({(x['bytes'],x['n'],x['batch']) for x in base+candidate}) == 1
+        def stat(rs,key): return [float(x[key]) for x in rs]
+        def fmt(rs): return '/'.join(f"{median(stat(rs,'p'+x+'_ns'))/1000:.3f}" for x in ('50','95','99'))
+        def span(rs):
+            values=stat(rs,'p95_ns')
+            return f'{min(values)/1000:.3f}–{max(values)/1000:.3f}'
+        b,c=stat(base,'p95_ns'),stat(candidate,'p95_ns')
+        ratio=100*(median(c)/median(b)-1)
+        paired=[100*(y/x-1) for x,y in zip(b,c)]
+        print(f"| {tool} | {case} | {base[0]['n']} × {base[0]['batch']} | {fmt(base)} | {fmt(candidate)} | {median(stat(base,'rate_per_s')):.1f}/{median(stat(candidate,'rate_per_s')):.1f} | {ratio:+.1f}% | {span(base)}, {span(candidate)} | {min(paired):+.1f}% to {max(paired):+.1f}% |",file=out)
+        if ratio > 15:
+            print(f"{tool} {case}: review {ratio:+.1f}%")

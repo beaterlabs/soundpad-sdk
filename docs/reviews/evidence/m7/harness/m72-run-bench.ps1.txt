@@ -1,0 +1,84 @@
+param([ValidateSet('build','measure')][string]$Phase, [string]$Tag='paired-benchmark', [switch]$Reverse, [switch]$Control)
+$ErrorActionPreference='Stop'
+$repo='<repository-root>'
+$output=Join-Path $repo 'target/m72-evidence'
+$roots=@{}
+$roots.M6='<worktree-root>\m72-m6-comparison\soundpad-rs'
+$roots.M7='<worktree-root>\m72-m7-comparison\soundpad-rs'
+$versions=@('1.100.1','1.88.0')
+$selector='transport::windows::tests::m72_bench::m72_benchmark_samples'
+$expected=@{
+ encode_search=1000; parse_scalar=1000; parse_text=1000; parse_xml=1000
+ parse_cap_adjacent=50; discover_explicit=1000; queue_batch_to_responder=1000
+ native_ping=1000; native_refresh=1000; native_lazy_recovery=100
+}
+if ($Phase -eq 'build') {
+ $binaries=@{}
+ foreach($tc in $versions) {
+   foreach($side in @('M6','M7')) {
+     $key="$tc-$side"
+     $env:CARGO_TARGET_DIR=Join-Path $output "build-$key"
+     Push-Location $roots[$side]
+     try {
+       $json=& cargo "+$tc" test --locked --offline --release --lib --no-run --message-format=json
+       if($LASTEXITCODE) { throw "Build failed: $key" }
+       $test=@($json | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object {
+          $_.reason -eq 'compiler-artifact' -and $_.target.name -eq 'soundpad_sdk' -and $_.profile.test -and $_.executable
+       })
+       if($test.Count -ne 1) { throw "Ambiguous artifact: $key" }
+       $binaries[$key]=$test[0].executable
+       $binaries | ConvertTo-Json | Set-Content "$output/bench-binaries.json"
+     } finally { Pop-Location }
+   }
+ }
+ exit
+}
+$binaries=Get-Content "$output/bench-binaries.json" -Raw | ConvertFrom-Json -AsHashtable
+$fixture=Join-Path $output 'fixture'
+New-Item -ItemType Directory -Path $fixture -Force | Out-Null
+$env:SOUNDPAD_M72_SYNTHETIC_EXE=Join-Path $fixture 'Soundpad.exe'
+Set-Content -LiteralPath $env:SOUNDPAD_M72_SYNTHETIC_EXE 'm72 inert fixture'
+$rows=[Collections.Generic.List[object]]::new()
+if (Test-Path -LiteralPath "$output/$Tag.csv") { throw 'Refusing to overwrite benchmark results' }
+$meta=@("os=$([Environment]::OSVersion.VersionString)", "cpu=$env:PROCESSOR_IDENTIFIER", "logical=$([Environment]::ProcessorCount)", "build=release, locked/offline, test harness", "warmup=32", "reverse=$Reverse", "same_binary_control=$Control")
+$meta | Set-Content "$output/$Tag-host.txt"
+foreach($tc in $versions) {
+  & rustc "+$tc" -Vv | Add-Content "$output/$Tag-host.txt"
+  for($round=1;$round -le 5;$round++) {
+    $order=if([bool]($round % 2) -xor $Reverse) { @('M6','M7') } else { @('M7','M6') }
+    foreach($side in $order) {
+      $key="$tc-$side"
+      Start-Sleep -Milliseconds 500
+      $log="$output/$Tag-$key-$round.log"
+      $err="$output/$Tag-$key-$round.stderr"
+      $binary = if ($Control) { $binaries["$tc-M6"] } else { $binaries[$key] }
+      $proc=Start-Process -FilePath $binary -ArgumentList @('--ignored','--exact',$selector,'--nocapture','--test-threads=1') -WindowStyle Hidden -RedirectStandardOutput $log -RedirectStandardError $err -PassThru
+      try {
+        if (-not $proc.WaitForExit(120000)) {
+          Stop-Process -Id $proc.Id
+          if (-not $proc.WaitForExit(5000)) { throw "Benchmark reap unconfirmed: $key $round" }
+          throw "Benchmark timed out: $key $round"
+        }
+        if ($proc.ExitCode -ne 0 -or -not (Select-String -Path $log -Pattern '^test result: ok\. 1 passed; 0 failed; 0 ignored;')) {
+           Get-Content $log,$err
+           throw "Benchmark failed: $key $round"
+        }
+      } finally { $proc.Dispose() }
+      $seen=@{}
+      foreach($line in (Get-Content $log)) {
+        if($line -match '^(?:test \S+ \.\.\. )?M72 (?<name>\S+) bytes=(?<bytes>\d+) n=(?<n>\d+) batch=(?<batch>\d+) p50_ns=(?<p50>\d+) p95_ns=(?<p95>\d+) p99_ns=(?<p99>\d+) rate_per_s=(?<rate>[\d.]+)$') {
+          $name=$Matches.name
+          if($seen.ContainsKey($name) -or [int]$Matches.n -ne $expected[$name]) { throw "Unexpected bench row $name" }
+          $seen[$name]=$true
+          $rows.Add([pscustomobject]@{
+            toolchain=$tc; round=$round; side=$side; case=$name; bytes=$Matches.bytes
+            n=$Matches.n; batch=$Matches.batch; p50_ns=$Matches.p50; p95_ns=$Matches.p95; p99_ns=$Matches.p99; rate_per_s=$Matches.rate
+          })
+        }
+      }
+      if($seen.Count -ne $expected.Count) { throw "Incomplete benchmark case set: $key $round" }
+      $rows | Export-Csv "$output/$Tag.csv"
+      "$key round $round verified rows=$($seen.Count)"
+    }
+  }
+}

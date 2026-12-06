@@ -1,0 +1,12 @@
+{
+  "M6": {
+    "revision": "972a7bcf206d83946f70ec9fc44ada795b490374",
+    "sha256": "46a02249f742a52895f6465c360b5500ee8f90cf064309a2d045ba2b884d1556",
+    "size_bytes": 9884672
+  },
+  "M7": {
+    "revision": "601968306c76b84289a7e843d35b76142b597b4b",
+    "sha256": "542c1087310dd3e74d0cbb1183d0c797ebba78313b9b387f3bf8966baabe384c",
+    "size_bytes": 10543616
+  }
+}
