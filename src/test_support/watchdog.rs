@@ -46,7 +46,7 @@ pub(crate) fn event(phase: u16, value: u64) {
 
 pub(crate) fn child_mode(selector: &str) -> Option<OsString> {
     let mode = std::env::var_os(selector)?;
-    if std::env::var_os(SUPERVISED).is_some() {
+    if std::env::var_os(SUPERVISED).as_deref() == Some("1".as_ref()) {
         static HOOK: Once = Once::new();
         HOOK.call_once(|| {
             std::panic::set_hook(Box::new(|info| {
@@ -59,8 +59,10 @@ pub(crate) fn child_mode(selector: &str) -> Option<OsString> {
                 }
             }));
         });
+        Some(mode)
+    } else {
+        None
     }
-    Some(mode)
 }
 
 fn read_trace(reader: impl Read, trace: &Mutex<Trace>) -> std::io::Result<()> {
@@ -137,6 +139,9 @@ fn supervise(
     budget: Duration,
     trace: &Arc<Mutex<Trace>>,
 ) -> Result<(), Failure> {
+    if std::env::var_os(SUPERVISED).as_deref() == Some("1".as_ref()) {
+        return Err(Failure::WrongTest);
+    }
     let exe = std::env::current_exe().map_err(|_| Failure::Spawn)?;
     let deadline = Instant::now() + budget;
     let mut child = Command::new(exe)
@@ -223,11 +228,32 @@ fn m7_watchdog_child_behaviors() {
             println!("{}", "synthetic-private-marker".repeat(1_000));
         }
         Some("panic") => panic!("intentional synthetic child panic marker"),
-        Some("stall") => {
-            event(3, 1);
-            loop {
-                std::thread::park();
-            }
+        Some("stalled_runtime") => tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(async {
+                event(3, 1);
+                loop {
+                    std::thread::park();
+                }
+            }),
+        #[cfg(windows)]
+        Some("stalled_peer" | "panicking_peer") => {
+            let stalled =
+                child_mode("SOUNDPAD_M7_WATCHDOG_TEST").as_deref() == Some("stalled_peer".as_ref());
+            crate::transport::windows::tests::fake_server::exercise_watchdog_peer(stalled);
+        }
+        Some("recursive") => {
+            let trace = Arc::new(Mutex::new(Trace::default()));
+            assert_eq!(
+                supervise(
+                    "test_support::watchdog::m7_watchdog_child_behaviors",
+                    ("SOUNDPAD_M7_WATCHDOG_TEST", "ok"),
+                    Duration::from_secs(1),
+                    &trace,
+                ),
+                Err(Failure::WrongTest),
+            );
         }
         _ => {}
     }
@@ -264,10 +290,45 @@ fn m7_watchdog_checks_exact_selection_output_exit_and_reap() {
     );
     let trace = Arc::new(Mutex::new(Trace::default()));
     assert_eq!(
-        supervise(TEST, (ENV, "stall"), Duration::from_secs(2), &trace),
+        supervise(
+            TEST,
+            (ENV, "stalled_runtime"),
+            Duration::from_secs(2),
+            &trace
+        ),
         Err(Failure::Timeout)
     );
     assert_eq!(trace.lock().unwrap().events.front(), Some(&(3, 1)));
+
+    let trace = Arc::new(Mutex::new(Trace::default()));
+    assert_eq!(supervise(TEST, (ENV, "recursive"), budget, &trace), Ok(()));
+    #[cfg(windows)]
+    {
+        let trace = Arc::new(Mutex::new(Trace::default()));
+        assert_eq!(
+            supervise(TEST, (ENV, "stalled_peer"), Duration::from_secs(2), &trace),
+            Err(Failure::Timeout)
+        );
+        assert_eq!(
+            trace.lock().unwrap().events,
+            VecDeque::from([(3, 2), (3, 3)])
+        );
+        let trace = Arc::new(Mutex::new(Trace::default()));
+        assert!(matches!(
+            supervise(TEST, (ENV, "panicking_peer"), budget, &trace),
+            Err(Failure::Exit(_))
+        ));
+        assert_eq!(
+            trace
+                .lock()
+                .unwrap()
+                .events
+                .iter()
+                .filter(|(phase, _)| *phase == 900)
+                .count(),
+            2
+        );
+    }
 }
 
 #[test]

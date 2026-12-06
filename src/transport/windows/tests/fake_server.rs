@@ -140,6 +140,32 @@ pub(crate) fn process_handle_count() -> Result<u32, u32> {
     current_process_handle_count()
 }
 
+/// Used only by the isolated watchdog self-test.
+pub(crate) fn exercise_watchdog_peer(stalled: bool) {
+    let (tx, entered) = mpsc::sync_channel(1);
+    let server = spawn_fake_server(
+        "m7_watchdog",
+        ServerPipeSpec::default(),
+        move |_, _, _, _| {
+            if stalled {
+                crate::test_support::watchdog::event(3, 2);
+                tx.send(()).unwrap();
+                loop {
+                    std::thread::park();
+                }
+            }
+            tx.send(()).unwrap();
+            panic!("intentional synthetic peer panic");
+        },
+    )
+    .unwrap();
+    entered.recv_timeout(Duration::from_secs(2)).unwrap();
+    if stalled {
+        crate::test_support::watchdog::event(3, 3);
+    }
+    server.stop_and_join();
+}
+
 /// The coordinator fences the I/O storage. A process sample can still include
 /// the exiting thread's final handle while its frame unwinds.
 pub(crate) fn wait_handle_baseline(expected: u32) {
