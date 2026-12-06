@@ -2,7 +2,7 @@
 
 #![deny(unsafe_code)]
 
-mod fake_server;
+pub(crate) mod fake_server;
 mod ffi;
 mod pipe_exchange;
 mod policy_audit;

@@ -2,14 +2,21 @@
 
 #![forbid(unsafe_code)]
 
+use core::future::poll_fn;
 use core::ops::ControlFlow;
+use core::pin::Pin;
 #[cfg(test)]
 use core::sync::atomic::AtomicUsize;
+use core::task::Poll;
 use core::time::Duration;
-use std::sync::Arc;
-use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
+use std::future::Future;
+use std::sync::mpsc::{self, RecvTimeoutError, SyncSender, TrySendError};
+use std::sync::{Arc, Weak};
 use std::time::Instant;
 
+use tokio::sync::{oneshot, watch};
+
+use crate::client::state::RequestSlot;
 use crate::error::{
     AvailabilityKind, DeliveryCertainty, FrameDisposition, FramingFailureKind, InputArgumentKind,
     InputError, TransportError, TransportStage, UnsupportedInputKind,
@@ -33,42 +40,86 @@ use crate::transport::windows::retirement::{
 };
 
 #[cfg(test)]
-pub(super) type TestChunkHook = (SyncSender<usize>, Arc<std::sync::Mutex<mpsc::Receiver<()>>>);
+pub(crate) type TestChunkHook = (SyncSender<usize>, Arc<std::sync::Mutex<mpsc::Receiver<()>>>);
 #[cfg(test)]
-pub(super) type TestPauseHook = (SyncSender<()>, Arc<std::sync::Mutex<mpsc::Receiver<()>>>);
+pub(crate) type TestPauseHook = (SyncSender<()>, Arc<std::sync::Mutex<mpsc::Receiver<()>>>);
 
 #[cfg(test)]
-pub(super) type TestBoundaryHook = Arc<dyn Fn(&GenerationCancelToken) + Send + Sync>;
+pub(crate) type TestBoundaryHook = Arc<dyn Fn(&GenerationCancelToken) + Send + Sync>;
 
 #[cfg(test)]
 #[derive(Clone, Default)]
-pub(super) struct TestOwnerHooks {
-    pub(super) force_fail_handshake: bool,
-    pub(super) panic_on_write: bool,
-    pub(super) panic_when_read_pending: bool,
-    pub(super) panic_on_completion_processing: bool,
-    pub(super) force_uncertain_settlement: bool,
-    pub(super) force_wait_failed: bool,
-    pub(super) write_call_counter: Option<Arc<AtomicUsize>>,
-    pub(super) on_more_data_chunk: Option<TestChunkHook>,
-    pub(super) on_cancel_before_drain: Option<TestPauseHook>,
-    pub(super) on_after_prepare_before_write: Option<TestBoundaryHook>,
-    pub(super) on_after_prepare_before_read: Option<TestBoundaryHook>,
-    pub(super) on_after_parse_before_commit: Option<TestBoundaryHook>,
+pub(crate) struct TestOwnerHooks {
+    pub(crate) force_fail_handshake: bool,
+    pub(crate) panic_on_write: bool,
+    pub(crate) panic_when_read_pending: bool,
+    pub(crate) panic_on_completion_processing: bool,
+    pub(crate) force_uncertain_settlement: bool,
+    pub(crate) force_wait_failed: bool,
+    pub(crate) write_call_counter: Option<Arc<AtomicUsize>>,
+    pub(crate) on_more_data_chunk: Option<TestChunkHook>,
+    pub(crate) on_cancel_before_drain: Option<TestPauseHook>,
+    pub(crate) on_after_prepare_before_write: Option<TestBoundaryHook>,
+    pub(crate) on_before_native_submission: Option<TestBoundaryHook>,
+    pub(crate) on_after_session_attached_before_startup_reply: Option<TestPauseHook>,
+    pub(crate) on_after_prepare_before_read: Option<TestBoundaryHook>,
+    pub(crate) on_after_parse_before_commit: Option<TestBoundaryHook>,
 }
 
 #[cfg(not(test))]
 #[derive(Clone, Default)]
 struct TestOwnerHooks {}
 
+enum ReplyChannel<T> {
+    Sync(SyncSender<T>),
+    Async(oneshot::Sender<T>),
+}
+
+impl<T> ReplyChannel<T> {
+    fn send(self, value: T) -> Result<(), ()> {
+        match self {
+            Self::Sync(tx) => tx.send(value).map_err(|_| ()),
+            Self::Async(tx) => tx.send(value).map_err(|_| ()),
+        }
+    }
+}
+
 enum OwnerCommand {
     Exchange {
         command_id: crate::protocol::command::CommandId,
         request_bytes: Vec<u8>,
         deadline: Instant,
-        reply: SyncSender<Result<ExchangeResult, TransportError>>,
+        reply: ReplyChannel<Result<ExchangeResult, TransportError>>,
+        submission: Option<Arc<RequestSlot>>,
     },
     Shutdown,
+}
+
+/// Non-blocking handle allowing shared client drop/shutdown paths to cancel
+/// native pipe I/O and wake an idle native owner thread without polling Tokio.
+#[derive(Clone)]
+pub(crate) struct ActivePipeControl {
+    coordinator: Arc<RetirementCoordinator>,
+    gen_id: u64,
+    // A stale hook may outlive its failed startup, but must not retain the
+    // native event after the connection and owner have let go of the token.
+    cancel_token: Weak<GenerationCancelToken>,
+    cmd_tx: SyncSender<OwnerCommand>,
+}
+
+impl ActivePipeControl {
+    pub(crate) fn trigger_retire_nonblocking(&self) {
+        if let Some(token) = self.cancel_token.upgrade() {
+            token.cancel();
+        }
+        self.coordinator.begin_retire(self.gen_id);
+        let _ = self.cmd_tx.try_send(OwnerCommand::Shutdown);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_live_cancel_token(&self) -> bool {
+        self.cancel_token.strong_count() != 0
+    }
 }
 
 /// Safe Windows named-pipe connection wrapping a dedicated OS owner thread and
@@ -76,7 +127,7 @@ enum OwnerCommand {
 pub(crate) struct PipeConnection {
     coordinator: Arc<RetirementCoordinator>,
     gen_id: u64,
-    cancel_token: GenerationCancelToken,
+    cancel_token: Arc<GenerationCancelToken>,
     cmd_tx: Option<SyncSender<OwnerCommand>>,
     join_handle: Option<std::thread::JoinHandle<()>>,
     config: TransportConfig,
@@ -174,7 +225,7 @@ impl PipeConnection {
             })?;
 
         let (startup_tx, startup_rx) = mpsc::sync_channel::<Result<(), TransportError>>(1);
-        let (cmd_tx, cmd_rx) = mpsc::sync_channel::<OwnerCommand>(1);
+        let (cmd_tx, cmd_rx) = mpsc::sync_channel::<OwnerCommand>(2);
 
         let owner_cancel = cancel_token.clone();
         let spawn_result = std::thread::Builder::new()
@@ -186,7 +237,7 @@ impl PipeConnection {
                     config,
                     owner_cancel,
                     connect_deadline,
-                    startup_tx,
+                    ReplyChannel::Sync(startup_tx),
                     cmd_rx,
                     hooks,
                 );
@@ -331,7 +382,7 @@ impl PipeConnection {
         }
     }
 
-    pub(crate) fn cancel_token(&self) -> GenerationCancelToken {
+    pub(crate) fn cancel_token(&self) -> Arc<GenerationCancelToken> {
         self.cancel_token.clone()
     }
 
@@ -394,7 +445,8 @@ impl PipeConnection {
                 command_id,
                 request_bytes,
                 deadline,
-                reply: reply_tx,
+                reply: ReplyChannel::Sync(reply_tx),
+                submission: None,
             })
             .is_err()
         {
@@ -489,10 +541,7 @@ impl PipeConnection {
         res
     }
 
-    fn retire_with_timeout(&mut self, cleanup_timeout: Duration) -> Result<(), TransportError> {
-        if self.retired_settled {
-            return Ok(());
-        }
+    fn signal_retire_nonblocking(&mut self) {
         if !self.retire_signaled {
             self.retire_signaled = true;
             self.cancel_token.cancel();
@@ -501,9 +550,34 @@ impl PipeConnection {
                 let _ = tx.try_send(OwnerCommand::Shutdown);
             }
         }
+    }
+
+    fn retire_with_timeout(&mut self, cleanup_timeout: Duration) -> Result<(), TransportError> {
+        if self.retired_settled {
+            return Ok(());
+        }
+        self.signal_retire_nonblocking();
         let deadline = checked_deadline(Instant::now(), cleanup_timeout, TransportStage::Cleanup)
             .unwrap_or_else(|_| Instant::now());
         self.coordinator.wait_until_retired(self.gen_id, deadline)?;
+        self.retired_settled = true;
+        Ok(())
+    }
+
+    async fn retire_async(&mut self) -> Result<(), TransportError> {
+        if self.retired_settled {
+            return Ok(());
+        }
+        self.signal_retire_nonblocking();
+        let deadline = checked_deadline(
+            Instant::now(),
+            self.config.cleanup_timeout,
+            TransportStage::Cleanup,
+        )
+        .unwrap_or_else(|_| Instant::now());
+        self.coordinator
+            .wait_until_retired_async(self.gen_id, deadline)
+            .await?;
         self.retired_settled = true;
         Ok(())
     }
@@ -511,19 +585,438 @@ impl PipeConnection {
 
 impl Drop for PipeConnection {
     fn drop(&mut self) {
-        if !self.retire_signaled {
-            self.retire_signaled = true;
-            self.cancel_token.cancel();
-            self.coordinator.begin_retire(self.gen_id);
-            if let Some(tx) = self.cmd_tx.take() {
-                let _ = tx.try_send(OwnerCommand::Shutdown);
+        self.signal_retire_nonblocking();
+        // Last-handle drop signals owner non-blockingly per CONNECTION_LIFECYCLE.md;
+        // `JoinHandle` detaches safely while owner thread preserves all native
+        // resources until kernel completion and clears `retiring_gen` via
+        // `OwnerSettlementTicket`.
+    }
+}
+
+/// Asynchronous handle over M3's dedicated native owner thread without
+/// blocking Tokio executor threads on synchronous `recv`, `Condvar`, or joins.
+pub(crate) struct AsyncPipeConnection {
+    inner: PipeConnection,
+}
+
+impl AsyncPipeConnection {
+    pub(crate) async fn connect_default_with_deadline(
+        config: TransportConfig,
+        coordinator: &Arc<RetirementCoordinator>,
+        connect_deadline: Instant,
+        cancel_watch: Option<&watch::Receiver<bool>>,
+        on_control: impl FnOnce(ActivePipeControl) -> bool,
+    ) -> Result<Self, TransportError> {
+        Self::connect_internal_async(
+            DEFAULT_PIPE_NAME,
+            config,
+            coordinator,
+            connect_deadline,
+            cancel_watch,
+            TestOwnerHooks::default(),
+            on_control,
+        )
+        .await
+    }
+
+    #[cfg(test)]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn connect_for_test_async(
+        pipe_name: &str,
+        config: TransportConfig,
+        coordinator: &Arc<RetirementCoordinator>,
+        connect_deadline: Instant,
+        cancel_watch: Option<&watch::Receiver<bool>>,
+        hooks: TestOwnerHooks,
+        on_control: impl FnOnce(ActivePipeControl) -> bool,
+    ) -> Result<Self, TransportError> {
+        Self::connect_internal_async(
+            pipe_name,
+            config,
+            coordinator,
+            connect_deadline,
+            cancel_watch,
+            hooks,
+            on_control,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn connect_internal_async(
+        pipe_name: &str,
+        config: TransportConfig,
+        coordinator: &Arc<RetirementCoordinator>,
+        connect_deadline: Instant,
+        cancel_watch: Option<&watch::Receiver<bool>>,
+        hooks: TestOwnerHooks,
+        on_control: impl FnOnce(ActivePipeControl) -> bool,
+    ) -> Result<Self, TransportError> {
+        let config = config.validate()?;
+        let wide_name = WidePipeName::from_str(pipe_name).map_err(|err| {
+            TransportError::InvalidInput(match err {
+                WidePipeNameError::Empty => InputError::InvalidArgument {
+                    kind: InputArgumentKind::EmptyValue,
+                    command: "connect",
+                    parameter: "pipe_name",
+                },
+                WidePipeNameError::EmbeddedNul | WidePipeNameError::MissingNulTerminator => {
+                    InputError::UnsupportedRepresentation {
+                        kind: UnsupportedInputKind::EmbeddedNul,
+                        command: "connect",
+                        parameter: "pipe_name",
+                    }
+                }
+            })
+        })?;
+
+        if cancel_watch.is_some_and(|w| *w.borrow()) {
+            return Err(TransportError::Cancelled {
+                stage: TransportStage::Connect,
+                certainty: DeliveryCertainty::NotSent,
+            });
+        }
+        if Instant::now() >= connect_deadline {
+            return Err(TransportError::DeadlineExceeded {
+                stage: TransportStage::Connect,
+                certainty: DeliveryCertainty::NotSent,
+            });
+        }
+
+        // Initialize Tokio's required timer before taking a generation or
+        // creating its cancellation event and owner thread.
+        let mut startup_timer = core::pin::pin!(tokio::time::sleep_until(
+            tokio::time::Instant::from_std(connect_deadline),
+        ));
+        let reservation = coordinator
+            .reserve_generation_async(connect_deadline, cancel_watch)
+            .await?;
+        let gen_id = reservation.gen_id();
+
+        let cancel_token =
+            GenerationCancelToken::new(gen_id).map_err(|gle| TransportError::Io {
+                stage: TransportStage::PipeSetup,
+                win32_code: Some(gle),
+                certainty: DeliveryCertainty::NotSent,
+            })?;
+
+        let (startup_tx, startup_rx) = oneshot::channel::<Result<(), TransportError>>();
+        let (cmd_tx, cmd_rx) = mpsc::sync_channel::<OwnerCommand>(2);
+
+        // Publish cancellation hook atomically BEFORE spawning native owner thread.
+        let control = ActivePipeControl {
+            coordinator: Arc::clone(coordinator),
+            gen_id,
+            cancel_token: Arc::downgrade(&cancel_token),
+            cmd_tx: cmd_tx.clone(),
+        };
+        if !on_control(control) {
+            return Err(TransportError::Cancelled {
+                stage: TransportStage::Connect,
+                certainty: DeliveryCertainty::NotSent,
+            });
+        }
+
+        let owner_cancel = cancel_token.clone();
+        let spawn_result = std::thread::Builder::new()
+            .name(format!("sp-pipe-owner-{gen_id}"))
+            .spawn(move || {
+                owner_thread_entry(
+                    reservation,
+                    wide_name,
+                    config,
+                    owner_cancel,
+                    connect_deadline,
+                    ReplyChannel::Async(startup_tx),
+                    cmd_rx,
+                    hooks,
+                );
+            });
+
+        let join_handle = match spawn_result {
+            Ok(h) => h,
+            Err(_) => {
+                return Err(TransportError::Framing {
+                    stage: TransportStage::Coordination,
+                    kind: FramingFailureKind::ThreadSpawnFailed,
+                    win32_code: None,
+                    certainty: DeliveryCertainty::NotSent,
+                });
             }
-            // Last-handle drop signals owner non-blockingly per CONNECTION_LIFECYCLE.md;
-            // `JoinHandle` detaches safely while owner thread preserves all native
-            // resources until kernel completion and clears `retiring_gen` via
-            // `OwnerSettlementTicket`.
+        };
+
+        // Construct `PipeConnection` immediately so dropping this future at any
+        // `.await` triggers non-blocking native cancel + retirement.
+        let conn = Self {
+            inner: PipeConnection {
+                coordinator: Arc::clone(coordinator),
+                gen_id,
+                cancel_token,
+                cmd_tx: Some(cmd_tx),
+                join_handle: Some(join_handle),
+                config,
+                retire_signaled: false,
+                retired_settled: false,
+            },
+        };
+
+        let mut startup_rx = startup_rx;
+        let outcome = await_oneshot_bounded(
+            &mut startup_rx,
+            startup_timer.as_mut(),
+            connect_deadline,
+            cancel_watch,
+        )
+        .await;
+        // Returning an error drops conn and signals native retirement. The
+        // coordinator keeps the generation fenced while its owner settles.
+        match outcome {
+            AwaitOutcome::Value(Err(err)) => Err(err),
+            AwaitOutcome::Value(Ok(()))
+                if cancel_watch.is_some_and(|w| *w.borrow())
+                    || conn.inner.cancel_token.is_canceled() =>
+            {
+                Err(TransportError::Cancelled {
+                    stage: TransportStage::Connect,
+                    certainty: DeliveryCertainty::NotSent,
+                })
+            }
+            AwaitOutcome::Value(Ok(())) if Instant::now() < connect_deadline => Ok(conn),
+            AwaitOutcome::Value(Ok(())) | AwaitOutcome::TimedOut => {
+                Err(TransportError::DeadlineExceeded {
+                    stage: TransportStage::Connect,
+                    certainty: DeliveryCertainty::NotSent,
+                })
+            }
+            AwaitOutcome::Cancelled => Err(TransportError::Cancelled {
+                stage: TransportStage::Connect,
+                certainty: DeliveryCertainty::NotSent,
+            }),
+            AwaitOutcome::Disconnected => Err(TransportError::Framing {
+                stage: TransportStage::Connect,
+                kind: FramingFailureKind::HandshakeDisconnected,
+                win32_code: None,
+                certainty: DeliveryCertainty::NotSent,
+            }),
         }
     }
+
+    #[cfg(test)]
+    #[allow(dead_code)]
+    pub(crate) fn active_control(&self) -> Option<ActivePipeControl> {
+        self.inner.cmd_tx.as_ref().map(|tx| ActivePipeControl {
+            coordinator: Arc::clone(&self.inner.coordinator),
+            gen_id: self.inner.gen_id,
+            cancel_token: Arc::downgrade(&self.inner.cancel_token),
+            cmd_tx: tx.clone(),
+        })
+    }
+
+    pub(crate) async fn exchange_encoded_with_deadline(
+        &mut self,
+        command_id: crate::protocol::command::CommandId,
+        request_bytes: Vec<u8>,
+        deadline: Instant,
+        cancel_watch: Option<&watch::Receiver<bool>>,
+        submission: Arc<RequestSlot>,
+    ) -> Result<ExchangeResult, TransportError> {
+        if self.inner.retire_signaled || self.inner.retired_settled {
+            return Err(TransportError::Unavailable {
+                stage: TransportStage::Write,
+                kind: AvailabilityKind::ServerClosed,
+                win32_code: None,
+                certainty: DeliveryCertainty::NotSent,
+            });
+        }
+        if cancel_watch.is_some_and(|w| *w.borrow()) || self.inner.cancel_token.is_canceled() {
+            self.inner.signal_retire_nonblocking();
+            self.inner
+                .coordinator
+                .check_poisoned(TransportStage::Write, DeliveryCertainty::NotSent)?;
+            return Err(TransportError::Cancelled {
+                stage: TransportStage::Write,
+                certainty: DeliveryCertainty::NotSent,
+            });
+        }
+        if Instant::now() >= deadline {
+            self.inner.signal_retire_nonblocking();
+            self.inner
+                .coordinator
+                .check_poisoned(TransportStage::Write, DeliveryCertainty::NotSent)?;
+            return Err(TransportError::DeadlineExceeded {
+                stage: TransportStage::Write,
+                certainty: DeliveryCertainty::NotSent,
+            });
+        }
+
+        let Some(cmd_tx) = &self.inner.cmd_tx else {
+            return Err(TransportError::Unavailable {
+                stage: TransportStage::Write,
+                kind: AvailabilityKind::ServerClosed,
+                win32_code: None,
+                certainty: DeliveryCertainty::NotSent,
+            });
+        };
+
+        let (reply_tx, mut reply_rx) = oneshot::channel::<Result<ExchangeResult, TransportError>>();
+        match cmd_tx.try_send(OwnerCommand::Exchange {
+            command_id,
+            request_bytes,
+            deadline,
+            reply: ReplyChannel::Async(reply_tx),
+            submission: Some(Arc::clone(&submission)),
+        }) {
+            Ok(()) => {}
+            Err(TrySendError::Disconnected(_)) => {
+                self.inner.signal_retire_nonblocking();
+                self.inner
+                    .coordinator
+                    .check_poisoned(TransportStage::Write, DeliveryCertainty::NotSent)?;
+                return Err(TransportError::Framing {
+                    stage: TransportStage::Write,
+                    kind: FramingFailureKind::OwnerThreadPanicked,
+                    win32_code: None,
+                    certainty: DeliveryCertainty::NotSent,
+                });
+            }
+            Err(TrySendError::Full(_)) => {
+                self.inner.signal_retire_nonblocking();
+                return Err(TransportError::Framing {
+                    stage: TransportStage::Write,
+                    kind: FramingFailureKind::ActiveGenerationBusy,
+                    win32_code: None,
+                    certainty: DeliveryCertainty::NotSent,
+                });
+            }
+        }
+
+        // Await owner completion up to `deadline` (no grace extension for `Ok`).
+        // Retirement settlement (`retire_async`) is delegated to the session
+        // worker's `PhaseState::Retiring` so invalidating failures settle callers
+        // immediately without double `cleanup_timeout` waits or error masking.
+        let outcome = await_oneshot_bounded_mut(&mut reply_rx, deadline, cancel_watch).await;
+        match outcome {
+            AwaitOutcome::Value(Ok(res)) => {
+                if Instant::now() >= deadline {
+                    self.inner.signal_retire_nonblocking();
+                    return Err(TransportError::DeadlineExceeded {
+                        stage: TransportStage::Read,
+                        certainty: DeliveryCertainty::MayHaveExecuted,
+                    });
+                }
+                Ok(res)
+            }
+            AwaitOutcome::Value(Err(err)) => {
+                if err.invalidates_connection() {
+                    self.inner.signal_retire_nonblocking();
+                }
+                Err(err)
+            }
+            AwaitOutcome::Disconnected => {
+                self.inner.signal_retire_nonblocking();
+                let certainty = submission.interruption_certainty();
+                self.inner
+                    .coordinator
+                    .check_poisoned(TransportStage::Read, certainty)?;
+                Err(TransportError::Framing {
+                    stage: TransportStage::Read,
+                    kind: FramingFailureKind::OwnerThreadPanicked,
+                    win32_code: None,
+                    certainty,
+                })
+            }
+            AwaitOutcome::Cancelled | AwaitOutcome::TimedOut => {
+                let timed_out = matches!(outcome, AwaitOutcome::TimedOut);
+                self.inner.cancel_token.cancel();
+                self.inner.signal_retire_nonblocking();
+                // Allow brief internal delivery grace STRICTLY to observe an owner-side
+                // proven pre-write `NotSent` error; never return `Ok` after abort/expiry.
+                // A delayed poll cannot start a new delivery window after
+                // the request deadline. Early cancellation can shorten it.
+                let grace_start = Instant::now().min(deadline);
+                let grace_deadline = grace_start
+                    .checked_add(DEFAULT_CHANNEL_DELIVERY_GRACE)
+                    .unwrap_or(grace_start);
+                let late_owner =
+                    await_oneshot_bounded_mut(&mut reply_rx, grace_deadline, None).await;
+                if let AwaitOutcome::Value(Err(owner_err)) = late_owner
+                    && owner_err.delivery_certainty() == DeliveryCertainty::NotSent
+                {
+                    return Err(owner_err);
+                }
+                let certainty = submission.interruption_certainty();
+                self.inner
+                    .coordinator
+                    .check_poisoned(TransportStage::Read, certainty)?;
+                Err(if timed_out {
+                    TransportError::DeadlineExceeded {
+                        stage: TransportStage::Read,
+                        certainty,
+                    }
+                } else {
+                    TransportError::Cancelled {
+                        stage: TransportStage::Read,
+                        certainty,
+                    }
+                })
+            }
+        }
+    }
+
+    pub(crate) async fn retire_async(mut self) -> Result<(), TransportError> {
+        self.inner.retire_async().await
+    }
+}
+
+enum AwaitOutcome<T> {
+    Value(T),
+    Disconnected,
+    Cancelled,
+    TimedOut,
+}
+
+async fn await_oneshot_bounded_mut<T>(
+    rx: &mut oneshot::Receiver<T>,
+    deadline: Instant,
+    cancel_watch: Option<&watch::Receiver<bool>>,
+) -> AwaitOutcome<T> {
+    let sleep = core::pin::pin!(tokio::time::sleep_until(tokio::time::Instant::from_std(
+        deadline
+    )));
+    await_oneshot_bounded(rx, sleep, deadline, cancel_watch).await
+}
+
+async fn await_oneshot_bounded<T>(
+    rx: &mut oneshot::Receiver<T>,
+    mut sleep: Pin<&mut tokio::time::Sleep>,
+    deadline: Instant,
+    cancel_watch: Option<&watch::Receiver<bool>>,
+) -> AwaitOutcome<T> {
+    let mut rx_pin = Pin::new(rx);
+    let mut cancel_rx = cancel_watch.cloned();
+    let mut cancel_fut = cancel_rx.as_mut().map(|w| Box::pin(w.wait_for(|v| *v)));
+
+    poll_fn(|cx| {
+        if let Poll::Ready(res) = rx_pin.as_mut().poll(cx) {
+            return Poll::Ready(match res {
+                Ok(v) => AwaitOutcome::Value(v),
+                Err(_) => AwaitOutcome::Disconnected,
+            });
+        }
+        if let Some(ref mut cf) = cancel_fut
+            && let Poll::Ready(Ok(_)) = cf.as_mut().poll(cx)
+        {
+            return Poll::Ready(AwaitOutcome::Cancelled);
+        }
+        if Instant::now() >= deadline {
+            return Poll::Ready(AwaitOutcome::TimedOut);
+        }
+        if sleep.as_mut().poll(cx).is_ready() {
+            cx.waker().wake_by_ref();
+        }
+        Poll::Pending
+    })
+    .await
 }
 
 struct OwnerLifecycle {
@@ -561,15 +1054,17 @@ fn owner_thread_entry(
     reservation: PreSpawnReservation,
     wide_name: WidePipeName,
     config: TransportConfig,
-    cancel_token: GenerationCancelToken,
+    owner_cancel: Arc<GenerationCancelToken>,
     connect_deadline: Instant,
-    startup_tx: SyncSender<Result<(), TransportError>>,
+    startup_tx: ReplyChannel<Result<(), TransportError>>,
     cmd_rx: mpsc::Receiver<OwnerCommand>,
     hooks: TestOwnerHooks,
 ) {
     // Line 1 of spawned thread: transfer generation settlement ownership strictly to owner!
     let ticket = reservation.enter_owner_thread();
     let mut lifecycle = OwnerLifecycle::new(ticket);
+    // Drop the owner's token before publishing settlement through lifecycle.
+    let cancel_token = owner_cancel;
 
     #[cfg(test)]
     if hooks.force_fail_handshake {
@@ -659,6 +1154,14 @@ fn owner_thread_entry(
 
     lifecycle.attach_session(session);
 
+    #[cfg(test)]
+    if let Some((tx, rx)) = &hooks.on_after_session_attached_before_startup_reply {
+        let _ = tx.send(());
+        if let Ok(release) = rx.lock() {
+            let _ = release.recv_timeout(Duration::from_secs(5));
+        }
+    }
+
     if startup_tx.send(Ok(())).is_err() {
         // Caller dropped startup receiver early; `lifecycle` still drains/retires safely on drop.
         return;
@@ -672,6 +1175,7 @@ fn owner_thread_entry(
                 request_bytes,
                 deadline,
                 reply,
+                submission,
             } => {
                 let res = {
                     let sess = lifecycle.session.as_mut().expect("attached session");
@@ -684,6 +1188,7 @@ fn owner_thread_entry(
                         request_bytes,
                         deadline,
                         &hooks,
+                        submission.as_deref(),
                     )
                 };
                 let invalidate = match &res {
@@ -777,15 +1282,11 @@ fn connect_and_configure_pipe(
                         }
                         continue;
                     }
-                    Err(wait_gle) if is_file_not_found_error(wait_gle) => {
-                        return Err(TransportError::Unavailable {
-                            stage: TransportStage::Connect,
-                            kind: AvailabilityKind::Absent,
-                            win32_code: Some(wait_gle),
-                            certainty: DeliveryCertainty::NotSent,
-                        });
-                    }
-                    Err(_) => {
+                    Err(wait_gle) => {
+                        // The pipe can disappear (or lose its last instance) after the
+                        // preceding `CreateFileW` reported `ERROR_PIPE_BUSY`. Retry
+                        // `CreateFileW` to classify the current state instead of letting
+                        // a stale `WaitNamedPipeW` observation override that result.
                         let Some(after_ms) = deadline_to_win32_ms(Instant::now(), connect_deadline)
                         else {
                             return Err(TransportError::Unavailable {
@@ -795,7 +1296,12 @@ fn connect_and_configure_pipe(
                                 certainty: DeliveryCertainty::NotSent,
                             });
                         };
-                        let sleep_ms = backoff_ms.min(after_ms).max(1);
+                        let retry_backoff_ms = if is_file_not_found_error(wait_gle) {
+                            1
+                        } else {
+                            backoff_ms
+                        };
+                        let sleep_ms = retry_backoff_ms.min(after_ms).max(1);
                         let cancel_ev = cancel_token.ctrl_event_arc();
                         match cancel_ev.wait_bounded(sleep_ms) {
                             WaitOutcome::Signaled => {
@@ -916,6 +1422,7 @@ fn run_single_exchange(
     request_bytes: Vec<u8>,
     deadline: Instant,
     hooks: &TestOwnerHooks,
+    submission: Option<&RequestSlot>,
 ) -> Result<ExchangeResult, TransportError> {
     let request_len = request_bytes.len();
     let _ = hooks;
@@ -981,6 +1488,18 @@ fn run_single_exchange(
     #[cfg(test)]
     if hooks.panic_on_write {
         panic!("intentional owner panic at pre-write checkpoint");
+    }
+
+    #[cfg(test)]
+    if let Some(hook) = &hooks.on_before_native_submission {
+        hook(cancel_token);
+    }
+
+    if submission.is_some_and(|slot| !slot.try_enter_native_submission()) {
+        return Err(TransportError::Cancelled {
+            stage: TransportStage::Write,
+            certainty: DeliveryCertainty::NotSent,
+        });
     }
 
     // Step 3: Single native WriteFile submission

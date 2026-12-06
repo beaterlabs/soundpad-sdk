@@ -14,9 +14,17 @@ const APPROVED_UNSAFE_FILES: [&str; 2] = [
     "src/transport/windows/tests/ffi.rs",
 ];
 
-const REQUIRED_FORBID_MODULES: [&str; 12] = [
+const REQUIRED_FORBID_MODULES: [&str; 20] = [
     "src/error.rs",
     "src/model.rs",
+    "src/client/mod.rs",
+    "src/client/config.rs",
+    "src/client/state.rs",
+    "src/client/worker.rs",
+    "src/client/tests/mod.rs",
+    "src/client/tests/mock_transport.rs",
+    "src/client/tests/matrix.rs",
+    "src/client/tests/win_teardown.rs",
     "src/protocol/mod.rs",
     "src/transport/policy.rs",
     "src/transport/audit.rs",

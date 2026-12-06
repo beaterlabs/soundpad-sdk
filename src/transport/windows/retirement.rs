@@ -3,30 +3,37 @@
 
 #![forbid(unsafe_code)]
 
+use core::future::poll_fn;
 use core::sync::atomic::{AtomicBool, Ordering};
+use core::task::{Context, Poll, Waker};
+use std::future::Future;
 use std::sync::{Arc, Condvar, Mutex};
+#[cfg(test)]
+use std::time::Duration;
 use std::time::Instant;
+
+use tokio::sync::watch;
 
 use crate::error::{DeliveryCertainty, FramingFailureKind, TransportError, TransportStage};
 use crate::transport::windows::ffi::ManualResetEvent;
 
 /// Generation-scoped cancellation handle. Canceling generation `N` can never
 /// signal or corrupt generation `N + 1`.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(crate) struct GenerationCancelToken {
     gen_id: u64,
-    canceled: Arc<AtomicBool>,
+    canceled: AtomicBool,
     ctrl_event: Arc<ManualResetEvent>,
 }
 
 impl GenerationCancelToken {
-    pub(super) fn new(gen_id: u64) -> Result<Self, u32> {
+    pub(super) fn new(gen_id: u64) -> Result<Arc<Self>, u32> {
         let ctrl_event = Arc::new(ManualResetEvent::new_unsignaled()?);
-        Ok(Self {
+        Ok(Arc::new(Self {
             gen_id,
-            canceled: Arc::new(AtomicBool::new(false)),
+            canceled: AtomicBool::new(false),
             ctrl_event,
-        })
+        }))
     }
 
     pub(crate) fn generation_id(&self) -> u64 {
@@ -62,6 +69,9 @@ struct CoordinatorState {
     active_gen: Option<u64>,
     retiring_gen: Option<u64>,
     poisoned_unsettled: bool,
+    last_settled_at: Option<Instant>,
+    next_waiter_id: u64,
+    async_waiters: Vec<(u64, Waker)>,
     #[cfg(test)]
     test_retirement_delay: Option<core::time::Duration>,
 }
@@ -74,9 +84,31 @@ impl CoordinatorState {
             active_gen: None,
             retiring_gen: None,
             poisoned_unsettled: false,
+            last_settled_at: None,
+            next_waiter_id: 1,
+            async_waiters: Vec::new(),
             #[cfg(test)]
             test_retirement_delay: None,
         }
+    }
+
+    fn take_async_waiters(&mut self) -> Vec<Waker> {
+        self.async_waiters.drain(..).map(|(_, w)| w).collect()
+    }
+
+    fn register_waiter(&mut self, waiter_slot: &mut Option<u64>, waker: &Waker) {
+        if let Some(id) = *waiter_slot
+            && let Some((_, existing)) = self.async_waiters.iter_mut().find(|(wid, _)| *wid == id)
+        {
+            if !existing.will_wake(waker) {
+                *existing = waker.clone();
+            }
+            return;
+        }
+        let id = self.next_waiter_id;
+        self.next_waiter_id = self.next_waiter_id.wrapping_add(1).max(1);
+        *waiter_slot = Some(id);
+        self.async_waiters.push((id, waker.clone()));
     }
 }
 
@@ -105,10 +137,32 @@ impl RetirementCoordinator {
     }
 
     #[cfg(test)]
-    pub(super) fn set_test_retirement_delay(&self, delay: Option<core::time::Duration>) {
+    pub(crate) fn set_test_retirement_delay(&self, delay: Option<core::time::Duration>) {
         if let Ok(mut guard) = self.state.lock() {
             guard.test_retirement_delay = delay;
         }
+    }
+
+    pub(super) fn check_poisoned(
+        &self,
+        stage: TransportStage,
+        certainty: DeliveryCertainty,
+    ) -> Result<(), TransportError> {
+        let guard = self.state.lock().map_err(|_| TransportError::Framing {
+            stage,
+            kind: FramingFailureKind::CoordinatorPoisoned,
+            win32_code: None,
+            certainty,
+        })?;
+        if guard.poisoned_unsettled {
+            return Err(TransportError::Framing {
+                stage,
+                kind: FramingFailureKind::CompletionUncertain,
+                win32_code: None,
+                certainty,
+            });
+        }
+        Ok(())
     }
 
     #[cfg(test)]
@@ -119,13 +173,35 @@ impl RetirementCoordinator {
     }
 
     #[cfg(test)]
-    pub(super) fn snapshot(&self) -> Result<(Option<u64>, Option<u64>, bool), ()> {
+    pub(crate) fn snapshot(&self) -> Result<(Option<u64>, Option<u64>, bool), ()> {
         let guard = self.state.lock().map_err(|_| ())?;
         Ok((
             guard.active_gen,
             guard.retiring_gen,
             guard.poisoned_unsettled,
         ))
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn stress_async_wakeup_race(
+        self: &Arc<Self>,
+        iterations: usize,
+    ) -> Result<(), TransportError> {
+        for _ in 0..iterations {
+            let dl = Instant::now() + Duration::from_secs(2);
+            let pre = self.reserve_generation_async(dl, None).await?;
+            let gen_id = pre.gen_id();
+            let ticket = pre.enter_owner_thread();
+            self.begin_retire(gen_id);
+
+            let mover = std::thread::spawn(move || {
+                ticket.finish(true);
+            });
+            self.wait_until_retired_async(gen_id, Instant::now() + Duration::from_secs(2))
+                .await?;
+            let _ = mover.join();
+        }
+        Ok(())
     }
 
     #[cfg(test)]
@@ -218,6 +294,7 @@ impl RetirementCoordinator {
                 None => guard.exhausted = true,
             }
             guard.active_gen = Some(gen_id);
+            guard.last_settled_at = None;
             return Ok(PreSpawnReservation {
                 coordinator: Arc::clone(self),
                 gen_id,
@@ -226,16 +303,196 @@ impl RetirementCoordinator {
         }
     }
 
+    /// Atomically reserves the next generation slot without blocking the
+    /// calling Tokio executor thread while a prior generation finishes retiring.
+    pub(super) async fn reserve_generation_async(
+        self: &Arc<Self>,
+        deadline: Instant,
+        caller_cancel: Option<&watch::Receiver<bool>>,
+    ) -> Result<PreSpawnReservation, TransportError> {
+        let mut waiter = AsyncWaiterGuard::new(self);
+        let mut sleep = Box::pin(tokio::time::sleep_until(tokio::time::Instant::from_std(
+            deadline,
+        )));
+        let mut cancel_rx_watch = caller_cancel.cloned();
+
+        let wait_fut = poll_fn(|cx: &mut Context<'_>| {
+            if caller_cancel.is_some_and(|rx| *rx.borrow()) {
+                return Poll::Ready(Err(TransportError::Cancelled {
+                    stage: TransportStage::Coordination,
+                    certainty: DeliveryCertainty::NotSent,
+                }));
+            }
+
+            let mut guard = match self.state.lock() {
+                Ok(g) => g,
+                Err(_) => {
+                    return Poll::Ready(Err(coordination_error(
+                        FramingFailureKind::CoordinatorPoisoned,
+                    )));
+                }
+            };
+
+            if guard.poisoned_unsettled {
+                return Poll::Ready(Err(coordination_error(
+                    FramingFailureKind::CompletionUncertain,
+                )));
+            }
+            if guard.active_gen.is_some() {
+                return Poll::Ready(Err(coordination_error(
+                    FramingFailureKind::ActiveGenerationBusy,
+                )));
+            }
+            let retiring = guard.retiring_gen.is_some();
+            if Instant::now() >= deadline {
+                return Poll::Ready(Err(if retiring {
+                    coordination_error(FramingFailureKind::PreviousGenerationRetiring)
+                } else {
+                    TransportError::DeadlineExceeded {
+                        stage: TransportStage::Connect,
+                        certainty: DeliveryCertainty::NotSent,
+                    }
+                }));
+            }
+            if retiring {
+                guard.register_waiter(&mut waiter.waiter_id, cx.waker());
+                drop(guard);
+                if sleep.as_mut().poll(cx).is_ready() {
+                    cx.waker().wake_by_ref();
+                }
+                return Poll::Pending;
+            }
+
+            if guard.exhausted {
+                return Poll::Ready(Err(coordination_error(
+                    FramingFailureKind::GenerationExhausted,
+                )));
+            }
+
+            let gen_id = guard.next_gen_id;
+            match gen_id.checked_add(1) {
+                Some(next) => guard.next_gen_id = next,
+                None => guard.exhausted = true,
+            }
+            guard.active_gen = Some(gen_id);
+            guard.last_settled_at = None;
+            Poll::Ready(Ok(PreSpawnReservation {
+                coordinator: Arc::clone(self),
+                gen_id,
+                handed_to_owner: false,
+            }))
+        });
+
+        // Drive persistent cancel watch cleanly alongside `wait_fut` without dropping `changed()`.
+        let Some(ref mut cancel_rx) = cancel_rx_watch else {
+            return wait_fut.await;
+        };
+        let mut wait_fut = Box::pin(wait_fut);
+        let mut cancel_fut = Box::pin(cancel_rx.wait_for(|v| *v));
+        poll_fn(|cx: &mut Context<'_>| {
+            if let Poll::Ready(res) = wait_fut.as_mut().poll(cx) {
+                return Poll::Ready(res);
+            }
+            if let Poll::Ready(Ok(_)) = cancel_fut.as_mut().poll(cx) {
+                return Poll::Ready(Err(TransportError::Cancelled {
+                    stage: TransportStage::Coordination,
+                    certainty: DeliveryCertainty::NotSent,
+                }));
+            }
+            Poll::Pending
+        })
+        .await
+    }
+
     /// Transitions an active generation into `retiring_gen` ONLY if it is still
     /// `active_gen`. Never revives an already-settled generation.
-    pub(super) fn begin_retire(&self, gen_id: u64) {
-        if let Ok(mut guard) = self.state.lock()
-            && guard.active_gen == Some(gen_id)
-        {
-            guard.active_gen = None;
-            guard.retiring_gen = Some(gen_id);
-            self.settled_cvar.notify_all();
+    pub(crate) fn begin_retire(&self, gen_id: u64) {
+        let waiters = match self.state.lock() {
+            Ok(mut guard) => {
+                if guard.active_gen == Some(gen_id) {
+                    guard.active_gen = None;
+                    guard.retiring_gen = Some(gen_id);
+                    self.settled_cvar.notify_all();
+                    guard.take_async_waiters()
+                } else {
+                    Vec::new()
+                }
+            }
+            Err(_) => Vec::new(),
+        };
+        for w in waiters {
+            w.wake();
         }
+    }
+
+    /// Waits boundedly and asynchronously for the native owner thread to settle
+    /// generation `gen_id`. Expiration preserves `retiring_gen` so replacement
+    /// generations remain fenced until kernel drain finishes.
+    pub(crate) async fn wait_until_retired_async(
+        &self,
+        gen_id: u64,
+        cleanup_deadline: Instant,
+    ) -> Result<(), TransportError> {
+        self.wait_for_settlement(Some(gen_id), Some(cleanup_deadline))
+            .await
+    }
+
+    pub(crate) async fn wait_until_settled_by(
+        &self,
+        deadline: Instant,
+    ) -> Result<(), TransportError> {
+        self.wait_for_settlement(None, Some(deadline)).await
+    }
+
+    async fn wait_for_settlement(
+        &self,
+        generation: Option<u64>,
+        deadline: Option<Instant>,
+    ) -> Result<(), TransportError> {
+        let mut waiter = AsyncWaiterGuard::new(self);
+        let mut sleep = deadline.map(|when| {
+            Box::pin(tokio::time::sleep_until(tokio::time::Instant::from_std(
+                when,
+            )))
+        });
+        poll_fn(|cx| {
+            let Ok(mut guard) = self.state.lock() else {
+                return Poll::Ready(Err(cleanup_error(FramingFailureKind::CoordinatorPoisoned)));
+            };
+            if guard.poisoned_unsettled {
+                return Poll::Ready(Err(cleanup_error(FramingFailureKind::CompletionUncertain)));
+            }
+            let still_live = match generation {
+                Some(id) => guard.active_gen == Some(id) || guard.retiring_gen == Some(id),
+                None => guard.active_gen.is_some() || guard.retiring_gen.is_some(),
+            };
+            if !still_live {
+                if deadline.is_some_and(|limit| {
+                    guard
+                        .last_settled_at
+                        .is_some_and(|settled_at| settled_at > limit)
+                }) {
+                    return Poll::Ready(Err(cleanup_error(FramingFailureKind::CleanupTimedOut)));
+                }
+                Poll::Ready(Ok(()))
+            } else if deadline.is_some_and(|limit| Instant::now() >= limit) {
+                // The coordinator mutex defines the settlement/deadline
+                // arbitration: a prior clear wins; a still-live owner at the
+                // deadline remains unsettled regardless of a later poll.
+                Poll::Ready(Err(cleanup_error(FramingFailureKind::CleanupTimedOut)))
+            } else {
+                guard.register_waiter(&mut waiter.waiter_id, cx.waker());
+                drop(guard);
+                if sleep
+                    .as_mut()
+                    .is_some_and(|timer| timer.as_mut().poll(cx).is_ready())
+                {
+                    cx.waker().wake_by_ref();
+                }
+                Poll::Pending
+            }
+        })
+        .await
     }
 
     /// Waits boundedly for the native owner thread to settle generation `gen_id`.
@@ -292,14 +549,21 @@ impl RetirementCoordinator {
     }
 
     fn release_pre_spawn(&self, gen_id: u64) {
-        if let Ok(mut guard) = self.state.lock() {
-            if guard.active_gen == Some(gen_id) {
-                guard.active_gen = None;
+        let waiters = match self.state.lock() {
+            Ok(mut guard) => {
+                if guard.active_gen == Some(gen_id) {
+                    guard.active_gen = None;
+                }
+                if guard.retiring_gen == Some(gen_id) {
+                    guard.retiring_gen = None;
+                }
+                self.settled_cvar.notify_all();
+                guard.take_async_waiters()
             }
-            if guard.retiring_gen == Some(gen_id) {
-                guard.retiring_gen = None;
-            }
-            self.settled_cvar.notify_all();
+            Err(_) => Vec::new(),
+        };
+        for w in waiters {
+            w.wake();
         }
     }
 
@@ -317,8 +581,9 @@ impl RetirementCoordinator {
             std::thread::sleep(d);
         }
 
-        match self.state.lock() {
+        let waiters = match self.state.lock() {
             Ok(mut guard) => {
+                let owned = guard.active_gen == Some(gen_id) || guard.retiring_gen == Some(gen_id);
                 if guard.active_gen == Some(gen_id) {
                     guard.active_gen = None;
                 }
@@ -329,7 +594,11 @@ impl RetirementCoordinator {
                     // Sticky fail-closed poison: never cleared by any subsequent operation.
                     guard.poisoned_unsettled = true;
                 }
+                if owned {
+                    guard.last_settled_at = Some(Instant::now());
+                }
                 self.settled_cvar.notify_all();
+                guard.take_async_waiters()
             }
             Err(poisoned) => {
                 let mut guard = poisoned.into_inner();
@@ -339,9 +608,56 @@ impl RetirementCoordinator {
                 if guard.retiring_gen == Some(gen_id) {
                     guard.retiring_gen = None;
                 }
+                guard.last_settled_at = Some(Instant::now());
                 guard.poisoned_unsettled = true;
                 self.settled_cvar.notify_all();
+                guard.take_async_waiters()
             }
+        };
+        for w in waiters {
+            w.wake();
+        }
+    }
+}
+
+fn coordination_error(kind: FramingFailureKind) -> TransportError {
+    TransportError::Framing {
+        stage: TransportStage::Coordination,
+        kind,
+        win32_code: None,
+        certainty: DeliveryCertainty::NotSent,
+    }
+}
+
+fn cleanup_error(kind: FramingFailureKind) -> TransportError {
+    TransportError::Framing {
+        stage: TransportStage::Cleanup,
+        kind,
+        win32_code: None,
+        certainty: DeliveryCertainty::MayHaveExecuted,
+    }
+}
+
+struct AsyncWaiterGuard<'a> {
+    coordinator: &'a RetirementCoordinator,
+    waiter_id: Option<u64>,
+}
+
+impl<'a> AsyncWaiterGuard<'a> {
+    const fn new(coordinator: &'a RetirementCoordinator) -> Self {
+        Self {
+            coordinator,
+            waiter_id: None,
+        }
+    }
+}
+
+impl Drop for AsyncWaiterGuard<'_> {
+    fn drop(&mut self) {
+        if let Some(id) = self.waiter_id.take()
+            && let Ok(mut guard) = self.coordinator.state.lock()
+        {
+            guard.async_waiters.retain(|(wid, _)| *wid != id);
         }
     }
 }

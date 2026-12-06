@@ -10,6 +10,7 @@
 use core::sync::atomic::{AtomicUsize, Ordering};
 use core::time::Duration;
 use std::sync::{Arc, Mutex, mpsc};
+use std::time::Instant;
 
 use crate::error::{
     AvailabilityKind, DeliveryCertainty, FrameDisposition, FramingFailureKind, InputArgumentKind,
@@ -130,6 +131,52 @@ fn t01_message_mode_round_trip_and_t02_exact_single_client_write() {
         .unwrap()
     );
     srv.stop_and_join();
+}
+
+#[test]
+fn t29_retirement_deadline_uses_owner_settlement_timestamp_after_late_poll() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let coordinator = RetirementCoordinator::new();
+
+    // Owner settlement is recorded before the deadline, but the async waiter
+    // is first polled only after that deadline has passed.
+    let reservation = coordinator
+        .reserve_generation(Instant::now() + Duration::from_secs(1), None)
+        .unwrap();
+    let early_gen = reservation.gen_id();
+    let early_ticket = reservation.enter_owner_thread();
+    coordinator.begin_retire(early_gen);
+    let early_deadline = Instant::now() + Duration::from_millis(80);
+    early_ticket.finish(true);
+    std::thread::sleep(Duration::from_millis(100));
+    runtime
+        .block_on(coordinator.wait_until_retired_async(early_gen, early_deadline))
+        .expect("settlement before the deadline remains success after a late poll");
+
+    // Conversely, settlement after an already-expired deadline must not look
+    // successful merely because the coordinator is empty when next inspected.
+    let reservation = coordinator
+        .reserve_generation(Instant::now() + Duration::from_secs(1), None)
+        .unwrap();
+    let late_gen = reservation.gen_id();
+    let late_ticket = reservation.enter_owner_thread();
+    coordinator.begin_retire(late_gen);
+    let expired_deadline = Instant::now() - Duration::from_millis(1);
+    late_ticket.finish(true);
+    let late_result =
+        runtime.block_on(coordinator.wait_until_retired_async(late_gen, expired_deadline));
+    assert!(matches!(
+        late_result,
+        Err(TransportError::Framing {
+            kind: FramingFailureKind::CleanupTimedOut,
+            certainty: DeliveryCertainty::MayHaveExecuted,
+            ..
+        })
+    ));
+    drop(runtime);
 }
 
 #[test]
