@@ -1,6 +1,6 @@
 # Development roadmap
 
-The M0 documentation has been approved, the reviewed M1 engineering foundation passed native hosted CI, M2 portable protocol implementation has been accepted and merged into `main` ([PR #1](https://github.com/beaterlabs/soundpad-rs/pull/1)), and staged M3 Windows named-pipe transport has been accepted and merged into `main` ([PR #2](https://github.com/beaterlabs/soundpad-rs/pull/2), merge commit `23aebee5fc2bde0c954fa014ad9221897a27d3e4`). Cross-platform verification, merge evidence, and carried-forward obligations are recorded in [PLANS.md](../PLANS.md#m3-execution-and-verification). M4 through M10 remain proposed and require separate scope authorization when reached. Save gate evidence with a revision, command, environment, and result. See [M1 qualification](../PLANS.md#hosted-qualification), [quality gates](QUALITY_GATES.md) for release-wide commands, and [testing](TESTING.md) for suite names or invocations.
+M0 documentation was approved and the M1 engineering foundation passed native hosted CI. The M2 portable protocol implementation and staged M3 Windows transport are on `main`. M4 has staged engineering acceptance on `main` following the merge of PR #3. M5 through M10 require separate implementation authorization. Save gate evidence with a revision, command, environment, and result. [M1 qualification](../PLANS.md#hosted-qualification) · [M2 PR #1](https://github.com/beaterlabs/soundpad-rs/pull/1) · [M3 PR #2](https://github.com/beaterlabs/soundpad-rs/pull/2) · [M4 acceptance record](../PLANS.md#m4-staged-acceptance-on-main) · [Quality gates](QUALITY_GATES.md) · [Testing](TESTING.md)
 
 | Milestone | Objective and scope | Dependencies and implementation tasks | Deliverables | Verification and exit gate | Known risks |
 | --- | --- | --- | --- | --- | --- |
@@ -26,7 +26,7 @@ M3 has received **staged acceptance** on `main` ([PR #2](https://github.com/beat
 - Cross-platform hosted CI qualification on Windows (`66` passed, `3` ignored), Linux (`44` passed), macOS (`44` passed), and Dependency policy across Rust `1.100.1` and MSRV `1.88.0`.
 - Previously observed Steam Soundpad `4.0.35` (`RC 1.1.2`, `IsTrial = false`) read-only communication, message-mode framing with `1`-/`32`-/`4096`-byte read buffers (`P01`), and both `SECURITY_IDENTIFICATION` and `SECURITY_ANONYMOUS` SQOS modes.
 
-This is **staged engineering acceptance, not full Soundpad compatibility**, keeps [ADR 0002](adr/0002-response-framing.md) **provisional** where evidence remains incomplete, and does not weaken `M7`–`M10` release requirements. The following open obligations carry forward:
+M3 received staged engineering acceptance. [ADR 0002](adr/0002-response-framing.md) remains provisional, and the `M7`–`M10` release requirements still apply. These obligations were open at M3 acceptance. The M4 disposition follows below.
 
 - Final-revision live read-only Steam regression verification (following M3.3 `ffi.rs` shared-helper extraction).
 - Standalone paid Soundpad qualification (`M8`).
@@ -38,3 +38,13 @@ This is **staged engineering acceptance, not full Soundpad compatibility**, keep
 - Runtime-teardown and worker lifecycle qualification in `M4` (implemented on `feat/m4-client-lifecycle`; local verification, independent review, and hosted CI evidence are recorded in PR #3 and PLANS.md, with live probes awaiting separate authorization).
 - Test-harness watchdog and prolonged native cleanup hardening in `M7`.
 - All release-wide security, performance, reliability, and compatibility gates (`M7`, `M9`–`M10`).
+
+## Staged M4 acceptance and carried-forward obligations
+
+M4 was merged in [PR #3](https://github.com/beaterlabs/soundpad-rs/pull/3) at `90d5298785f891c8d8e351c313386b15cdd82de8`. The qualified feature revision was `d4223f88bbfaabf7be0a2d5b22e4eec458912568`. It added only the M4.3 evidence to the live-tested implementation `5d96f777ccbf4f5e27b4fd426e24d0230c7381d2`. All four hosted jobs passed on the feature revision and merge commit. Per toolchain, Windows reported 117 tests passed and 4 ignored, Ubuntu and macOS each reported 80 passed, and every platform passed three doctests. The lifecycle filters passed 48 tests on Windows and 34 on Ubuntu and macOS. Dependency policy passed. [Qualified PR run 47586441599](https://github.com/beaterlabs/soundpad-rs/actions/runs/47586441599) · [Merge run 47586735904](https://github.com/beaterlabs/soundpad-rs/actions/runs/47586735904)
+
+Acceptance covers the typed async client, bounded serialized dispatch, absolute deadlines, cancellation and recovery, conservative delivery certainty, and shared shutdown with runtime-independent native settlement. The M4 worker lifecycle gate and the carried-forward read-only Steam regression passed on the approved implementation. Eight exact live invocations on Rust `1.100.1` and `1.88.0` verified the four initial public operations, native settlement, P01 and both QoS modes for Steam Soundpad 4.0.35. Full compatibility and stable release acceptance require separate evidence. [Live and staged acceptance record](../PLANS.md#m43-staged-acceptance-record)
+
+- M7 carries forward investigation of the unexplained L48 stall, the historical `t17` handle-count observation and soak testing, prolonged native cleanup, watchdog hardening, sustained concurrency and recovery, and larger real Soundpad responses.
+- Remaining P02–P14 probes, all 58 live forms `I-01` through `I-58`, and standalone paid and trial compatibility remain open. Live version-response framing on Steam supports the current design. [ADR 0002](adr/0002-response-framing.md) stays provisional for the remaining evidence.
+- All M7–M10 security, performance, reliability, compatibility and release gates remain in force. M5 implementation awaits maintainer approval. The repository remains private with Cargo publishing disabled.
