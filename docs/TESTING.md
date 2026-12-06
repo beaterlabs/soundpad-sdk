@@ -1,8 +1,10 @@
 # Testing strategy
 
-Every command form maps to a portable case `U-nn` and a real-Soundpad case `I-nn` in [API coverage](API_COVERAGE.md). Label cases planned until they execute. Store results with the tested SDK revision, toolchain, OS architecture, package versions, fixture revision and sanitized observations.
+Every command form maps to a portable codec case `U-nn`, a portable public-wrapper case `W-nn`, and a real-Soundpad case `I-nn` in [API coverage](API_COVERAGE.md). Label cases planned until they execute. Store results with the tested SDK revision, toolchain, OS architecture, package versions, fixture revision and sanitized observations.
 
 ## Unit and command coverage
+
+W-01 through W-58 use scripted replies and the actual public methods. Each verifies its `CommandId`, reference-derived bytes, exact sends, typed success, and redacted errors from rejection or ambiguity, malformed encoding, mismatched response shape and cancellation before send. Constructor and borrowed-input cases cover public validation. The focused suite also verifies dropped-future accounting, FIFO ordering across mutations and queries, generation invalidation and no replay, clone shutdown, and structured result presence, storage transfer and limits. Windows `m5_native` cases exercise the same public path against isolated fake pipes. [API coverage](API_COVERAGE.md) · [Verification evidence](reviews/M5_PUBLIC_API_REVIEW.md)
 
 - Encode every form against independently authored fixtures with exact casing, argument order, delimiters and numeric bounds. Include omitted and explicit arguments, current/root sentinels, signed offsets, Unicode, and rejected path and text inputs. Cover input rejection before queue or transport activity.
 - Parse expected success and failure shapes for each form. Exercise status boundaries, invalid UTF-8, overflow, out-of-range values, enum variations, ordinary text beginning with `R`, empty lists, singletons, deep category trees, multiplicity, icons and missing fields. Track evidence for every exceptional mapping.

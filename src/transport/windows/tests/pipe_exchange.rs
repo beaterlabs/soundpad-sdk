@@ -221,8 +221,8 @@ fn t03_single_large_server_message_read_in_tiny_client_chunks_with_multibyte_utf
         let res = conn.exchange(&Command::GetSoundlist).unwrap();
         match res.parsed {
             ParsedResponse::SoundList(list) => {
-                assert_eq!(list.sounds.len(), 65);
-                assert_eq!(list.sounds[0].title.as_deref(), Some("Tést 音楽 😀 #1"));
+                assert_eq!(list.sounds().len(), 65);
+                assert_eq!(list.sounds()[0].title(), Some("Tést 音楽 😀 #1"));
             }
             other => panic!("expected SoundList, got {other:?}"),
         }

@@ -21,6 +21,14 @@ pub(crate) mod config;
 pub(crate) mod state;
 pub(crate) mod worker;
 
+mod categories;
+mod library;
+mod playback;
+mod recording;
+mod selection;
+mod status;
+mod volume;
+
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -271,11 +279,7 @@ impl Client {
     /// queue admission, lazy reconnect (if previously invalidated), pipe I/O,
     /// and bounded reply validation. Does not automatically retry after dispatch.
     pub async fn ping(&self) -> Result<(), Error> {
-        self.execute(Command::IsAlive, |resp| match resp {
-            ParsedResponse::Ack => Ok(()),
-            _ => Err(unexpected_shape("IsAlive")),
-        })
-        .await
+        self.execute_ack(Command::IsAlive).await
     }
 
     /// Queries the running Soundpad product version via `GetVersion()` (`RC-29`, min RC `1.0.0`).
@@ -309,6 +313,15 @@ impl Client {
         self.execute(Command::IsTrial, |resp| match resp {
             ParsedResponse::Flag(flag) => Ok(flag),
             _ => Err(unexpected_shape("IsTrial")),
+        })
+        .await
+    }
+
+    async fn execute_ack(&self, command: Command<'_>) -> Result<(), Error> {
+        let wire_name = command.descriptor().wire_name;
+        self.execute(command, |response| match response {
+            ParsedResponse::Ack => Ok(()),
+            _ => Err(unexpected_shape(wire_name)),
         })
         .await
     }

@@ -20,7 +20,7 @@ fn u23_u24_u25_soundlist_empty_singleton_ordered_and_optional_vs_empty_fields() 
         for id in [CommandId::Rc23, CommandId::Rc24, CommandId::Rc25] {
             let parsed = parse_response(id, xml, &limits).unwrap();
             match parsed {
-                ParsedResponse::SoundList(list) => assert!(list.sounds.is_empty()),
+                ParsedResponse::SoundList(list) => assert!(list.sounds().is_empty()),
                 other => panic!("unexpected variant: {other:?}"),
             }
         }
@@ -37,15 +37,15 @@ fn u23_u24_u25_soundlist_empty_singleton_ordered_and_optional_vs_empty_fields() 
     else {
         panic!("expected SoundList");
     };
-    assert_eq!(list.sounds.len(), 1);
-    let s = &list.sounds[0];
-    assert_eq!(s.index, SoundIndex::new(1).unwrap());
-    assert_eq!(s.url.as_deref(), Some(r"C:\Sounds\ba & dum.mp3"));
-    assert_eq!(s.artist.as_deref(), Some("")); // present empty is Some("")
-    assert_eq!(s.title.as_deref(), Some("ba <dum> 😀"));
-    assert_eq!(s.color, None); // absent attribute is None
-    assert_eq!(s.tag, None);
-    assert_eq!(s.play_count, Some(15));
+    assert_eq!(list.sounds().len(), 1);
+    let s = &list.sounds()[0];
+    assert_eq!(s.index(), SoundIndex::new(1).unwrap());
+    assert_eq!(s.url_text(), Some(r"C:\Sounds\ba & dum.mp3"));
+    assert_eq!(s.artist(), Some("")); // present empty is Some("")
+    assert_eq!(s.title(), Some("ba <dum> 😀"));
+    assert_eq!(s.color_text(), None); // absent attribute is None
+    assert_eq!(s.tag_text(), None);
+    assert_eq!(s.play_count(), Some(15));
 
     // Ordering preservation across multiple entries with optional color & tag present
     let ordered = br##"<Soundlist>
@@ -57,13 +57,13 @@ fn u23_u24_u25_soundlist_empty_singleton_ordered_and_optional_vs_empty_fields() 
     else {
         panic!("expected SoundList");
     };
-    assert_eq!(list.sounds.len(), 2);
-    assert_eq!(list.sounds[0].index, SoundIndex::new(3).unwrap());
-    assert_eq!(list.sounds[0].color.as_deref(), Some("#ff0000"));
-    assert_eq!(list.sounds[0].tag.as_deref(), Some("intro"));
-    assert_eq!(list.sounds[1].index, SoundIndex::new(1).unwrap());
-    assert_eq!(list.sounds[1].color, None);
-    assert_eq!(list.sounds[1].tag, None);
+    assert_eq!(list.sounds().len(), 2);
+    assert_eq!(list.sounds()[0].index(), SoundIndex::new(3).unwrap());
+    assert_eq!(list.sounds()[0].color_text(), Some("#ff0000"));
+    assert_eq!(list.sounds()[0].tag_text(), Some("intro"));
+    assert_eq!(list.sounds()[1].index(), SoundIndex::new(1).unwrap());
+    assert_eq!(list.sounds()[1].color_text(), None);
+    assert_eq!(list.sounds()[1].tag_text(), None);
 }
 
 #[test]
@@ -86,16 +86,14 @@ fn u53_u54_categories_nested_and_single_category_forms() {
     else {
         panic!("expected CategoryTree");
     };
-    assert_eq!(tree.categories.len(), 2);
-    assert_eq!(tree.categories[0].index, CategoryIndex::new(0).unwrap());
-    assert_eq!(tree.categories[0].hidden, Some(true));
-    assert_eq!(tree.categories[0].sounds.len(), 1);
-    assert_eq!(tree.categories[1].icon.as_deref(), Some("iVBORw0KGgo="));
-    assert_eq!(tree.categories[1].subcategories.len(), 1);
+    assert_eq!(tree.len(), 2);
+    assert_eq!(tree[0].index, CategoryIndex::new(0).unwrap());
+    assert_eq!(tree[0].hidden, Some(true));
+    assert_eq!(tree[0].sounds.as_ref().unwrap().len(), 1);
+    assert_eq!(tree[1].icon.as_deref(), Some("iVBORw0KGgo="));
+    assert_eq!(tree[1].subcategories.len(), 1);
     assert_eq!(
-        tree.categories[1].subcategories[0].sounds[0]
-            .title
-            .as_deref(),
+        tree[1].subcategories[0].sounds.as_ref().unwrap()[0].title(),
         Some("Nested Clip")
     );
 
@@ -577,7 +575,7 @@ fn xml_decl_validation_offsets_comment_chars_padded_refs_and_schema_edges() {
     else {
         panic!("expected SoundList");
     };
-    assert_eq!(list.sounds[0].title.as_deref(), Some("a b c"));
+    assert_eq!(list.sounds()[0].title(), Some("a b c"));
 
     // Decl ordering/duplicate/standalone/attribute limits
     let bad_decls: &[&[u8]] = &[

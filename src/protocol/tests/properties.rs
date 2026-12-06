@@ -225,10 +225,10 @@ proptest! {
             if let Ok(parsed) = parse_response(id, payload.as_bytes(), &limits) {
                 match parsed {
                     crate::protocol::response::ParsedResponse::SoundList(list) => {
-                        prop_assert!(list.sounds.len() < limits.max_xml_elements);
+                        prop_assert!(list.sounds().len() < limits.max_xml_elements);
                     }
                     crate::protocol::response::ParsedResponse::CategoryTree(tree) => {
-                        prop_assert!(tree.categories.len() < limits.max_xml_elements);
+                        prop_assert!(tree.len() < limits.max_xml_elements);
                     }
                     crate::protocol::response::ParsedResponse::Category(_) => {}
                     other => prop_assert!(false, "unexpected parsed shape {other:?}"),

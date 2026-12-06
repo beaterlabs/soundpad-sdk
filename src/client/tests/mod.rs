@@ -4,6 +4,7 @@
 
 #![forbid(unsafe_code)]
 
+mod m5_wrappers;
 pub(crate) mod mock_transport;
 
 #[path = "matrix.rs"]

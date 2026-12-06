@@ -1,6 +1,6 @@
 //! Typed asynchronous Rust SDK for Leppsoft Soundpad's Remote Control API.
 //!
-//! # Public API (M4)
+//! # Public API
 //! - [`Client`]: cloneable, thread-safe asynchronous client owning a single
 //!   serialized session worker and bounded FIFO queue (`32` queued/reserved
 //!   requests plus `1` active exchange by default).
@@ -9,6 +9,12 @@
 //!   redacted error model distinguishing proven [`DeliveryCertainty::NotSent`]
 //!   failures from conservative [`DeliveryCertainty::MayHaveExecuted`] states.
 //! - [`ProductVersion`], [`RemoteControlVersion`]: typed version responses.
+//! - Typed methods for all 58 documented Remote Control argument forms.
+//!   Their API and structured response schemas are pre-release.
+//!
+//! Mutations share the same request path as queries. An acknowledgement
+//! recognizes the server's reply. Reconcile any possibly executed mutation
+//! against application state before reissuing it explicitly.
 //!
 //! # Platform & Runtime Requirements
 //! Soundpad's Remote Control interface runs exclusively over a fixed local
@@ -43,20 +49,13 @@
 mod client;
 mod error;
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "M5 domain models remain crate-private until full command surface ships"
-    )
-)]
 mod model;
 
 #[cfg_attr(
     not(test),
     expect(
         dead_code,
-        reason = "Remaining 54 M5 command codecs remain crate-private until M5"
+        reason = "Portable builds and the private codec retain test and native-only entry points"
     )
 )]
 mod protocol;
@@ -75,4 +74,9 @@ pub use error::{
     ApplicationError, DeliveryCertainty, Error, ErrorKind, ErrorStage, FramingKind,
     InputFailureKind, ProtocolFailureKind,
 };
-pub use model::{ProductVersion, RemoteControlVersion};
+pub use model::{
+    Category, CategoryField, CategoryFields, CategoryIndex, CategoryParent, CategoryPosition,
+    CategorySelector, CategoryTree, CategoryView, MillisecondOffset, OutputLines, PlayStatus,
+    PlaybackTime, ProductVersion, RecordingPeak, RecordingTime, RemoteControlVersion, RemovalMode,
+    SeekPosition, Sound, SoundIndex, SoundList, SoundRange, SoundRow, Volume,
+};

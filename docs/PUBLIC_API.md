@@ -1,37 +1,63 @@
-# Proposed public API
+# Public API
 
-This is a design contract for early implementation. The [API matrix](API_COVERAGE.md) owns methods by wire form. Model shapes remain provisional until [the protocol probes](PROTOCOL.md#open-questions-and-probes) establish values and wire semantics.
+M5 locally implements 58 documented argument forms on one `Client`. The [API matrix](API_COVERAGE.md#wire-forms) lists the Rust methods, input and reply types, minimum RC versions, edition notes, and RC/U/W/I traceability. Structured response shapes are provisional until the relevant [protocol probes](PROTOCOL.md#open-questions-and-probes) establish the live contract.
 
 ## Client and configuration
 
-- Provide a cloneable `Client` with an async `connect` entry point and an immutable configuration with validated limits. Use a small configuration API with defaults. Introduce a builder only if M4 finds validation across options needs one. The application supplies an active Tokio runtime for Windows operations.
+- `Client` is cloneable, with async `connect` and `connect_with_config` entry points and a validated configuration. The application supplies an active Tokio runtime with a timer driver for Windows operations.
 - Methods borrow `&self` and return `Result<T, Error>`. Each clone shares the same worker and ordering. Independent client instances have independent connections, and the server can reject a busy endpoint. Queue capacity is exposed through the typed busy error. There is no user-supplied raw command or arbitrary pipe name for the initial SDK.
 - Expose an async `shutdown` operation that closes the shared client for all clones and waits for owned work to stop according to the [shutdown contract](CONNECTION_LIFECYCLE.md#shutdown). The last client handle triggers cleanup on drop. Call shutdown before tearing down the application's runtime to observe a cleanup result. Native ownership must still make runtime teardown safe. Connect contacts the pipe, and capability queries are explicit.
-- Expose `ping`, product version, RC version, and a typed trial query. A capability snapshot holds evidence and can report an unknown or rejected capability. Distinguish confirmed trial, confirmed paid, and unknown. Any cache is scoped to the connection generation and cleared on reconnect. Avoid inferring feature presence from a product version heuristic.
+- `ping`, `product_version`, `remote_control_version`, and `is_trial` retain their M4 contracts. Commands dispatch without hidden capability checks or retries. M6 owns capability discovery and caching. A failed `is_trial` establishes no entitlement.
 
 ## Models and intent
 
 | Types | Contract and open points |
 | --- | --- |
-| `SoundIndex`, `CategoryIndex`, `SoundRow`, `CategoryPosition`, `SoundRange` | Distinguish selectors by command. Check documented origins and range order, then verify remaining boundaries in P10. Values reference mutable list state and should be refreshed after relevant UI, SDK, or external edits. |
-| `CategorySelector`, `CategoryParent`, `OutputLines`, `CategoryFields`, `RemovalMode` | Use named choices for per-command sentinels, audio routes, optional payload fields, and list-only versus explicit disk removal. Keep wire flags internal. P10 and P11 determine remaining value combinations and dialog behavior. |
-| `Volume`, `MillisecondOffset`, `SeekPosition` | Enforce 0–100 for speaker volume and use a signed, checked wire conversion for relative time. Resolve accepted absolute seek boundaries with P07 and P11 before finalizing the public domain. |
-| `PlaybackTime`, `RecordingTime`, `RecordingPeak` | Use `Duration` for verified nonnegative millisecond values. Represent absent readings only after verifying an idle sentinel. Preserve recording peak as an integer in the verified domain until its unit and range are established. |
-| `PlayStatus`, `ProductVersion`, `RemoteControlVersion` | Distinguish the four vendor states, product version strings and RC comparison values. Retain unfamiliar values only when their representation can remain bounded and unambiguous. Unknown states never imply playback stopped. |
-| `SoundList`, `Sound`, `CategoryTree`, `Category` | Preserve order and mutable indexes. Validate optional fields with P10 evidence and distinguish omitted sound and icon fields from present empty fields. Publish stable timestamp, tag, icon, and path schemas only after verification. |
+| `SoundIndex`, `CategoryPosition` | `try_new(i32) -> Result<Self, Error>` and `get() -> i32`. Values start at one under the current policy. |
+| `CategoryIndex`, `SoundRow` | `try_new(i32) -> Result<Self, Error>` and `get() -> i32`. Values start at zero under the current policy. |
+| `SoundRange` | `try_new(from: SoundIndex, through: SoundIndex) -> Result<Self, Error>` with `from()` and `through()`. Both endpoints are included and a singleton is valid. |
+| `CategorySelector`, `CategoryParent` | `Index(CategoryIndex)` or command-specific `Current` and `Root` respectively. `as_index() -> Option<CategoryIndex>` exposes an explicit index. |
+| `OutputLines` | `SPEAKERS`, `MICROPHONE` and `BOTH` plus `try_new(speakers: bool, microphone: bool) -> Result<Self, Error>` and Boolean accessors `speakers()` and `microphone()`. Rejecting both flags false is an SDK policy. Live behavior of empty routing remains unverified. |
+| `CategoryFields` | `new(with_sounds: bool, with_icons: bool) -> Self`, accessors `with_sounds()` and `with_icons()`, and the constants `METADATA_ONLY`, `WITH_SOUNDS`, `WITH_ICONS` and `WITH_SOUNDS_AND_ICONS`. |
+| `RemovalMode` | `ListOnly` and `ListAndDiskWithConfirmation`. Disk removal is an explicit choice. |
+| `Volume` | `try_new(u8) -> Result<Self, Error>`, `get() -> u8`, `TryFrom<u8>` and `TryFrom<i32>`, and `From<Volume> for u8`. Accepts 0 through 100. |
+| `MillisecondOffset` | `from_millis(i32) -> Self`, `try_forward(u32)` and `try_backward(u32)` returning `Result<Self, Error>`, and `as_millis() -> i32`. Supports the full signed wire range. |
+| `SeekPosition` | `try_from_millis(i32) -> Result<Self, Error>` and `as_millis() -> i32`. Accepts zero through `i32::MAX` under the provisional absolute seek policy. |
+| `PlaybackTime`, `RecordingTime` | Parsed nonnegative milliseconds. Each exposes `as_duration() -> Duration` and converts into `Duration` via `From`. Negative readings return a typed error until idle sentinel semantics are verified. |
+| `RecordingPeak`, `PlayStatus` | `RecordingPeak::raw() -> i64` has unspecified units. `PlayStatus` supports `Stopped`, `Playing`, `Paused` and `Seeking`. Unknown states return a typed error. |
+| `ProductVersion`, `RemoteControlVersion` | `ProductVersion::as_str() -> &str` is the reported product version. `RemoteControlVersion::new(u16, u16, u16)` constructs a comparable protocol version with `major()`, `minor()` and `patch()` accessors. |
 
-Callers retain authority over scarce or destructive operations. Make recording, speaker/microphone routing, and disk removal explicit in types and docs. Treat an acknowledgement as the verified application response. Any guarantee about a subsequent observable effect requires P11.
+Indexes and positions refer to mutable UI or library state. Refresh selectors after relevant changes. P10 still covers index origins, insertion endpoints and stale selectors. P07 and P11 cover idle values and seek behavior. All fallible scalar constructors return redacted `InvalidInput` errors at `Validation` with `NotSent` and no command name.
 
-## Compatibility and documentation
+## Structured results
 
-Use constructors for validated values and non-exhaustive public enums where future cases are plausible. Avoid exposing parser, Windows, runtime, or dependency types in model and error signatures. Document units, capabilities, errors, state effects, retries, and cancellation for every method. Changes to these contracts and to stable support require a SemVer review. [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/) · [Quality gates](QUALITY_GATES.md)
+| Type | Accessors |
+| --- | --- |
+| `SoundList` | `sounds(&self) -> &[Sound]` in reply order. A recognized empty top-level list returns an empty slice. |
+| `Sound` | `index(&self) -> SoundIndex`, `play_count(&self) -> Option<u64>`, and optional `&str` accessors `url_text`, `artist`, `title`, `duration_text`, `added_on_text`, `color_text`, `tag_text` and `last_played_on_text`. |
+| `CategoryTree` | `categories(&self) -> impl ExactSizeIterator<Item = CategoryView<'_>> + '_` in reply order. |
+| `Category` | `as_view(&self) -> CategoryView<'_>`. |
+| `CategoryView<'a>` | `index() -> CategoryIndex`, `name() -> Option<&'a str>`, `category_type_raw() -> Option<i32>`, `hidden() -> Option<bool>`, `sounds() -> CategoryField<'a, [Sound]>`, `icon_text() -> CategoryField<'a, str>`, and `subcategories() -> impl ExactSizeIterator<Item = CategoryView<'a>> + 'a`. |
+| `CategoryField<'a, T>` | `was_requested(&self) -> bool` exposes caller intent. `present(&self) -> Option<&'a T>` exposes only values established by the parsed reply. |
 
-## M4 initial public API surface
+Absent text and explicit empty text remain distinct. Category descendants inherit the original request flags. Unexpectedly supplied icons and sounds remain observable. With the current fixture-derived grammar, a category with no direct `Sound` children has `present() == None` even if sounds were requested. The grammar has no verified empty category-sound collection marker. An explicit empty icon attribute gives `Some("")`. URL, timestamp, duration, color, tag, category type and icon contents retain their opaque meanings. P10 still covers field and wrapper shapes, optional field combinations and any established explicit empty collection shape.
+
+Structured models redact payloads in `Debug`. Their accessors intentionally expose the returned data. Owning types support `Clone` and `Eq`. Cloning those types deep-copies their allocated data outside the SDK's per-exchange budget. Borrowed views and fields are `Copy + Clone` and allocate nothing. Field accessors and iterators borrow the parser's original storage.
+
+## Mutation and edition behavior
+
+Every call uses one shared worker, one deadline and one request/reply exchange. A mutation acknowledgement establishes a recognized successful server response. Modal dialog completion and playback, capture, UI or filesystem effects require independent observation. After a failure with `MayHaveExecuted`, reconcile the outcome before explicitly reissuing. The SDK automatically replays no commands. Running action or effect validation is tracked in P11. [Connection lifecycle](CONNECTION_LIFECYCLE.md) · [Error handling](ERROR_HANDLING.md)
+
+Leppsoft documents that the trial edition rejects all `DoAddSound` forms and `DoRemoveSelectedEntries`. P12 will verify edition- and build-specific outcomes, including relevant play limits. The SDK preserves server rejection codes and performs no edition override. [Vendor Remote Control manual](https://www.leppsoft.com/soundpad/help/manual/tutorial/rc/)
+
+## Accepted M4 runtime contract
 
 Worker guards perform fail-closed cleanup when a Tokio task is dropped or unwinds. A process abort does not run those destructors, including when a worker panics in a `panic = "abort"` build.
 
-M4 promotes the initial public API surface strictly from `src/lib.rs` while leaving remaining M5 commands (`54/58` forms), M5 models (`Volume`, `PlayStatus`, `SoundList`, etc.), Windows installation discovery (`M6`), `protocol`, `transport`, and Tokio/Win32 internals private (`pub(crate)`):
+M4 established the public client, configuration and typed errors. M5 extends the same client. Protocol, transport and Tokio/Win32 implementation types remain private.
 
-- **Public exports:** `Client`, `ClientConfig`, `Error`, `ErrorKind` (`#[non_exhaustive]`), `ErrorStage` (`#[non_exhaustive]`), `DeliveryCertainty::{NotSent, MayHaveExecuted}`, `FramingKind` (`#[non_exhaustive]`), `InputFailureKind` (`#[non_exhaustive]`), `ProtocolFailureKind` (`#[non_exhaustive]`), `ApplicationError`, `ProductVersion`, and `RemoteControlVersion`.
-- **Operations (`Client`):** `connect()`, `connect_with_config(ClientConfig)`, `shutdown()`, `ping()` (`RC-41`), `product_version()` (`RC-29`), `remote_control_version()` (`RC-30`), and `is_trial()` (`RC-58`, RC `1.1.2+` — failed/rejected `is_trial()` never infers paid entitlement).
+The following export and method lists are the accepted M4 subset. The [current command inventory](API_COVERAGE.md#wire-forms) covers all 58 forms, and [models](#models-and-intent) and [structured results](#structured-results) cover the additional M5 types.
+
+- **M4 exports** include `Client`, `ClientConfig`, `Error`, `ErrorKind` (`#[non_exhaustive]`), `ErrorStage` (`#[non_exhaustive]`), `DeliveryCertainty::{NotSent, MayHaveExecuted}`, `FramingKind` (`#[non_exhaustive]`), `InputFailureKind` (`#[non_exhaustive]`), `ProtocolFailureKind` (`#[non_exhaustive]`), `ApplicationError`, `ProductVersion`, and `RemoteControlVersion`.
+- **M4 client methods** include `connect()`, `connect_with_config(ClientConfig)`, `shutdown()`, `ping()` (`RC-41`), `product_version()` (`RC-29`), `remote_control_version()` (`RC-30`), and `is_trial()` (`RC-58`, RC `1.1.2+`). A failed trial query establishes no entitlement.
 - **Runtime & timer-driver prerequisite:** On Windows, `Client::connect` / `Client::connect_with_config` requires an active Tokio runtime (`Handle::try_current()`) with its timer driver enabled (`#[tokio::main]` or `Builder::enable_time()`). Missing active runtime fails fast with `ErrorKind::RuntimeUnavailable` (`DeliveryCertainty::NotSent`, zero panic). Startup initializes a Tokio timer before spawning the worker or acquiring native owner resources. If a custom runtime omits `.enable_time()`, Tokio's documented timer-construction panic is preserved (including under `panic = "abort"`). Async progress requires the owning runtime to continue being driven; call `Client::shutdown` before runtime teardown to observe cleanup settlement cleanly. Non-Windows builds return `ErrorKind::UnsupportedPlatform` (`NotSent`). [ADR 0004](adr/0004-async-client-ownership-and-commitment.md)

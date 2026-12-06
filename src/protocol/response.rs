@@ -1,25 +1,24 @@
 //! Command-specific portable response parsing for complete candidate frames.
 
-use core::ops::ControlFlow;
+use core::{fmt, ops::ControlFlow};
 
 use crate::error::{
     ApplicationStatus, InvalidStatusKind, MalformedKind, ProtocolError, UnknownValueKind,
 };
 use crate::model::{
-    PlayStatus, PlaybackTime, ProductVersion, RecordingPeak, RecordingTime, RemoteControlVersion,
-    Volume,
+    CategoryNode, PlayStatus, PlaybackTime, ProductVersion, RecordingPeak, RecordingTime,
+    RemoteControlVersion, SoundList, Volume,
 };
 use crate::protocol::command::{CommandId, ResponseShape};
 use crate::protocol::limits::ProtocolLimits;
 use crate::protocol::xml::{
-    Category, CategoryTree, NoDeadline, ParseControl, SoundList, parse_category_tree,
-    parse_single_category, parse_sound_list,
+    NoDeadline, ParseControl, parse_category_tree, parse_single_category, parse_sound_list,
 };
 
 const MAX_PRODUCT_VERSION_BYTES: usize = 64;
 
 /// Typed parsed outcome corresponding to a command's expected [`ResponseShape`].
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) enum ParsedResponse {
     Ack,
     UnsignedU64(u64),
@@ -33,8 +32,31 @@ pub(crate) enum ParsedResponse {
     RemoteControlVersion(RemoteControlVersion),
     Volume(Volume),
     Flag(bool),
-    CategoryTree(CategoryTree),
-    Category(Category),
+    CategoryTree(Vec<CategoryNode>),
+    Category(CategoryNode),
+}
+
+impl fmt::Debug for ParsedResponse {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // An internal diagnostic can describe a response without formatting
+        // any of the untrusted data in that response.
+        f.write_str(match self {
+            Self::Ack => "Ack",
+            Self::UnsignedU64(_) => "UnsignedU64",
+            Self::PlaybackTime(_) => "PlaybackTime",
+            Self::RecordingTime(_) => "RecordingTime",
+            Self::RecordingPeak(_) => "RecordingPeak",
+            Self::SoundList(_) => "SoundList",
+            Self::FreeText(_) => "FreeText",
+            Self::PlayStatus(_) => "PlayStatus",
+            Self::ProductVersion(_) => "ProductVersion",
+            Self::RemoteControlVersion(_) => "RemoteControlVersion",
+            Self::Volume(_) => "Volume",
+            Self::Flag(_) => "Flag",
+            Self::CategoryTree(_) => "CategoryTree",
+            Self::Category(_) => "Category",
+        })
+    }
 }
 
 /// Parses a complete candidate response frame supplied by the caller without

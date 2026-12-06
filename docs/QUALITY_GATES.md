@@ -49,6 +49,10 @@ M3 retains all M1/M2 local gates across Rust `1.100.1` and MSRV Rust `1.88.0`, a
 
 M4 retains all M1–M3 local gates across Rust `1.100.1` and MSRV Rust `1.88.0` (`RUSTFLAGS="-D warnings"`, `RUSTDOCFLAGS="-D warnings"`), verifies explicit nonzero execution of `cargo test --locked lifecycle` (`48` runnable plus `1` ignored test on Windows, and `34` portable tests on Linux/macOS) alongside `cargo test --locked --doc --all-features` (`3` doctests) and `cargo test --locked --all-targets --all-features`, verifies zero dependency-policy exceptions on `tokio` `1.54.1` via `cargo-deny 0.22.3 --locked check`, preserves zero `unsafe` edits outside M3's audited FFI boundary ([ADR 0003](adr/0003-unsafe-win32-boundary.md) / [ADR 0004](adr/0004-async-client-ownership-and-commitment.md)), and records independent concurrency, teardown, cancellation, deadline, response-commitment, and native-settlement review findings in [M4 client lifecycle review](reviews/M4_CLIENT_LIFECYCLE_REVIEW.md). New lifecycle regressions are `L41`–`L56`. Windows transport scenario `T29` and two absolute-deadline conversion tests cover settlement and native clock boundaries.
 
+## M5 local and hosted verification
+
+Retain the M1–M4 gates. Run `cargo test --locked m5_wrappers` with a nonzero suite on every supported platform and verify W-01 through W-58. Windows also runs `cargo test --locked m5_native` over isolated message-mode pipes. Keep existing lifecycle and unsafe-source audit cases. Record both toolchains, explicit doctests, warning-denied compile/Clippy/Rustdoc, pinned formatting, dependency policy, Actionlint, package inventory and offline package verification, and Git diff checks. Retain the current workflow and verify its native platform jobs during later hosted qualification. Independent review covers method mapping, version and edition contracts, redaction, memory bounds, and M4 ownership and lifecycle preservation. [M5 review](reviews/M5_PUBLIC_API_REVIEW.md)
+
 ## Release gates
 
 | Gate | Measurable requirement | Evidence |

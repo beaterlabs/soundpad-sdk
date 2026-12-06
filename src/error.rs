@@ -1607,6 +1607,12 @@ impl Error {
         }
     }
 
+    pub(crate) fn from_model_input(err: InputError) -> Self {
+        let mut out = Self::from_input(err, ErrorStage::Validation, None);
+        out.command = None;
+        out
+    }
+
     pub(crate) fn from_config_input(err: InputError) -> Self {
         let mut out = Self::from_input(err, ErrorStage::Configuration, None);
         out.kind = ErrorKind::InvalidConfig;
