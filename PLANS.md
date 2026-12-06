@@ -252,7 +252,7 @@ Initial local Windows verification on Rust 1.100.1 and 1.88.0 passed 181 tests w
 
 ## M5 staged engineering acceptance record
 
-The maintainer reviewed the M5.2 implementation at `029098058f3dd8277777c03359728dec2f1f8987`, tree `a99fe60a669251d996f64558ac7286cedaccf107`, on `feat/m5-complete-api`. The approved main baseline is `6a2383370d2699627ef608f102d43458704df149`. This record defines the scope for staged engineering acceptance. Acceptance on `main` requires the qualified documentation revision, explicit merge authorization, and qualification of the exact merge tree. The repository remains private and Cargo publishing is disabled. [Draft PR #4](https://github.com/beaterlabs/soundpad-rs/pull/4)
+The maintainer reviewed the M5.2 implementation at `029098058f3dd8277777c03359728dec2f1f8987`, tree `a99fe60a669251d996f64558ac7286cedaccf107`, on `feat/m5-complete-api` and explicitly authorized the M5.3 merge. M5 has staged engineering acceptance on `main`. Full live qualification and release approval remain open. The repository remains private and Cargo publishing is disabled. [Merged PR #4](https://github.com/beaterlabs/soundpad-rs/pull/4)
 
 - The typed async client implements 58 documented argument forms across 53 wire names, including 19 queries and 39 mutations. W-01 through W-58 cover every public wrapper. The full M5 suite contains 63 portable cases and four isolated Windows native cases. [API and RC/U/W/I matrix](docs/API_COVERAGE.md#wire-forms)
 - In native mutation recovery, the disposable pipe received one `SetVolume(37)` before disconnecting without acknowledgement. The mutation returned `MayHaveExecuted` and both queued old-generation calls returned `ServerClosed / Queue / NotSent`. The native coordinator settled before reconnect, and a fresh `GetVolume()` and shared shutdown succeeded. Two connection attempts, two native write submissions, and the exact two wire messages account for both generations, with zero automatic replay.
@@ -272,6 +272,17 @@ Hosted job logs in [run 47629686523](https://github.com/beaterlabs/soundpad-rs/a
 | [Ubuntu 24.04](https://github.com/beaterlabs/soundpad-rs/actions/runs/47629686523/job/146019111229) | 1 | 143 passed | 34 passed | Three passed |
 | [macOS 15](https://github.com/beaterlabs/soundpad-rs/actions/runs/47629686523/job/146019111187) | 1 | 143 passed | 34 passed | Three passed |
 | [Dependency policy](https://github.com/beaterlabs/soundpad-rs/actions/runs/47629686523/job/146019111049) | 1 | Advisories, bans, licenses and sources passed | | |
+
+### M5.3 controlled merge and qualification on main
+
+PR #4 was merged with the two-parent commit `1ebb84f949c0520b44480a080c55da7a411ae5d8`. Its first parent is the approved `main` baseline `6a2383370d2699627ef608f102d43458704df149`, and its second parent is the qualified feature tip `a6f0b9e740f02f37ea9f23c8894bd49bf2369d37`. Both the merge and the qualified feature revision have tree `0eaaac799c37d0102549ce9ee2ce4ece2fea2cdd`. Compared with the reviewed M5.2 implementation, only `PLANS.md` and `docs/ROADMAP.md` differ. The feature branch remains at the qualified tip locally and remotely. [Merge commit](https://github.com/beaterlabs/soundpad-rs/commit/1ebb84f949c0520b44480a080c55da7a411ae5d8)
+
+| Qualified revision | Hosted workflow | Result |
+| --- | --- | --- |
+| PR head `a6f0b9e740f02f37ea9f23c8894bd49bf2369d37` | [47631530224](https://github.com/beaterlabs/soundpad-rs/actions/runs/47631530224) | All four jobs passed on attempt one. |
+| Merge `1ebb84f949c0520b44480a080c55da7a411ae5d8` | [47632902504](https://github.com/beaterlabs/soundpad-rs/actions/runs/47632902504) | All four jobs passed on attempt one on `main`. |
+
+The PR and merge logs each reported 184 tests passed and four ignored on Windows, and 143 passed on Ubuntu and macOS, per toolchain. The lifecycle filters reported 48 passed and one ignored on Windows and 34 passed on each portable runner. Each platform passed three explicit doctests on Rust `1.100.1` and `1.88.0`. Advisories, bans, licenses and sources passed. L48 passed in the lifecycle filter and all-target suite on both Windows toolchains. The earlier M5.2 failure remains an open investigation. [Windows merge job](https://github.com/beaterlabs/soundpad-rs/actions/runs/47632902504/job/146029296385) · [Ubuntu merge job](https://github.com/beaterlabs/soundpad-rs/actions/runs/47632902504/job/146029296191) · [macOS merge job](https://github.com/beaterlabs/soundpad-rs/actions/runs/47632902504/job/146029296469) · [Dependency policy](https://github.com/beaterlabs/soundpad-rs/actions/runs/47632902504/job/146029296490)
 
 ### Reliability and release carry-forward
 
