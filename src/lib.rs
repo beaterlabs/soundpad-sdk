@@ -71,6 +71,9 @@ mod protocol;
 )]
 mod transport;
 
+#[cfg(test)]
+mod test_support;
+
 pub use client::{Client, ClientConfig};
 pub use error::{
     ApplicationError, DeliveryCertainty, Error, ErrorKind, ErrorStage, FramingKind,

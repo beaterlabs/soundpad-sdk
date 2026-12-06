@@ -74,3 +74,7 @@ The staged scope covers explicit-path discovery, bounded parsing and provenance,
 Per toolchain, merge CI passed 225 Windows tests with four ignored, 178 Ubuntu tests and 178 macOS tests. Lifecycle passed 55 on Windows with one ignored and 40 on each portable runner. Every platform passed three explicit doctests. All dependency policy categories passed. Final staged acceptance requires the exact documentation-only main revision to pass all four hosted jobs.
 
 Carry forward unresolved historical L48 attribution and sustained monitoring, the M5 ordering correction, the separate `t17` investigation, native watchdog and prolonged cleanup, sustained concurrency, recovery and resource qualification, P10 schema and indexes, remaining P02–P14 and all I-01–I-58 live cases, standalone paid and trial, and large real responses. ADR 0002 remains provisional and every M7–M10 gate applies.
+
+## M7 local synthetic engineering
+
+The M7 branch adds test-harness watchdogs, historical-case diagnostics, prolonged native cleanup checks, sustained concurrency and recovery, bounded properties, and synthetic benchmarks. The release exit retains controlled performance and resource evidence and separate live qualification. [M7 review](reviews/M7_RELIABILITY_SECURITY_PERFORMANCE_REVIEW.md) · [M7 test suites](TESTING.md#m7-synthetic-qualification)

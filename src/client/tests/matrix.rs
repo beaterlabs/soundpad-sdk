@@ -1831,6 +1831,21 @@ fn l47_shutdown_deadline_uses_settlement_time_when_worker_observes_late() {
 
 #[test]
 fn l48_worker_abort_during_lazy_reconnect_settles_trigger_once_not_sent() {
+    use crate::test_support::watchdog::{event, isolated};
+    const CHILD: &str = "SOUNDPAD_SDK_M7_L48";
+    if crate::test_support::watchdog::child_mode(CHILD).as_deref() != Some("l48".as_ref()) {
+        isolated(
+            concat!(
+                module_path!(),
+                "::l48_worker_abort_during_lazy_reconnect_settles_trigger_once_not_sent"
+            )
+            .strip_prefix("soundpad_sdk::")
+            .unwrap(),
+            (CHILD, "l48"),
+            Duration::from_secs(75),
+        );
+        return;
+    }
     let rt = rt_multi();
     let mock = Arc::new(MockTransport::new());
     let (connect_barrier, mut connect_controller) = phase_barrier();
@@ -1851,6 +1866,7 @@ fn l48_worker_abort_during_lazy_reconnect_settles_trigger_once_not_sent() {
         .await
         .expect("initial connection startup should settle")
         .unwrap();
+        event(10, shared.epoch_for_debug());
         let first = tokio::time::timeout(Duration::from_secs(10), client.ping())
             .await
             .expect("first request should settle")
@@ -1860,6 +1876,7 @@ fn l48_worker_abort_during_lazy_reconnect_settles_trigger_once_not_sent() {
             first.delivery_certainty(),
             DeliveryCertainty::MayHaveExecuted
         );
+        event(11, shared.epoch_for_debug());
 
         let trigger_client = client.clone();
         let mut trigger = tokio::spawn(async move { trigger_client.ping().await });
@@ -1867,6 +1884,33 @@ fn l48_worker_abort_during_lazy_reconnect_settles_trigger_once_not_sent() {
             let mut reached = std::pin::pin!(connect_controller.reached());
             let phase = std::future::poll_fn(|cx| {
                 if let Poll::Ready(outcome) = std::pin::Pin::new(&mut trigger).poll(cx) {
+                    let result = match &outcome {
+                        Ok(Ok(())) => 0,
+                        Ok(Err(err)) => {
+                            event(27, err.stage() as u64);
+                            event(28, err.delivery_certainty() as u64);
+                            match err.kind() {
+                                ErrorKind::Timeout => 1,
+                                ErrorKind::Cancelled => 2,
+                                ErrorKind::WorkerLost => 3,
+                                ErrorKind::ServerClosed => 4,
+                                ErrorKind::ClientClosed => 5,
+                                ErrorKind::CoordinatorPoisoned => 6,
+                                ErrorKind::CleanupTimedOut => 7,
+                                ErrorKind::PipeBusy => 8,
+                                ErrorKind::PipeAbsent => 9,
+                                ErrorKind::Io => 10,
+                                _ => 11,
+                            }
+                        }
+                        Err(err) if err.is_cancelled() => 12,
+                        Err(_) => 13,
+                    };
+                    event(12, result);
+                    event(18, shared.epoch_for_debug());
+                    let queue = shared.accounting_snapshot();
+                    event(29, queue.queued_len as u64);
+                    event(30, queue.reserved_slots as u64);
                     panic!(
                         "trigger settled before the reconnect barrier: {outcome:?}; queue={:?}; transport={:?}",
                         shared.accounting_snapshot(), mock.snapshot()
@@ -1876,19 +1920,29 @@ fn l48_worker_abort_during_lazy_reconnect_settles_trigger_once_not_sent() {
             });
             match tokio::time::timeout(Duration::from_secs(10), phase).await {
                 Ok(Ok(())) => {}
-                failure => panic!(
-                    "lazy reconnect did not reach the held phase: {failure:?}; queue={:?}; transport={:?}",
-                    shared.accounting_snapshot(), mock.snapshot()
-                ),
+                failure => {
+                    event(13, u64::from(failure.is_ok()));
+                    event(18, shared.epoch_for_debug());
+                    event(19, mock.snapshot().connect_calls as u64);
+                    let queue = shared.accounting_snapshot();
+                    event(29, queue.queued_len as u64);
+                    event(30, queue.reserved_slots as u64);
+                    panic!(
+                        "lazy reconnect did not reach the held phase: {failure:?}; queue={:?}; transport={:?}",
+                        shared.accounting_snapshot(), mock.snapshot()
+                    )
+                }
             }
         }
         assert!(shared.accounting_snapshot().active_in_flight);
+        event(14, shared.epoch_for_debug());
 
         worker.abort();
         let worker_result = tokio::time::timeout(Duration::from_secs(10), worker)
             .await
             .expect("aborted worker should finish");
         assert!(worker_result.unwrap_err().is_cancelled());
+        event(15, 1);
         let trigger_result = tokio::time::timeout(Duration::from_secs(10), trigger)
             .await
             .expect("worker loss should settle the reconnect trigger");
@@ -1896,6 +1950,7 @@ fn l48_worker_abort_during_lazy_reconnect_settles_trigger_once_not_sent() {
         assert_eq!(*trigger_err.kind(), ErrorKind::WorkerLost);
         assert_eq!(trigger_err.delivery_certainty(), DeliveryCertainty::NotSent);
         assert_eq!(shared.lifecycle_status(), LifecycleStatus::WorkerLost);
+        event(16, 1);
 
         // The abandoned reconnect future is gone; releasing its barrier cannot
         // create a replacement session or submit the trigger request.
@@ -1904,6 +1959,7 @@ fn l48_worker_abort_during_lazy_reconnect_settles_trigger_once_not_sent() {
         assert_eq!(snapshot.connect_calls, 2);
         assert_eq!(snapshot.sent_commands.len(), 1);
         assert_eq!(snapshot.live_or_retiring_sessions, 0);
+        event(17, snapshot.sent_commands.len() as u64);
         drop(client);
     });
 }

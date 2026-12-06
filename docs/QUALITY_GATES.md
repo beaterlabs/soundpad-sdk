@@ -70,3 +70,7 @@ Run `cargo fmt --all -- --check`, `cargo clippy --locked --all-targets --all-fea
 ## M6 local verification
 
 Retain all M5 gates and current CI platforms. Run the [named M6 filters](TESTING.md#m6-discovery-and-capability-suites), locked all-target check and tests, explicit doctests and warning-denied Rustdoc on both toolchains. Preserve pinned fmt, default Clippy with warnings denied, protocol, transport, lifecycle and M5 filters, unsafe source audit, cargo-deny, Actionlint, locked package inventory and offline package verification. Inspect the final changes and verify the existing pipe FFI files and dependency lockfile. Keep fixture, hosted and live evidence separate. Any L48 occurrence requires investigation and maintainer disposition. [Independent review](reviews/M6_DISCOVERY_CAPABILITIES_REVIEW.md)
+
+## M7 synthetic engineering gates
+
+Retain the full M6 gates. Execute the five M7 filters on their supported platforms and both accepted toolchains. Require all three 1,000-call mixes with exact reply and write ledgers, successful 100-cycle recovery and exact owned lifecycle quiescence and native process-handle baseline before replacement. Preserve every L48, `t17`, L31 and L57–L63 assertion. Run the historical stress script and confirm each suite and iteration count. Review sanitizer and profiling evidence separately when those tools receive authorization. Retain the existing performance threshold and all live release gates. [M7 test commands](TESTING.md#m7-synthetic-qualification)

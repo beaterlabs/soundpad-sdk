@@ -7,6 +7,7 @@ use core::pin::Pin;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use core::time::Duration;
 use std::sync::{Arc, Mutex, mpsc};
+use std::time::Instant;
 
 use crate::error::TransportError;
 use crate::transport::policy::TransportConfig;
@@ -52,9 +53,21 @@ impl FakeServerHandle {
     /// Signals server shutdown cleanly without deadlocking even if a test assertion panics.
     pub(crate) fn stop_and_join(mut self) {
         self.signal_stop();
-        if let Some(j) = self.join.take() {
-            let _ = j.join();
+        self.join_bounded().expect("synthetic peer cleanup");
+    }
+
+    fn join_bounded(&mut self) -> Result<(), &'static str> {
+        let Some(join) = self.join.take() else {
+            return Ok(());
+        };
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !join.is_finished() {
+            if Instant::now() >= deadline {
+                return Err("synthetic peer did not stop");
+            }
+            std::thread::sleep(Duration::from_millis(5));
         }
+        join.join().map_err(|_| "synthetic peer panicked")
     }
 
     fn signal_stop(&self) {
@@ -66,8 +79,9 @@ impl FakeServerHandle {
 impl Drop for FakeServerHandle {
     fn drop(&mut self) {
         self.signal_stop();
-        if let Some(j) = self.join.take() {
-            let _ = j.join();
+        let cleanup = self.join_bounded();
+        if !std::thread::panicking() {
+            cleanup.expect("synthetic peer cleanup");
         }
     }
 }
@@ -124,6 +138,52 @@ pub(super) fn recv_bounded<T>(rx: &std::sync::mpsc::Receiver<T>, max_wait: Durat
 
 pub(crate) fn process_handle_count() -> Result<u32, u32> {
     current_process_handle_count()
+}
+
+/// Used only by the isolated watchdog self-test.
+pub(crate) fn exercise_watchdog_peer(stalled: bool) {
+    let (tx, entered) = mpsc::sync_channel(1);
+    let server = spawn_fake_server(
+        "m7_watchdog",
+        ServerPipeSpec::default(),
+        move |_, _, _, _| {
+            if stalled {
+                crate::test_support::watchdog::event(3, 2);
+                tx.send(()).unwrap();
+                loop {
+                    std::thread::park();
+                }
+            }
+            tx.send(()).unwrap();
+            panic!("intentional synthetic peer panic");
+        },
+    )
+    .unwrap();
+    entered.recv_timeout(Duration::from_secs(2)).unwrap();
+    if stalled {
+        crate::test_support::watchdog::event(3, 3);
+    }
+    server.stop_and_join();
+}
+
+/// The coordinator fences the I/O storage. A process sample can still include
+/// the exiting thread's final handle while its frame unwinds.
+pub(crate) fn wait_handle_baseline(expected: u32) {
+    let deadline = Instant::now() + Duration::from_secs(1);
+    let first = process_handle_count().unwrap();
+    let mut observed = first;
+    while observed != expected && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+        observed = process_handle_count().unwrap();
+    }
+    if first != expected {
+        crate::test_support::watchdog::event(55, u64::from(expected));
+        crate::test_support::watchdog::event(56, u64::from(first));
+    }
+    assert_eq!(
+        observed, expected,
+        "synthetic owned-process handle baseline"
+    );
 }
 
 /// Async transport test backend pointing at a deterministic `TestPipeServer`

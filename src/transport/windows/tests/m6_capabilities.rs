@@ -8,7 +8,7 @@ use std::time::Duration;
 use tokio::sync::oneshot;
 
 use crate::transport::windows::engine::TestOwnerHooks;
-use crate::transport::windows::ffi::ManualResetEvent;
+use crate::transport::windows::ffi::{ManualResetEvent, WaitOutcome};
 use crate::transport::windows::retirement::RetirementCoordinator;
 use crate::{
     Client, ClientConfig, CommandForm, ErrorKind, Evidence, RemovalMode, SessionEdition, Volume,
@@ -67,6 +67,12 @@ fn native_zero_writes_for_unsupported() {
             assert_eq!(receive(pipe, cancel, obs), b"GetVolume()");
             pipe.write_single_message(cancel, b"37", WATCHDOG_MS)
                 .unwrap();
+            // A successful server write can leave unread bytes in the pipe.
+            // Wait for the fixture stop signal after client shutdown.
+            assert!(matches!(
+                cancel.wait_bounded(WATCHDOG_MS),
+                WaitOutcome::Signaled
+            ));
         },
     )
     .unwrap();
@@ -140,6 +146,10 @@ fn native_retirement_replacement_and_no_replay() {
             );
             pipe.write_single_message(cancel, b"R-200", WATCHDOG_MS)
                 .unwrap();
+            assert!(matches!(
+                cancel.wait_bounded(WATCHDOG_MS),
+                WaitOutcome::Signaled
+            ));
         },
     )
     .unwrap();
@@ -191,7 +201,7 @@ fn native_retirement_replacement_and_no_replay() {
 #[test]
 fn native_worker_loss_revokes_before_reply() {
     use crate::client::tests::win_lifecycle::{CHILD_ENV, run_in_isolated_subprocess};
-    if std::env::var_os(CHILD_ENV).is_none() {
+    if crate::test_support::watchdog::child_mode(CHILD_ENV).is_none() {
         run_in_isolated_subprocess(
             "transport::windows::tests::m6_capabilities::native_worker_loss_revokes_before_reply",
             "m6_worker_loss",

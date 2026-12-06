@@ -12,22 +12,12 @@ use crate::{ExplicitInstallation, discover_installations};
 #[test]
 fn native_registry_read_and_key_cleanup() {
     const CHILD: &str = "SOUNDPAD_SDK_M6_DISCOVERY_CHILD";
-    if std::env::var_os(CHILD).is_none() {
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .env(CHILD, "1")
-            .args([
-                "--exact",
-                "discovery::windows::ffi::tests::native_registry_read_and_key_cleanup",
-                "--test-threads=1",
-            ])
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "registry child: {}",
-            String::from_utf8_lossy(&output.stdout)
+    if crate::test_support::watchdog::child_mode(CHILD).is_none() {
+        crate::test_support::watchdog::isolated(
+            "discovery::windows::ffi::tests::native_registry_read_and_key_cleanup",
+            (CHILD, "1"),
+            crate::test_support::watchdog::NATIVE_BUDGET,
         );
-        assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
         return;
     }
     use crate::transport::windows::tests::fake_server::process_handle_count;

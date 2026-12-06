@@ -64,6 +64,52 @@ proptest! {
     })]
 
     #[test]
+    fn m7_limits_utf8_wire_budget_is_in_bytes(
+        prefix in "[a-zA-Z]{0,16}",
+        symbols in 1usize..20,
+        offset in -1isize..=1,
+    ) {
+        let term = format!("{prefix}{}", "🎵".repeat(symbols));
+        let expected = format!("DoSearch(\"{term}\")");
+        let limits = ProtocolLimits {
+            max_request_bytes: expected.len().checked_add_signed(offset).unwrap(),
+            ..ProtocolLimits::default()
+        };
+        let command = Command::Search { term: &term };
+        let result = encode_command(&command, &limits);
+        if offset < 0 {
+            prop_assert!(result.is_err());
+        } else {
+            prop_assert_eq!(result.unwrap(), expected.into_bytes());
+        }
+    }
+
+    #[test]
+    fn m7_limits_xml_duplicate_attributes_never_succeed(
+        title in "[a-zA-Z]{1,32}",
+        index in 1u16..=1000,
+        same in any::<bool>(),
+    ) {
+        let other = if same { title.as_str() } else { "other" };
+        let frame = format!("<Soundlist><Sound index=\"{index}\" title=\"{title}\" title=\"{other}\"/></Soundlist>");
+        let parsed = parse_response(CommandId::Rc23, frame.as_bytes(), &ProtocolLimits::default());
+        prop_assert!(parsed.is_err());
+    }
+
+    #[test]
+    fn m7_limits_invalid_utf8_and_appended_frame_remain_errors(
+        title in "[a-zA-Z0-9]{1,40}",
+        high in 0xc0u8..=0xff,
+    ) {
+        let mut illegal = title.as_bytes().to_vec();
+        illegal.extend([high, b'!']);
+        prop_assert!(parse_response(CommandId::Rc26, &illegal, &ProtocolLimits::default()).is_err());
+        let a = format!("<Soundlist><Sound index=\"1\" title=\"{title}\"/></Soundlist>");
+        let extra = format!("{a}<Soundlist/>");
+        prop_assert!(parse_response(CommandId::Rc23, extra.as_bytes(), &ProtocolLimits::default()).is_err());
+    }
+
+    #[test]
     fn prop_valid_search_and_paths_produce_single_balanced_frame_matching_preflight(
         term in safe_text_strategy(),
         cat_name in safe_text_strategy().prop_filter("non-empty", |s| !s.is_empty()),

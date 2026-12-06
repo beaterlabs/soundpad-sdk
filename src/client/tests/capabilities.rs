@@ -444,6 +444,62 @@ fn poll_pending(future: std::pin::Pin<&mut impl Future>) {
 }
 
 #[test]
+fn m7_recovery_overlapping_refreshes_never_follow_replacement() {
+    run(async {
+        let mock = Arc::new(MockTransport::new());
+        let client = start(&mock).await;
+        script_modern_trial(&mock, false);
+        let historic = client.refresh_capabilities().await.unwrap();
+        mock.push_exchange(ExchangeStep::AutoOk);
+        mock.push_exchange(ExchangeStep::AutoOk);
+        mock.push_exchange(ExchangeStep::Response(Err(peer_closed())));
+        let mut first = Box::pin(client.refresh_capabilities());
+        let mut second = Box::pin(client.refresh_capabilities());
+        poll_pending(first.as_mut());
+        poll_pending(second.as_mut());
+        let loss = client
+            .search("synthetic-m7-lost-mutation")
+            .await
+            .unwrap_err();
+        assert_eq!(*loss.kind(), ErrorKind::ServerClosed);
+        assert_eq!(
+            loss.delivery_certainty(),
+            DeliveryCertainty::MayHaveExecuted
+        );
+        assert!(client.capability_snapshot().is_none());
+        assert!(!client.is_current_capability_snapshot(historic.snapshot()));
+        assert!(matches!(
+            first.await,
+            Err(CapabilityRefreshError::SessionChanged)
+        ));
+        assert!(matches!(
+            second.await,
+            Err(CapabilityRefreshError::SessionChanged)
+        ));
+        assert_eq!(mock.snapshot().connect_calls, 1);
+        client.ping().await.unwrap();
+        assert_eq!(mock.snapshot().connect_calls, 2);
+        assert_eq!(
+            client.capability_snapshot().unwrap().edition(),
+            Evidence::Unknown
+        );
+        assert_eq!(
+            bytes(&mock),
+            [
+                "GetRemoteControlVersion()",
+                "GetVersion()",
+                "IsTrial()",
+                "GetRemoteControlVersion()",
+                "GetRemoteControlVersion()",
+                "DoSearch(\"synthetic-m7-lost-mutation\")",
+                "IsAlive()",
+            ]
+        );
+        client.shutdown().await.unwrap();
+    });
+}
+
+#[test]
 fn concurrent_refresh_out_of_order_merge() {
     run(async {
         for i in 0..4 {

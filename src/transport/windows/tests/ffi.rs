@@ -951,20 +951,10 @@ mod tests {
     const FFI_CHILD_ENV: &str = "SOUNDPAD_SDK_TEST_FFI_CHILD";
 
     fn run_ffi_subprocess(test_fn: &str, mode: &str) {
-        let exe = std::env::current_exe().expect("current test exe");
-        let output = std::process::Command::new(exe)
-            .arg("--exact")
-            .arg(test_fn)
-            .arg("--nocapture")
-            .env(FFI_CHILD_ENV, mode)
-            .output()
-            .expect("spawn isolated test ffi child process");
-        assert!(
-            output.status.success(),
-            "isolated test ffi child failed: status={:?}\nstdout:\n{}\nstderr:\n{}",
-            output.status,
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr),
+        crate::test_support::watchdog::isolated(
+            test_fn,
+            (FFI_CHILD_ENV, mode),
+            crate::test_support::watchdog::NATIVE_BUDGET,
         );
     }
 
@@ -1050,7 +1040,9 @@ mod tests {
 
     #[test]
     fn test_overlapped_guard_uncertain_settlement_retains_resources_fail_closed_in_subprocess() {
-        if std::env::var_os(FFI_CHILD_ENV).as_deref() == Some("uncertain_settlement".as_ref()) {
+        if crate::test_support::watchdog::child_mode(FFI_CHILD_ENV).as_deref()
+            == Some("uncertain_settlement".as_ref())
+        {
             let cancel = ManualResetEvent::new_unsignaled().unwrap();
 
             // 1. Uncertain settlement during `read_single_message` timeout drain MUST NOT free
