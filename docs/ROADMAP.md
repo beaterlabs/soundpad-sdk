@@ -1,6 +1,6 @@
 # Development roadmap
 
-M0 documentation was approved and the M1 engineering foundation passed native hosted CI. The M2 portable protocol implementation and staged M3 Windows transport are on `main`. M4 has staged engineering acceptance on `main` following the merge of PR #3. M5 through M10 require separate implementation authorization. Save gate evidence with a revision, command, environment, and result. [M1 qualification](../PLANS.md#hosted-qualification) · [M2 PR #1](https://github.com/beaterlabs/soundpad-rs/pull/1) · [M3 PR #2](https://github.com/beaterlabs/soundpad-rs/pull/2) · [M4 acceptance record](../PLANS.md#m4-staged-acceptance-on-main) · [Quality gates](QUALITY_GATES.md) · [Testing](TESTING.md)
+M0 documentation was approved and the M1 engineering foundation passed native hosted CI. The M2 portable protocol implementation and staged M3 Windows transport are on `main`. M4 has staged engineering acceptance on `main` following the merge of PR #3. M5 local implementation is authorized on `feat/m5-complete-api`. Hosted M5 qualification and M6–M10 implementation require separate authorization. Save gate evidence with a revision, command, environment, and result. [M1 qualification](../PLANS.md#hosted-qualification) · [M2 PR #1](https://github.com/beaterlabs/soundpad-rs/pull/1) · [M3 PR #2](https://github.com/beaterlabs/soundpad-rs/pull/2) · [M4 acceptance record](../PLANS.md#m4-staged-acceptance-on-main) · [Quality gates](QUALITY_GATES.md) · [Testing](TESTING.md)
 
 | Milestone | Objective and scope | Dependencies and implementation tasks | Deliverables | Verification and exit gate | Known risks |
 | --- | --- | --- | --- | --- | --- |
@@ -47,4 +47,4 @@ Acceptance covers the typed async client, bounded serialized dispatch, absolute 
 
 - M7 carries forward investigation of the unexplained L48 stall, the historical `t17` handle-count observation and soak testing, prolonged native cleanup, watchdog hardening, sustained concurrency and recovery, and larger real Soundpad responses.
 - Remaining P02–P14 probes, all 58 live forms `I-01` through `I-58`, and standalone paid and trial compatibility remain open. Live version-response framing on Steam supports the current design. [ADR 0002](adr/0002-response-framing.md) stays provisional for the remaining evidence.
-- All M7–M10 security, performance, reliability, compatibility and release gates remain in force. M5 implementation awaits maintainer approval. The repository remains private with Cargo publishing disabled.
+- All M7–M10 security, performance, reliability, compatibility and release gates remain in force. M5 is a local implementation awaiting source review and hosted qualification. The repository remains private with Cargo publishing disabled.

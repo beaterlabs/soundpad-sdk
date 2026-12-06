@@ -1,7 +1,7 @@
 //! Bounded event-based XML parsing for `GetSoundlist`, `GetCategories`, and `GetCategory`.
 //!
 //! All XML schemas, optional-attribute sets, and `GetCategory` wrapper shapes
-//! remain provisional in M2 pending probe P10.
+//! remain provisional pending probe P10.
 //!
 //! Memory domains are tracked separately:
 //! - Raw response bytes: caller-provided `&[u8]`/`&str`, bounded by `max_response_bytes`
@@ -22,7 +22,7 @@ use quick_xml::events::attributes::{AttrError, Attributes};
 use quick_xml::reader::Reader;
 
 use crate::error::{ProtocolError, XmlErrorKind, XmlLimitKind};
-use crate::model::{CategoryIndex, SoundIndex};
+use crate::model::{CategoryIndex, CategoryNode, Sound, SoundIndex, SoundList, SoundParts};
 use crate::protocol::limits::ProtocolLimits;
 
 /// Cooperative cancellation / deadline check hook invoked before parsing,
@@ -65,45 +65,6 @@ impl<F: FnMut() -> ControlFlow<()>> ParseControl for FnControl<F> {
     }
 }
 
-/// Provisional sound entry parsed from `<Sound .../>`.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub(crate) struct Sound {
-    pub(crate) index: SoundIndex,
-    pub(crate) url: Option<String>,
-    pub(crate) artist: Option<String>,
-    pub(crate) title: Option<String>,
-    pub(crate) duration: Option<String>,
-    pub(crate) added_on: Option<String>,
-    pub(crate) color: Option<String>,
-    pub(crate) tag: Option<String>,
-    pub(crate) last_played_on: Option<String>,
-    pub(crate) play_count: Option<u64>,
-}
-
-/// Provisional sound list parsed from `<Soundlist>...</Soundlist>`.
-#[derive(Clone, PartialEq, Eq, Debug, Default)]
-pub(crate) struct SoundList {
-    pub(crate) sounds: Vec<Sound>,
-}
-
-/// Provisional category node parsed from `<Category ...>...</Category>`.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub(crate) struct Category {
-    pub(crate) index: CategoryIndex,
-    pub(crate) name: Option<String>,
-    pub(crate) category_type: Option<i32>,
-    pub(crate) hidden: Option<bool>,
-    pub(crate) icon: Option<String>,
-    pub(crate) sounds: Vec<Sound>,
-    pub(crate) subcategories: Vec<Category>,
-}
-
-/// Provisional category tree parsed from `<Categories>...</Categories>`.
-#[derive(Clone, PartialEq, Eq, Debug, Default)]
-pub(crate) struct CategoryTree {
-    pub(crate) categories: Vec<Category>,
-}
-
 pub(crate) fn parse_sound_list(
     command: &'static str,
     xml: &str,
@@ -121,7 +82,7 @@ pub(crate) fn parse_category_tree(
     xml: &str,
     limits: &ProtocolLimits,
     control: &mut dyn ParseControl,
-) -> Result<CategoryTree, ProtocolError> {
+) -> Result<Vec<CategoryNode>, ProtocolError> {
     match parse_xml_document(command, XmlExpectedRoot::CategoryTree, xml, limits, control)? {
         ParsedXml::CategoryTree(tree) => Ok(tree),
         ParsedXml::SoundList(_) | ParsedXml::SingleCategory(_) => unreachable!(),
@@ -133,7 +94,7 @@ pub(crate) fn parse_single_category(
     xml: &str,
     limits: &ProtocolLimits,
     control: &mut dyn ParseControl,
-) -> Result<Category, ProtocolError> {
+) -> Result<CategoryNode, ProtocolError> {
     match parse_xml_document(
         command,
         XmlExpectedRoot::SingleCategory,
@@ -155,8 +116,8 @@ enum XmlExpectedRoot {
 
 enum ParsedXml {
     SoundList(SoundList),
-    CategoryTree(CategoryTree),
-    SingleCategory(Category),
+    CategoryTree(Vec<CategoryNode>),
+    SingleCategory(CategoryNode),
 }
 
 enum OpenElement {
@@ -167,7 +128,7 @@ enum OpenElement {
         text_bytes: usize,
     },
     Category {
-        category: Category,
+        category: CategoryNode,
         text_bytes: usize,
     },
     Sound {
@@ -246,9 +207,9 @@ fn parse_xml_document(
     }
 
     let mut open_stack: Vec<OpenElement> = Vec::new();
-    let mut sound_list = SoundList::default();
-    let mut category_tree = CategoryTree::default();
-    let mut direct_single_category: Option<Category> = None;
+    let mut sound_list = Vec::new();
+    let mut category_tree = Vec::new();
+    let mut direct_single_category: Option<CategoryNode> = None;
 
     let mut element_count = 0usize;
     let mut outside_root_text_bytes = 0usize;
@@ -526,14 +487,14 @@ fn parse_xml_document(
     }
 
     match expected_root {
-        XmlExpectedRoot::SoundList => Ok(ParsedXml::SoundList(sound_list)),
+        XmlExpectedRoot::SoundList => Ok(ParsedXml::SoundList(SoundList::from_parsed(sound_list))),
         XmlExpectedRoot::CategoryTree => Ok(ParsedXml::CategoryTree(category_tree)),
         XmlExpectedRoot::SingleCategory => {
             if let Some(cat) = direct_single_category {
                 Ok(ParsedXml::SingleCategory(cat))
-            } else if category_tree.categories.len() == 1 {
+            } else if category_tree.len() == 1 {
                 Ok(ParsedXml::SingleCategory(
-                    category_tree.categories.pop().expect("len == 1 checked"),
+                    category_tree.pop().expect("len == 1 checked"),
                 ))
             } else {
                 Err(ProtocolError::InvalidXml {
@@ -726,7 +687,7 @@ fn add_cumulative_text_bytes(
 fn open_element_for_tag(
     ctx: &mut ParseCtx<'_>,
     open_stack: &[OpenElement],
-    category_tree: &CategoryTree,
+    category_tree: &[CategoryNode],
     tag: &quick_xml::events::BytesStart<'_>,
     offset: Option<usize>,
 ) -> Result<OpenElement, ProtocolError> {
@@ -775,8 +736,7 @@ fn open_element_for_tag(
         }
         Some(OpenElement::CategoriesRoot { .. }) => {
             if tag_name == "Category" {
-                if ctx.expected_root == XmlExpectedRoot::SingleCategory
-                    && !category_tree.categories.is_empty()
+                if ctx.expected_root == XmlExpectedRoot::SingleCategory && !category_tree.is_empty()
                 {
                     return Err(ProtocolError::InvalidXml {
                         command,
@@ -831,9 +791,9 @@ fn commit_completed_element(
     command: &'static str,
     elem: OpenElement,
     open_stack: &mut [OpenElement],
-    sound_list: &mut SoundList,
-    category_tree: &mut CategoryTree,
-    direct_single_category: &mut Option<Category>,
+    sound_list: &mut Vec<Sound>,
+    category_tree: &mut Vec<CategoryNode>,
+    direct_single_category: &mut Option<CategoryNode>,
     finished_root: &mut bool,
     budget: &mut MemoryBudget,
 ) -> Result<(), ProtocolError> {
@@ -843,24 +803,27 @@ fn commit_completed_element(
         }
         OpenElement::Sound { sound, .. } => match open_stack.last_mut() {
             Some(OpenElement::SoundlistRoot { .. }) => {
-                budget.reserve_vec_push(&mut sound_list.sounds, command)?;
-                sound_list.sounds.push(sound);
+                budget.reserve_vec_push(sound_list, command)?;
+                sound_list.push(sound);
             }
             Some(OpenElement::Category { category, .. }) => {
-                budget.reserve_vec_push(&mut category.sounds, command)?;
-                category.sounds.push(sound);
+                // Direct Sound children establish presence. No children do
+                // not establish an empty collection under the current grammar.
+                let sounds = category.sounds.get_or_insert_with(Vec::new);
+                budget.reserve_vec_push(sounds, command)?;
+                sounds.push(sound);
             }
             _ => unreachable!("parent verified at element start"),
         },
         OpenElement::Category { category, .. } => match open_stack.last_mut() {
             None => {
-                budget.reserve(size_of::<Category>(), command)?;
+                budget.reserve(size_of::<CategoryNode>(), command)?;
                 *direct_single_category = Some(category);
                 *finished_root = true;
             }
             Some(OpenElement::CategoriesRoot { .. }) => {
-                budget.reserve_vec_push(&mut category_tree.categories, command)?;
-                category_tree.categories.push(category);
+                budget.reserve_vec_push(category_tree, command)?;
+                category_tree.push(category);
             }
             Some(OpenElement::Category {
                 category: parent, ..
@@ -996,7 +959,7 @@ fn parse_sound_attributes(
         offset,
     })?;
 
-    Ok(Sound {
+    Ok(Sound::from_parts(SoundParts {
         index,
         url,
         artist,
@@ -1007,14 +970,14 @@ fn parse_sound_attributes(
         tag,
         last_played_on,
         play_count,
-    })
+    }))
 }
 
 fn parse_category_attributes(
     ctx: &mut ParseCtx<'_>,
     mut attrs: Attributes<'_>,
     offset: Option<usize>,
-) -> Result<Category, ProtocolError> {
+) -> Result<CategoryNode, ProtocolError> {
     let command = ctx.command;
     attrs.with_checks(true);
     let mut attr_count = 0usize;
@@ -1092,13 +1055,13 @@ fn parse_category_attributes(
         offset,
     })?;
 
-    Ok(Category {
+    Ok(CategoryNode {
         index,
         name,
         category_type,
         hidden,
         icon,
-        sounds: Vec::new(),
+        sounds: None,
         subcategories: Vec::new(),
     })
 }

@@ -14,15 +14,24 @@ const APPROVED_UNSAFE_FILES: [&str; 2] = [
     "src/transport/windows/tests/ffi.rs",
 ];
 
-const REQUIRED_FORBID_MODULES: [&str; 20] = [
+const REQUIRED_FORBID_MODULES: &[&str] = &[
     "src/error.rs",
     "src/model.rs",
+    "src/model/structured.rs",
     "src/client/mod.rs",
+    "src/client/playback.rs",
+    "src/client/library.rs",
+    "src/client/categories.rs",
+    "src/client/recording.rs",
+    "src/client/selection.rs",
+    "src/client/volume.rs",
+    "src/client/status.rs",
     "src/client/config.rs",
     "src/client/state.rs",
     "src/client/worker.rs",
     "src/client/tests/mod.rs",
     "src/client/tests/mock_transport.rs",
+    "src/client/tests/m5_wrappers.rs",
     "src/client/tests/matrix.rs",
     "src/client/tests/win_teardown.rs",
     "src/protocol/mod.rs",
@@ -33,6 +42,7 @@ const REQUIRED_FORBID_MODULES: [&str; 20] = [
     "src/transport/windows/retirement.rs",
     "src/transport/windows/tests/policy_audit.rs",
     "src/transport/windows/tests/fake_server.rs",
+    "src/transport/windows/tests/m5_api.rs",
     "src/transport/windows/tests/pipe_exchange.rs",
     "src/transport/windows/tests/probes.rs",
 ];

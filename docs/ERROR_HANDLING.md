@@ -17,6 +17,8 @@ Use two delivery outcomes on failures without an attributable valid reply, `NotS
 
 Parse a status only in a command-specific context with verified token boundaries from P07. Inputs such as unexpected numeric tails, invalid UTF-8, or future enum values must have deterministic results. A standalone `R-404` in a text field can be ambiguous. Let the probes define a safe public outcome. App messages, raw responses, paths, and XML snippets remain excluded from default `Debug`, `Display`, error chaining, and event output.
 
+Fallible model constructors report `InvalidInput` at `Validation` with `NotSent` and no command name. Wrapper preflight errors include the static command name. Rejected application status replies expose only the numeric code. A complete but invalid response or an unexpected parsed shape returns a redacted typed error. Recovery still follows the accepted M4 framing and retirement policy. Reconcile `MayHaveExecuted` mutations before explicit reissue. [Lifecycle](CONNECTION_LIFECYCLE.md)
+
 ## Recovery and caller action
 
 The worker drops a connection whose exchange boundary is uncertain, then fails the pending backlog as unsent. A fresh call can reopen the pipe and issue a new command. The caller may issue a new read-only query after availability recovers, or reconcile a possibly executed mutation through read-only queries or UI observation. Queued mutations never cross a broken connection automatically. An unsupported-platform outcome requires a caller fallback. An application rejection prompts the documented corrective action for that code when applicable. [Connection lifecycle](CONNECTION_LIFECYCLE.md) · [Coverage matrix](API_COVERAGE.md)

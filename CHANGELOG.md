@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Expose all 58 documented command forms through typed asynchronous methods on the shared `Client`. Add validated selectors, explicit routing and removal types, scalar responses, provisional sound and category views, and W-01 through W-58 scripted qualification. Structured models separate requested fields from response presence and redact payloads in `Debug`. Full Soundpad release qualification remains open.
+
 - Establish the unpublished `soundpad-sdk` 0.1.0 library package under the MIT license.
 - Pin Rust 1.100.1 for development and declare Rust 1.88.0 as the minimum supported release.
 - Configure native CI for Windows, macOS, and Linux plus locked dependency checks with cargo-deny 0.22.3.

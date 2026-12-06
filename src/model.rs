@@ -1,22 +1,32 @@
-//! Crate-private domain models and validated protocol value types.
-//!
-//! All types in this module remain `pub(crate)` during M2. Probe-dependent
-//! index origins, idle sentinels, and XML schemas will be promoted to the
-//! public API only in their owning client/API milestones after Windows probes.
+//! Public domain models and private wire conversions.
 
 #![forbid(unsafe_code)]
 
 use core::time::Duration;
 
-use crate::error::{InputArgumentKind, InputError};
+use crate::error::{Error, InputArgumentKind, InputError};
+
+mod structured;
+pub use structured::{Category, CategoryField, CategoryTree, CategoryView, Sound, SoundList};
+pub(crate) use structured::{CategoryNode, SoundParts};
 
 /// Verified speaker volume on the Soundpad `0..=100` scale.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
-pub(crate) struct Volume(u8);
+pub struct Volume(u8);
 
 impl Volume {
-    pub(crate) const MIN: Self = Self(0);
-    pub(crate) const MAX: Self = Self(100);
+    /// Validates a speaker volume in the inclusive range 0–100.
+    ///
+    /// # Errors
+    /// Returns a redacted validation error if the value is outside the accepted domain.
+    pub fn try_new(level: u8) -> Result<Self, Error> {
+        Self::new(level).map_err(Error::from_model_input)
+    }
+
+    /// Minimum speaker volume.
+    pub const MIN: Self = Self(0);
+    /// Maximum speaker volume.
+    pub const MAX: Self = Self(100);
 
     pub(crate) const fn new(level: u8) -> Result<Self, InputError> {
         if level <= 100 {
@@ -42,7 +52,8 @@ impl Volume {
         }
     }
 
-    pub(crate) const fn get(self) -> u8 {
+    /// Returns the volume on the 0–100 scale.
+    pub const fn get(self) -> u8 {
         self.0
     }
 
@@ -53,11 +64,28 @@ impl Volume {
 
 /// Verified signed relative playback jump offset in milliseconds (`DoJumpMs`).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
-pub(crate) struct MillisecondOffset(i32);
+pub struct MillisecondOffset(i32);
 
 impl MillisecondOffset {
-    pub(crate) const fn from_millis(ms: i32) -> Self {
+    /// Validates a forward jump magnitude that fits in a signed wire integer.
+    ///
+    /// # Errors
+    /// Returns a redacted validation error if the value is outside the accepted domain.
+    pub fn try_forward(ms: u32) -> Result<Self, Error> {
+        Self::forward(ms).map_err(Error::from_model_input)
+    }
+
+    /// Creates an offset in signed milliseconds.
+    pub const fn from_millis(ms: i32) -> Self {
         Self(ms)
+    }
+
+    /// Validates a backward jump magnitude up to 2,147,483,648 milliseconds.
+    ///
+    /// # Errors
+    /// Returns a redacted validation error if the magnitude exceeds the signed wire domain.
+    pub fn try_backward(ms: u32) -> Result<Self, Error> {
+        Self::backward(ms).map_err(Error::from_model_input)
     }
 
     pub(crate) const fn forward(ms: u32) -> Result<Self, InputError> {
@@ -85,7 +113,8 @@ impl MillisecondOffset {
         }
     }
 
-    pub(crate) const fn as_millis(self) -> i32 {
+    /// Returns the value in milliseconds.
+    pub const fn as_millis(self) -> i32 {
         self.0
     }
 }
@@ -95,9 +124,17 @@ impl MillisecondOffset {
 /// Negative seek behavior (`Soundpad 4.0.29` changelog) remains unverified until
 /// probes P07 and P11; values `< 0` are rejected until then.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
-pub(crate) struct SeekPosition(i32);
+pub struct SeekPosition(i32);
 
 impl SeekPosition {
+    /// Validates a nonnegative absolute seek position in milliseconds.
+    ///
+    /// # Errors
+    /// Returns a redacted validation error if the value is outside the accepted domain.
+    pub fn try_from_millis(ms: i32) -> Result<Self, Error> {
+        Self::from_millis(ms).map_err(Error::from_model_input)
+    }
+
     pub(crate) const fn from_millis(ms: i32) -> Result<Self, InputError> {
         if ms >= 0 {
             Ok(Self(ms))
@@ -110,6 +147,7 @@ impl SeekPosition {
         }
     }
 
+    #[cfg(test)]
     pub(crate) const fn from_u32(ms: u32) -> Result<Self, InputError> {
         if ms <= i32::MAX as u32 {
             Ok(Self(ms as i32))
@@ -122,7 +160,8 @@ impl SeekPosition {
         }
     }
 
-    pub(crate) const fn as_millis(self) -> i32 {
+    /// Returns the value in milliseconds.
+    pub const fn as_millis(self) -> i32 {
         self.0
     }
 }
@@ -132,9 +171,17 @@ impl SeekPosition {
 /// Global indexes shift when entries are added, moved, or removed and are never
 /// stable unique identifiers. Bounds on insertion remain provisional pending P10.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
-pub(crate) struct SoundIndex(i32);
+pub struct SoundIndex(i32);
 
 impl SoundIndex {
+    /// Validates a positive global sound index.
+    ///
+    /// # Errors
+    /// Returns a redacted validation error if the value is outside the accepted domain.
+    pub fn try_new(index: i32) -> Result<Self, Error> {
+        Self::new(index).map_err(Error::from_model_input)
+    }
+
     pub(crate) const fn new(index: i32) -> Result<Self, InputError> {
         if index >= 1 {
             Ok(Self(index))
@@ -147,19 +194,28 @@ impl SoundIndex {
         }
     }
 
-    pub(crate) const fn get(self) -> i32 {
+    /// Returns the numeric index or position.
+    pub const fn get(self) -> i32 {
         self.0
     }
 }
 
 /// Inclusive one-based sound index range for `GetSoundlist(from,to)`.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub(crate) struct SoundRange {
+pub struct SoundRange {
     from: SoundIndex,
     to: SoundIndex,
 }
 
 impl SoundRange {
+    /// Validates an inclusive range whose first index does not exceed its last.
+    ///
+    /// # Errors
+    /// Returns a redacted validation error if the value is outside the accepted domain.
+    pub fn try_new(from: SoundIndex, through: SoundIndex) -> Result<Self, Error> {
+        Self::new(from, through).map_err(Error::from_model_input)
+    }
+
     pub(crate) const fn new(from: SoundIndex, to: SoundIndex) -> Result<Self, InputError> {
         if from.get() <= to.get() {
             Ok(Self { from, to })
@@ -172,8 +228,14 @@ impl SoundRange {
         }
     }
 
-    pub(crate) const fn from(self) -> SoundIndex {
+    /// Returns the first index of the inclusive range.
+    pub const fn from(self) -> SoundIndex {
         self.from
+    }
+
+    /// Returns the last index of the inclusive range.
+    pub const fn through(self) -> SoundIndex {
+        self.to()
     }
 
     pub(crate) const fn to(self) -> SoundIndex {
@@ -183,12 +245,21 @@ impl SoundRange {
 
 /// Category identifier index (provisional `0..=i32::MAX` pending P10).
 ///
+/// This index can become stale as categories change.
 /// Sentinel `-1` is modeled explicitly by [`CategorySelector`] and [`CategoryParent`]
 /// and is never accepted as a concrete `CategoryIndex`.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
-pub(crate) struct CategoryIndex(i32);
+pub struct CategoryIndex(i32);
 
 impl CategoryIndex {
+    /// Validates a nonnegative concrete category index.
+    ///
+    /// # Errors
+    /// Returns a redacted validation error if the value is outside the accepted domain.
+    pub fn try_new(index: i32) -> Result<Self, Error> {
+        Self::new(index).map_err(Error::from_model_input)
+    }
+
     pub(crate) const fn new(index: i32) -> Result<Self, InputError> {
         if index >= 0 {
             Ok(Self(index))
@@ -201,14 +272,16 @@ impl CategoryIndex {
         }
     }
 
-    pub(crate) const fn get(self) -> i32 {
+    /// Returns the numeric index or position.
+    pub const fn get(self) -> i32 {
         self.0
     }
 }
 
 /// Target category selector for category-scoped playback commands (`RC-55`, `RC-57`).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub(crate) enum CategorySelector {
+#[non_exhaustive]
+pub enum CategorySelector {
     /// Currently selected category in Soundpad (`-1` on wire).
     Current,
     /// Explicit category index.
@@ -216,6 +289,14 @@ pub(crate) enum CategorySelector {
 }
 
 impl CategorySelector {
+    /// Returns the explicit category index, if one was selected.
+    pub const fn as_index(self) -> Option<CategoryIndex> {
+        match self {
+            Self::Index(index) => Some(index),
+            _ => None,
+        }
+    }
+
     pub(crate) const fn as_wire_i32(self) -> i32 {
         match self {
             Self::Current => -1,
@@ -226,7 +307,8 @@ impl CategorySelector {
 
 /// Parent category target for `DoAddCategory` (`RC-45`).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub(crate) enum CategoryParent {
+#[non_exhaustive]
+pub enum CategoryParent {
     /// Root/bottom of category list (`-1` on wire).
     Root,
     /// Explicit parent category index.
@@ -234,6 +316,14 @@ pub(crate) enum CategoryParent {
 }
 
 impl CategoryParent {
+    /// Returns the explicit category index, if one was selected.
+    pub const fn as_index(self) -> Option<CategoryIndex> {
+        match self {
+            Self::Index(index) => Some(index),
+            _ => None,
+        }
+    }
+
     pub(crate) const fn as_wire_i32(self) -> i32 {
         match self {
             Self::Root => -1,
@@ -244,12 +334,21 @@ impl CategoryParent {
 
 /// Row within the currently selected category (`DoSelectIndex`, `DoScrollTo`).
 ///
+/// Rows can shift with selection and list edits.
 /// Zero- vs. one-based row indexing remains provisional pending P10; values `< 0`
 /// are rejected.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
-pub(crate) struct SoundRow(i32);
+pub struct SoundRow(i32);
 
 impl SoundRow {
+    /// Validates a nonnegative visible row. The first row origin remains provisional.
+    ///
+    /// # Errors
+    /// Returns a redacted validation error if the value is outside the accepted domain.
+    pub fn try_new(row: i32) -> Result<Self, Error> {
+        Self::new(row).map_err(Error::from_model_input)
+    }
+
     pub(crate) const fn new(row: i32) -> Result<Self, InputError> {
         if row >= 0 {
             Ok(Self(row))
@@ -262,7 +361,8 @@ impl SoundRow {
         }
     }
 
-    pub(crate) const fn get(self) -> i32 {
+    /// Returns the numeric index or position.
+    pub const fn get(self) -> i32 {
         self.0
     }
 }
@@ -272,9 +372,17 @@ impl SoundRow {
 /// Provisional `1..=i32::MAX` (matching `5 = 5th sound in the category` in
 /// SoundpadRemoteControl.java) pending P10 verification on insertion edge cases.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
-pub(crate) struct CategoryPosition(i32);
+pub struct CategoryPosition(i32);
 
 impl CategoryPosition {
+    /// Validates a positive category position. Insertion endpoints remain provisional.
+    ///
+    /// # Errors
+    /// Returns a redacted validation error if the value is outside the accepted domain.
+    pub fn try_new(position: i32) -> Result<Self, Error> {
+        Self::new(position).map_err(Error::from_model_input)
+    }
+
     pub(crate) const fn new(position: i32) -> Result<Self, InputError> {
         if position >= 1 {
             Ok(Self(position))
@@ -287,35 +395,56 @@ impl CategoryPosition {
         }
     }
 
-    pub(crate) const fn get(self) -> i32 {
+    /// Returns the numeric index or position.
+    pub const fn get(self) -> i32 {
         self.0
     }
 }
 
 /// Playback line routing flags (`renderLine`, `captureLine`).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub(crate) struct OutputLines {
+pub struct OutputLines {
     speakers: bool,
     microphone: bool,
 }
 
 impl OutputLines {
-    pub(crate) const SPEAKERS: Self = Self {
+    /// Routes output to speakers only.
+    pub const SPEAKERS: Self = Self {
         speakers: true,
         microphone: false,
     };
-    pub(crate) const MICROPHONE: Self = Self {
+    /// Routes output to the microphone line only.
+    pub const MICROPHONE: Self = Self {
         speakers: false,
         microphone: true,
     };
-    pub(crate) const BOTH: Self = Self {
+    /// Routes output to both lines.
+    pub const BOTH: Self = Self {
         speakers: true,
         microphone: true,
     };
+    #[cfg(test)]
     pub(crate) const NONE: Self = Self {
         speakers: false,
         microphone: false,
     };
+
+    /// Selects playback on at least one output line.
+    ///
+    /// # Errors
+    /// Returns a validation error when both flags are false. This is SDK input
+    /// policy. The real server's behavior for that flag pair is unverified.
+    pub fn try_new(speakers: bool, microphone: bool) -> Result<Self, Error> {
+        if !speakers && !microphone {
+            return Err(Error::from_model_input(InputError::InvalidArgument {
+                kind: InputArgumentKind::EmptyValue,
+                command: "OutputLines",
+                parameter: "lines",
+            }));
+        }
+        Ok(Self::new(speakers, microphone))
+    }
 
     pub(crate) const fn new(speakers: bool, microphone: bool) -> Self {
         Self {
@@ -324,59 +453,69 @@ impl OutputLines {
         }
     }
 
-    pub(crate) const fn speakers(self) -> bool {
+    /// Returns whether speaker output was selected.
+    pub const fn speakers(self) -> bool {
         self.speakers
     }
 
-    pub(crate) const fn microphone(self) -> bool {
+    /// Returns whether microphone output was selected.
+    pub const fn microphone(self) -> bool {
         self.microphone
     }
 }
 
 /// Optional payload selectors for `GetCategories` and `GetCategory`.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub(crate) struct CategoryFields {
+pub struct CategoryFields {
     with_sounds: bool,
     with_icons: bool,
 }
 
 impl CategoryFields {
-    pub(crate) const METADATA_ONLY: Self = Self {
+    /// Requests category metadata without sounds or icons.
+    pub const METADATA_ONLY: Self = Self {
         with_sounds: false,
         with_icons: false,
     };
-    pub(crate) const WITH_SOUNDS: Self = Self {
+    /// Requests sounds without icons.
+    pub const WITH_SOUNDS: Self = Self {
         with_sounds: true,
         with_icons: false,
     };
-    pub(crate) const WITH_ICONS: Self = Self {
+    /// Requests icons without sounds.
+    pub const WITH_ICONS: Self = Self {
         with_sounds: false,
         with_icons: true,
     };
-    pub(crate) const WITH_SOUNDS_AND_ICONS: Self = Self {
+    /// Requests both sounds and icons.
+    pub const WITH_SOUNDS_AND_ICONS: Self = Self {
         with_sounds: true,
         with_icons: true,
     };
 
-    pub(crate) const fn new(with_sounds: bool, with_icons: bool) -> Self {
+    /// Creates an explicit pair of requested category fields.
+    pub const fn new(with_sounds: bool, with_icons: bool) -> Self {
         Self {
             with_sounds,
             with_icons,
         }
     }
 
-    pub(crate) const fn with_sounds(self) -> bool {
+    /// Returns whether sounds were requested.
+    pub const fn with_sounds(self) -> bool {
         self.with_sounds
     }
 
-    pub(crate) const fn with_icons(self) -> bool {
+    /// Returns whether icons were requested.
+    pub const fn with_icons(self) -> bool {
         self.with_icons
     }
 }
 
 /// Entry removal mode for `DoRemoveSelectedEntries`.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub(crate) enum RemovalMode {
+#[non_exhaustive]
+pub enum RemovalMode {
     /// Remove selected entries from the Soundpad list only (`false`).
     ListOnly,
     /// Remove from the list and trigger Soundpad's disk-deletion confirmation (`true`).
@@ -394,51 +533,61 @@ impl RemovalMode {
 
 /// Verified playback status variants returned by `GetPlayStatus()`.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub(crate) enum PlayStatus {
+#[non_exhaustive]
+pub enum PlayStatus {
+    /// Soundpad reports playback as stopped.
     Stopped,
+    /// Soundpad reports playback as playing.
     Playing,
+    /// Soundpad reports playback as paused.
     Paused,
+    /// Soundpad reports playback as seeking.
     Seeking,
 }
 
-/// Verified non-negative millisecond playback time/duration reading.
+/// Nonnegative playback time in milliseconds as parsed by the SDK.
+/// Idle sentinels remain unverified.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
-pub(crate) struct PlaybackTime(Duration);
+pub struct PlaybackTime(Duration);
 
 impl PlaybackTime {
     pub(crate) const fn from_millis(ms: u64) -> Self {
         Self(Duration::from_millis(ms))
     }
 
-    pub(crate) const fn as_duration(self) -> Duration {
+    /// Returns the reading as a duration.
+    pub const fn as_duration(self) -> Duration {
         self.0
     }
 }
 
-/// Verified non-negative millisecond recording time reading.
+/// Nonnegative recording time in milliseconds as parsed by the SDK.
+/// Idle sentinels remain unverified.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
-pub(crate) struct RecordingTime(Duration);
+pub struct RecordingTime(Duration);
 
 impl RecordingTime {
     pub(crate) const fn from_millis(ms: u64) -> Self {
         Self(Duration::from_millis(ms))
     }
 
-    pub(crate) const fn as_duration(self) -> Duration {
+    /// Returns the reading as a duration.
+    pub const fn as_duration(self) -> Duration {
         self.0
     }
 }
 
 /// Signed 64-bit integer recording peak reading pending unit/range verification (P07).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
-pub(crate) struct RecordingPeak(i64);
+pub struct RecordingPeak(i64);
 
 impl RecordingPeak {
     pub(crate) const fn from_raw(value: i64) -> Self {
         Self(value)
     }
 
-    pub(crate) const fn raw(self) -> i64 {
+    /// Returns the raw peak integer. Its units remain unverified.
+    pub const fn raw(self) -> i64 {
         self.0
     }
 }
@@ -519,5 +668,37 @@ impl AsRef<str> for ProductVersion {
 impl core::fmt::Display for ProductVersion {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str(self.as_str())
+    }
+}
+
+impl TryFrom<u8> for Volume {
+    type Error = Error;
+    fn try_from(value: u8) -> Result<Self, Error> {
+        Self::try_new(value)
+    }
+}
+
+impl TryFrom<i32> for Volume {
+    type Error = Error;
+    fn try_from(value: i32) -> Result<Self, Error> {
+        Self::try_from_i32(value).map_err(Error::from_model_input)
+    }
+}
+
+impl From<Volume> for u8 {
+    fn from(value: Volume) -> Self {
+        value.get()
+    }
+}
+
+impl From<PlaybackTime> for Duration {
+    fn from(value: PlaybackTime) -> Self {
+        value.as_duration()
+    }
+}
+
+impl From<RecordingTime> for Duration {
+    fn from(value: RecordingTime) -> Self {
+        value.as_duration()
     }
 }

@@ -4,6 +4,7 @@
 
 pub(crate) mod fake_server;
 mod ffi;
+mod m5_api;
 mod pipe_exchange;
 mod policy_audit;
 mod probes;
