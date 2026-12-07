@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 import m8_campaign as campaign
 import m8_live as live
+import m8_qualification as qualification
 
 
 OPTIONS = None
@@ -20,6 +21,82 @@ REVISION = "a4ca8056328bd850dac25a0a79a1d36fa823dcd4"
 
 def python_child(code):
     return [sys.executable, "-I", "-c", code]
+
+
+class QualificationTests(unittest.TestCase):
+    def test_exact_inventory_and_full_catalog_accounting(self):
+        rows = qualification.inventory()
+        self.assertEqual(len(rows), 20)
+        self.assertEqual({row["case"] for row in rows if row["effect"] == "mutation"}, {"I-40"})
+        self.assertFalse({"I-31", "I-39"} & {row["case"] for row in rows})
+        self.assertEqual({row["case"] for row in qualification.coverage()},
+                         {f"I-{i:02d}" for i in range(1, 59)})
+        self.assertEqual(len(qualification.coverage()), len(live.scenario_catalog()))
+
+    @staticmethod
+    def failure():
+        return {"outcome": "failed", "reason": "child_failed", "exit_code": 101, "settlement": "confirmed",
+                "connect_attempts_observed": 1, "diagnostic_bytes_discarded": 0, "timed_out": False,
+                "child_reaped": True, "diagnostics_complete": True, "grant_delivered": True,
+                "child_failure_stage": "observation_mismatch"}
+
+    def test_quarantine_requires_matching_evidence_and_read_only(self):
+        idle = qualification.row("1.100.1", ("I-19", "idle"))
+        failure = {**self.failure(), "child_failure_stage": "query", "unknown_read_value": "GetPlaybackPositionInMs"}
+        self.assertTrue(qualification.recoverable(idle, failure))
+        for change in ({"unknown_read_value": "GetRecordingPeak"}, {"settlement": "unconfirmed"},
+                       {"timed_out": True}, {"followup_failure": "state_changed"}, {"grant_delivered": False}):
+            self.assertFalse(qualification.recoverable(idle, {**failure, **change}))
+        self.assertFalse(qualification.recoverable(qualification.row("1.100.1", qualification.MUTE),
+                                                   self.failure()))
+
+    def test_mute_success_requires_independent_restoration_marker(self):
+        permit = qualification.Permit({}, "scope", {}, None, time.monotonic() + 200)
+        receipt = {"case": "I-40", "subcase": "campaign-mute-round-trip", "effect": "mutation"}
+        fake = argparse.Namespace(output=b"")
+        with self.assertRaisesRegex(live.Denied, "qualification_mute_restoration_unverified"):
+            permit.complete(receipt, fake)
+        self.assertNotIn("restoration", receipt)
+        fake.output = b"M8_RESTORATION mute\n"
+        permit.complete(receipt, fake)
+        self.assertEqual(receipt["restoration"], "sdk-verified-unmuted")
+
+    def test_live_dispatch_rechecks_baseline_and_quarantines_dependents(self):
+        for audit_pass in (True, False):
+            with self.subTest(audit_pass=audit_pass), tempfile.TemporaryDirectory() as temp:
+                fixture = Path(temp) / "fixture"
+                attempts = []
+                doc = {"fixture": {"id": "1234", "namespace_sha256": campaign.fixture_namespace(fixture)},
+                       "cases": qualification.inventory(), "artifacts": {t: {"test_sha256": ""} for t in live.TOOLCHAINS},
+                       "qualification": {"continuation_receipts_sha256": {},
+                                         "audit_by_toolchain": [qualification.row(t, qualification.AUDIT)
+                                                                 for t in live.TOOLCHAINS]}}
+                scope = campaign.scope_digest(doc)
+
+                def launch(args, permit):
+                    attempts.append((args.case, args.subcase, args.toolchain))
+                    failure = (args.subcase == "unmuted-baseline"
+                               or (args.evidence_directory.parent.name.startswith("audit-") and not audit_pass))
+                    args.evidence_directory.mkdir()
+                    receipt = {"case": args.case, "subcase": args.subcase, "campaign_scope_sha256": scope,
+                               "toolchain": args.toolchain, "effect": "mutation" if args.mutation else "read-only",
+                               "selector": "live_fixture_mutation" if args.mutation else "live_fixture_query",
+                               "outcome": "passed", "settlement": "confirmed"}
+                    if failure:
+                        receipt.update(self.failure())
+                        live.store_result(args.evidence_directory.parent / "first-failure.json", receipt)
+                    live.store_result(args.evidence_directory / "result.json", receipt)
+                    return not failure
+
+                with patch.object(qualification, "preflight", return_value={}), patch.object(live, "launch", launch):
+                    self.assertEqual(qualification.run(doc, {}, fixture, (Path("a"), Path("b")), scope), audit_pass)
+                failed_index = attempts.index(("I-38", "unmuted-baseline", "1.100.1"))
+                self.assertEqual(attempts[failed_index + 1][:2], qualification.AUDIT)
+                self.assertEqual(any(item[0] == "I-19" for item in attempts), audit_pass)
+                self.assertFalse(any(item[0] == "I-40" for item in attempts))
+                root = Path(temp) / "m8-automated-1234-qualification"
+                first = json.loads((root / "first-failure.json").read_bytes())
+                self.assertEqual(first["case"], "I-38")
 
 
 class CampaignTests(unittest.TestCase):

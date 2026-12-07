@@ -278,6 +278,10 @@ def inspect(result, selection, selector):
                           "campaign_volume_baseline_unavailable"})
     if markers and markers[0] in known_markers:
         record["child_failure_stage"] = markers[0]
+    if selector == "live_fixture_query" and complete and selected and result.grant_delivered:
+        commands = re.findall(r"(?m)^M8_UNKNOWN_READ ([A-Za-z]{1,32})\r?$", output)
+        if len(commands) == 1:
+            record["unknown_read_value"] = commands[0]
     if selection == ("I-31", "unicode-path") and complete and selected and result.grant_delivered:
         typed = re.findall(
             r"(?m)^M8_APPEND_ERROR (baseline-read|append|post-append-read)\|([A-Za-z]{1,30})\|"

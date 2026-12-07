@@ -216,6 +216,7 @@ trait FixtureVolume {
     async fn write_volume(&self, value: Volume) -> Result<()>;
     async fn read_volume(&self) -> Result<Volume>;
     async fn muted(&self) -> Result<bool>;
+    async fn toggle_mute(&self) -> Result<()>;
 }
 
 impl FixtureVolume for Client {
@@ -233,6 +234,10 @@ impl FixtureVolume for Client {
 
     async fn muted(&self) -> Result<bool> {
         Ok(self.is_muted().await?)
+    }
+
+    async fn toggle_mute(&self) -> Result<()> {
+        Ok(Client::toggle_mute(self).await?)
     }
 }
 
@@ -277,6 +282,24 @@ async fn reversible_volume(client: &impl FixtureVolume, expected: Volume) -> Res
     let stopped = client.read_play_status().await? == PlayStatus::Stopped;
     println!("M8_MEASURE stopped_after_restore {}", u8::from(stopped));
     require(stopped)?;
+    Ok(())
+}
+
+async fn reversible_mute(client: &impl FixtureVolume) -> Result<()> {
+    if client.read_volume().await?.get() != 100
+        || client.muted().await?
+        || client.read_play_status().await? != PlayStatus::Stopped
+    {
+        return Err(Failed::Precondition);
+    }
+    for muted in [true, false] {
+        client.toggle_mute().await?;
+        require(
+            client.muted().await? == muted
+                && client.read_volume().await?.get() == 100
+                && client.read_play_status().await? == PlayStatus::Stopped,
+        )?;
+    }
     Ok(())
 }
 
@@ -561,7 +584,23 @@ async fn run(
             }
             println!("M8_MEASURE volume_before {before}");
         }
+        37 if v == "campaign-audit" => {
+            require(
+                c.sound_file_count().await? == 3
+                    && c.play_status().await? == PlayStatus::Stopped
+                    && !c.is_muted().await?
+                    && c.volume().await?.get() == 100,
+            )?;
+            println!("M8_MEASURE volume_before 100");
+        }
         37 => require(c.volume().await?.get() == level(v))?,
+        38 if v == "unmuted-baseline" => {
+            require(
+                !c.is_muted().await?
+                    && c.volume().await?.get() == 100
+                    && c.play_status().await? == PlayStatus::Stopped,
+            )?;
+        }
         38 => require(c.is_muted().await?)?,
         39 if v == "campaign-restore-mid" => {
             let expected = campaign_volume.ok_or(Failed::Precondition)?;
@@ -576,6 +615,11 @@ async fn run(
         }
         39 => {
             set_fixture_volume(c, level(v)).await?;
+        }
+        40 if v == "campaign-mute-round-trip" => {
+            reversible_mute(c).await?;
+            require(f.names(&c.sound_list().await?)? == BASELINE)?;
+            println!("M8_RESTORATION mute");
         }
         40 => {
             let before = c.is_muted().await?;
@@ -668,6 +712,7 @@ fn fixture_volume_checks_its_precondition_and_observes_without_replay() {
         playback: PlayStatus,
         volume: Cell<Volume>,
         reflect_write: bool,
+        muted: Cell<bool>,
         steps: RefCell<Vec<&'static str>>,
     }
 
@@ -691,7 +736,15 @@ fn fixture_volume_checks_its_precondition_and_observes_without_replay() {
         }
 
         async fn muted(&self) -> Result<bool> {
-            Ok(false)
+            Ok(self.muted.get())
+        }
+
+        async fn toggle_mute(&self) -> Result<()> {
+            self.steps.borrow_mut().push("toggle");
+            if self.reflect_write {
+                self.muted.set(!self.muted.get());
+            }
+            Ok(())
         }
     }
 
@@ -707,6 +760,7 @@ fn fixture_volume_checks_its_precondition_and_observes_without_replay() {
             playback,
             volume: Cell::new(Volume::try_new(0).unwrap()),
             reflect_write,
+            muted: Cell::new(false),
             steps: RefCell::new(Vec::new()),
         };
         assert_eq!(
@@ -720,6 +774,7 @@ fn fixture_volume_checks_its_precondition_and_observes_without_replay() {
             playback: PlayStatus::Stopped,
             volume: Cell::new(Volume::try_new(21).unwrap()),
             reflect_write,
+            muted: Cell::new(false),
             steps: RefCell::new(Vec::new()),
         };
         assert_eq!(
@@ -735,6 +790,30 @@ fn fixture_volume_checks_its_precondition_and_observes_without_replay() {
             .filter(|&&step| step == "set")
             .count();
         assert_eq!(writes, if reflect_write { 2 } else { 1 });
+    }
+    for (playback, reflect_write, toggles) in [
+        (PlayStatus::Playing, true, 0),
+        (PlayStatus::Stopped, false, 1),
+        (PlayStatus::Stopped, true, 2),
+    ] {
+        let script = Script {
+            playback,
+            volume: Cell::new(Volume::try_new(100).unwrap()),
+            reflect_write,
+            muted: Cell::new(false),
+            steps: RefCell::new(Vec::new()),
+        };
+        assert_eq!(rt.block_on(reversible_mute(&script)).is_ok(), toggles == 2);
+        assert!(!script.muted.get());
+        assert_eq!(
+            script
+                .steps
+                .into_inner()
+                .iter()
+                .filter(|&&step| step == "toggle")
+                .count(),
+            toggles
+        );
     }
 }
 
@@ -856,6 +935,14 @@ fn report_case_error(result: &Result<()>, mutation: bool) {
             }
         );
     } else if let Err(Failed::Sdk(error)) = result {
+        if !mutation
+            && matches!(
+                error.kind(),
+                soundpad_sdk::ErrorKind::Protocol(soundpad_sdk::ProtocolFailureKind::UnknownValue)
+            )
+        {
+            println!("M8_UNKNOWN_READ {}", error.command().unwrap_or("none"));
+        }
         report_error(error, mutation);
     }
 }

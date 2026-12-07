@@ -66,14 +66,17 @@ I-37	zero	read-only	fixture	P11 compare after setting 0, 37 and 100
 I-37	mid	read-only	fixture	P11 compare after setting 0, 37 and 100
 I-37	maximum	read-only	fixture	P11 compare after setting 0, 37 and 100
 I-37	campaign-volume-baseline	read-only	fixture	Record the stopped and unmuted original Soundpad volume for restoration before granting a temporary change
+I-37	campaign-audit	read-only	fixture	Verify three ordered clips, independent file count, stopped playback, unmuted speakers and volume 100
 I-38	explicit	read-only	fixture	P07/P11 check both explicit mute and zero-volume case
 I-38	zero	read-only	fixture	P07/P11 check both explicit mute and zero-volume case
+I-38	unmuted-baseline	read-only	fixture	Verify the stopped three-clip fixture is unmuted at 100 percent
 I-39	zero	mutation	fixture	P11 set both valid endpoints and compare observed volume
 I-39	mid	mutation	fixture	P11 set both valid endpoints and compare observed volume
 I-39	maximum	mutation	fixture	P11 set both valid endpoints and compare observed volume
 I-39	campaign-restore-mid	mutation	fixture	Set Soundpad volume to 37 while stopped and unmuted, verify, restore the original volume, and verify again
 I-40	mute	mutation	fixture	P11 toggle twice at nonzero volume and verify states
 I-40	unmute	mutation	fixture	P11 toggle twice at nonzero volume and verify states
+I-40	campaign-mute-round-trip	mutation	fixture	Toggle mute while stopped, verify each effect at the unchanged volume and restore unmuted
 I-41	responsive	read-only	identity	P02 check responsive instance and then pipe absence
 I-41	absent	read-only	requires-stopped-app	P02 check responsive instance and then pipe absence
 I-42	selected	mutation	fixture	P11/P12 select a distinct clip and verify playback
