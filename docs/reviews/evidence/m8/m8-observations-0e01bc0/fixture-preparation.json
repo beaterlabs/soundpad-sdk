@@ -1,0 +1,30 @@
+{
+  "baseline_id": "f118ee12a3c8ea37",
+  "baseline_manifest_sha256": "e391d5c56fa8f02937e13cb6b59dbe37fc71a550833fff983d777e75820199d1",
+  "clips": [
+    {
+      "seconds": 4,
+      "pcm_peak": 900
+    },
+    {
+      "seconds": 5,
+      "pcm_peak": 900
+    },
+    {
+      "seconds": 6,
+      "pcm_peak": 900
+    },
+    {
+      "seconds": 3,
+      "pcm_peak": 900
+    }
+  ],
+  "prepared_only": {
+    "fixture_id": "1889cbab8df4ade0",
+    "fixture_manifest_sha256": "e354b027285b410a1ff890e86e14bc474faa0cbdb13aae1f4334bdc619a73e81",
+    "media_files": 1204,
+    "large_list_clips": 1200,
+    "duration_per_large_clip_ms": 50,
+    "loaded": false
+  }
+}

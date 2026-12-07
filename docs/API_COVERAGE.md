@@ -24,6 +24,8 @@ The maintainer reported manually restoring the Soundpad UI volume to 100%. I-39 
 
 The read-only continuation passed all 14 slots. The subsequent comprehensive campaign recorded outcomes or outstanding prerequisites for all 117 cataloged Steam paid subcases. Retained harness receipts now contain a passing observation for at least one subcase of 14 of the 58 Steam paid forms. I-26's failed title assertion was quarantined after a successful recovery audit. I-40 failed effect verification and stopped the campaign with restoration unverified. [Continuation evidence](reviews/evidence/m8/m8-continuation-e1d911a/README.md) · [Comprehensive attempt](reviews/evidence/m8/m8-qualification-95f1d8c/README.md)
 
+The restored-fixture observation scope expanded the catalog to 128 subcases. Both toolchains decoded zero recording position and peak values and a title with no fixture marker. I-53 returned one category node across all flag combinations, with icon presence on request and no sound entries. The populated I-54 variants were blocked on the missing category fixture. These observations leave capture state, the renamed library case, nested content, populated sound fields and large responses open. [Restored fixture evidence](reviews/evidence/m8/m8-observations-0e01bc0/README.md)
+
 ## Wire forms
 
 | ID | Min RC | Wire form and types | Purpose | Client method and success | Reply and errors | State/retry | Trial | Upstream | Tests | Integration scenario |
