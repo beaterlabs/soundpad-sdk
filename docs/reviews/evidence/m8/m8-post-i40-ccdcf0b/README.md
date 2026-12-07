@@ -1,0 +1,7 @@
+# Steam paid read-only continuation after I-40
+
+The maintainer reported in Soundpad that playback was stopped, speakers were unmuted, and volume was 100%. The report is bound to the I-40 failure receipt. The original mutation's effect and automatic restoration remain unverified. [Operator confirmation](../m8-i40-operator-confirmation.json) · [Original failure](../m8-qualification-95f1d8c/attempt-17.json)
+
+The continuation selected only the previously unattempted read-only audits, original slots 18 and 20, on revision `ccdcf0b5b8d1c128f296880284e80837b1fe0116`. Both passed on Steam paid build 25351065, with native settlement confirmed. The audits checked the three ordered generated clips, independent count, stopped playback, unmuted speakers and volume 100. Fixture media hashes matched after execution. The pending I-40 mutation slot remained held, as did I-26, I-31 and I-39. The continuation adds baseline corroboration to the existing I-37 evidence. [Approved scope](approved.json) · [Rust 1.100.1](attempt-01.json) · [Rust 1.88.0](attempt-02.json) · [Summary](summary.json)
+
+Independent review verified the read-only inventory and scope bindings. The controller rejects conflicting prior attempt directories and active seals. Locked offline Clippy, 249 library tests, eight integration tests, three doctests, and 30 interlocked launcher checks passed on each pinned toolchain. [Checksums](SHA256SUMS)

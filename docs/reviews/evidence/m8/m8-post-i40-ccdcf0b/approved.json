@@ -1,0 +1,136 @@
+{
+  "scope_sha256": "22afd8ee85a2612fa4b7e48f2ec09250e1e0e32e9116431e590ca9c193f5bb93",
+  "revision": "ccdcf0b5b8d1c128f296880284e80837b1fe0116",
+  "tree": "a5fb06b086f2461e8e97292b95aaad0421687f8e",
+  "lockfile_sha256": "c21ec2272243daa20c26a3ae8fab5865bc0a2fd887c581df7db635c9bb7c26c5",
+  "profile": {
+    "name": "steam-paid",
+    "app": 629520,
+    "build": 25351065,
+    "product": "4.0.35",
+    "rc": "1.1.2",
+    "image_sha256": "7c3249269bd6f33f6826a002b41b93c9f0fdb69b1c32b3d0f47aa039feadab4b",
+    "process_ref": "9ce9828f77568810"
+  },
+  "fixture": {
+    "id": "f118ee12a3c8ea37",
+    "manifest_sha256": "e391d5c56fa8f02937e13cb6b59dbe37fc71a550833fff983d777e75820199d1",
+    "namespace_sha256": "e9c63bd888fb6ee132c0278296072ab082898df96d6cc9b6e93bede07afe09d0",
+    "ordered_baseline": [
+      "01-anchor.wav",
+      "02-middle.wav",
+      "03-final.wav"
+    ]
+  },
+  "prior_failure": {
+    "sha256": "dd102ad4b6364ab653c48a716dfa52475fec18481ee594732eb174dc138d3e88",
+    "operator_observation_sha256": "8510f9f5760ef27025bf994c166f12ea4285a7cba8912555d5d05c70ebe1ceb9",
+    "operator_observation": "Unicode clip absent. No manual changes or restoration.",
+    "disposition": "Verify the ordered disposable baseline. I-31 remains on hold."
+  },
+  "cases": [
+    {
+      "toolchain": "1.100.1",
+      "case": "I-37",
+      "subcase": "campaign-audit",
+      "effect": "read-only",
+      "selector": "live_fixture_query",
+      "ordinal": 1,
+      "prior_ordinal": 18
+    },
+    {
+      "toolchain": "1.88.0",
+      "case": "I-37",
+      "subcase": "campaign-audit",
+      "effect": "read-only",
+      "selector": "live_fixture_query",
+      "ordinal": 2,
+      "prior_ordinal": 20
+    }
+  ],
+  "artifacts": {
+    "1.100.1": {
+      "test_sha256": "81786a39c51a81a1f76bddf7022ecfa4429349f72eeb65bb181dfe04d32655d7",
+      "version": "1.100.1",
+      "rustc_commit": "20ddd01716a87c0fcf06ae4752d85a4abc15bcdf",
+      "rustc_sha256": "f541bdcfb8aa8d620aaefd9d61ef2766261e8aac163f63e210935093d72f92d2"
+    },
+    "1.88.0": {
+      "test_sha256": "8063b125d88b042baaa847456f1d854bbd6997efd36ef0844b9ec8e8de7ec96b",
+      "version": "1.88.0",
+      "rustc_commit": "6b00bc3880198600130e1cf62b8f8a93494488cc",
+      "rustc_sha256": "17e7448d6f213cdd41d1e4d8385a403e364c2b09c55b2b645f1afaf404adf1a6"
+    }
+  },
+  "limits": {
+    "campaign_seconds": 1500,
+    "child_seconds": 60.0,
+    "reap_seconds": 5.0,
+    "diagnostic_bytes": 32768,
+    "parallel_children": 1,
+    "recording_seconds": 0,
+    "automatic_retries": 0,
+    "maximum_recovery_audits": 0
+  },
+  "mutation": "None. Only settle the two pending read-only baseline audits.",
+  "preconditions": [
+    "No concurrent Soundpad operations or fixture changes",
+    "Read-only preflight verifies stopped, unmuted Soundpad volume 100"
+  ],
+  "stop": "STOP file prevents new cases. Ctrl+C stops and holds the current attempt.",
+  "continuation": {
+    "previous_scope_sha256": "839bae8c7767f8d405801144acfcbe75a6d8bc37e7bd338a0e941f1c5f9432ce",
+    "previous_records_sha256": {
+      "approved.json": "bef33f26d0dd5af0f60522bbbfafea87ba2ecf680138825091009a87caf36cba",
+      "summary.json": "068913348ee71245e93a663dbc4adc6e8113757aa8f6fb77f8ef3c3e141d323e",
+      "first-failure.json": "235dfcf06e4ebfaa8e11cb2cccdfbe6eec51b6acf89d1e5fd7b21aa1639cd6d9"
+    },
+    "manual_restoration_sha256": "d497e37183ba51359611672d96166a4954adcf64509d1a834dd6763239efcc93",
+    "reported_volume_percent": 100,
+    "disposition": "Manual restoration reported. SDK restoration is unverified. I-31 and I-39 remain on hold."
+  },
+  "qualification": {
+    "continuation_receipts_sha256": {
+      "approved.json": "7b8c4fe4cab0d2e5cf620a14c68264f160d2e00154cbdfd38ca873c2a84b4f95",
+      "summary.json": "1f41a308ea2de13c04976d97d4059595a867a600d0370f5eed26cf39212a023f",
+      "case-01.json": "76e704a291ab0589b0510c040a0e7202faf5a6bf8d3717ac8d12450f98784440",
+      "case-14.json": "11e3b959431ee87eddea2f8d148243ee87d050eba2d76634cc5b87450bef33de"
+    },
+    "audit_by_toolchain": [
+      {
+        "toolchain": "1.100.1",
+        "case": "I-37",
+        "subcase": "campaign-audit",
+        "effect": "read-only",
+        "selector": "live_fixture_query"
+      },
+      {
+        "toolchain": "1.88.0",
+        "case": "I-37",
+        "subcase": "campaign-audit",
+        "effect": "read-only",
+        "selector": "live_fixture_query"
+      }
+    ],
+    "quarantine": "Read-only assertion or recognized unknown value, complete evidence, then an independent audit",
+    "dependent_cases": {
+      "I-37/maximum": [
+        "I-40/campaign-mute-round-trip"
+      ],
+      "I-38/unmuted-baseline": [
+        "I-40/campaign-mute-round-trip"
+      ]
+    }
+  },
+  "post_mute": {
+    "previous_scope_sha256": "78f0cc169e5fe7b50bf2e5b8beb37d537eb04b10ca402ea73a473c9ffa85d2da",
+    "receipt_lf_sha256": {
+      "approved.json": "d0f5c451369b2ef4d118bb8062fad56f8a4669022918190ad4f58ba521c6c0d7",
+      "summary.json": "e708c904d3ab0bfff9642fa5b5640ce862583a474995191e74a4b7f2a6f44c44",
+      "first-failure.json": "9b6576a181bc0e7c9534921640bdb598af42a110a0b1dcbd9db31415af35446f",
+      "attempt-17.json": "b3b8e37d050a699c6001b1e2872c51daa5affb43c8f8c5a01f5b285a2cd8dfe9"
+    },
+    "operator_confirmation_lf_sha256": "091e06f13d133c229148e679ecc89d6e18fc777907aa64cc29d7efecb4d3b65e",
+    "unattempted_mutation_on_hold": 19
+  }
+}

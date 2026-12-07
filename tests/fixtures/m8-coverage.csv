@@ -107,7 +107,7 @@ I-35,standalone-trial,mutation,1.0.0,unknown,,blocked-profile,blocked-profile,
 I-36,steam-paid,mutation,1.0.0,not-applicable,,blocked-oracle,pending,
 I-36,standalone-paid,mutation,1.0.0,not-applicable,,blocked-profile,blocked-profile,
 I-36,standalone-trial,mutation,1.0.0,unknown,,blocked-profile,blocked-profile,
-I-37,steam-paid,read-only,1.0.0,not-applicable,zero,fixture-case,pending,campaign-volume-baseline:passed:7405403 / campaign-audit:passed:95f1d8c / maximum:passed:95f1d8c
+I-37,steam-paid,read-only,1.0.0,not-applicable,zero,fixture-case,pending,campaign-volume-baseline:passed:7405403 / campaign-audit:passed:95f1d8c / maximum:passed:95f1d8c / campaign-audit:passed:ccdcf0b
 I-37,standalone-paid,read-only,1.0.0,not-applicable,,blocked-profile,blocked-profile,
 I-37,standalone-trial,read-only,1.0.0,unknown,,blocked-profile,blocked-profile,
 I-38,steam-paid,read-only,1.0.0,not-applicable,explicit,fixture-case,pending,unmuted-baseline:passed:95f1d8c

@@ -1,0 +1,51 @@
+{
+  "case": "I-37",
+  "subcase": "campaign-audit",
+  "profile": "steam-paid",
+  "steam_app": 629520,
+  "steam_build": 25351065,
+  "product": "4.0.35",
+  "rc_prerequisite": "1.1.2",
+  "soundpad_sha256": "7c3249269bd6f33f6826a002b41b93c9f0fdb69b1c32b3d0f47aa039feadab4b",
+  "process_ref": "9ce9828f77568810",
+  "fixture": "f118ee12a3c8ea37",
+  "effect": "read-only",
+  "revision": "ccdcf0b5b8d1c128f296880284e80837b1fe0116",
+  "tree": "a5fb06b086f2461e8e97292b95aaad0421687f8e",
+  "toolchain": "1.100.1",
+  "test_sha256": "81786a39c51a81a1f76bddf7022ecfa4429349f72eeb65bb181dfe04d32655d7",
+  "selector": "live_fixture_query",
+  "flags": [
+    "--exact",
+    "--ignored",
+    "--nocapture",
+    "--test-threads=1"
+  ],
+  "started_utc": "2026-12-07T14:14:13.036860+00:00",
+  "settlement": "confirmed",
+  "fixture_manifest_sha256": "e391d5c56fa8f02937e13cb6b59dbe37fc71a550833fff983d777e75820199d1",
+  "campaign_scope_sha256": "22afd8ee85a2612fa4b7e48f2ec09250e1e0e32e9116431e590ca9c193f5bb93",
+  "compiler": {
+    "version": "1.100.1",
+    "rustc_commit": "20ddd01716a87c0fcf06ae4752d85a4abc15bcdf",
+    "rustc_sha256": "f541bdcfb8aa8d620aaefd9d61ef2766261e8aac163f63e210935093d72f92d2"
+  },
+  "lockfile_sha256": "c21ec2272243daa20c26a3ae8fab5865bc0a2fd887c581df7db635c9bb7c26c5",
+  "exit_code": 0,
+  "timed_out": false,
+  "child_reaped": true,
+  "diagnostics_complete": true,
+  "diagnostic_bytes_kept": 246,
+  "diagnostic_bytes_discarded": 0,
+  "grant_delivered": true,
+  "elapsed_seconds": 0.127592,
+  "connect_attempts_observed": 1,
+  "outcome": "passed",
+  "measurements": {
+    "volume_before": 100
+  },
+  "observation": "sdk-case-passed",
+  "delivery": "reply-observed",
+  "effect_evidence": "sdk-assertions-verified",
+  "finished_utc": "2026-12-07T14:14:14.698081+00:00"
+}

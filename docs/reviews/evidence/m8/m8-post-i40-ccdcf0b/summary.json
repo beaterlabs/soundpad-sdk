@@ -1,0 +1,21 @@
+{
+  "scope_sha256": "22afd8ee85a2612fa4b7e48f2ec09250e1e0e32e9116431e590ca9c193f5bb93",
+  "reason": "completed",
+  "results": [
+    {
+      "ordinal": 1,
+      "case": "I-37",
+      "subcase": "campaign-audit",
+      "toolchain": "1.100.1",
+      "outcome": "passed"
+    },
+    {
+      "ordinal": 2,
+      "case": "I-37",
+      "subcase": "campaign-audit",
+      "toolchain": "1.88.0",
+      "outcome": "passed"
+    }
+  ],
+  "planned": 2
+}
