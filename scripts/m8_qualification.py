@@ -14,6 +14,9 @@ import m8_live as live
 
 BASE = live.ROOT / "docs/reviews/evidence/m8/m8-continuation-e1d911a"
 BASE_SCOPE = "220316f94e8ee575a23dafcee1ecf9b0b2a27bc87ffc85b9319e85002902d3cf"
+MUTE_ATTEMPT = BASE.with_name("m8-qualification-95f1d8c")
+MUTE_SCOPE = "78f0cc169e5fe7b50bf2e5b8beb37d537eb04b10ca402ea73a473c9ffa85d2da"
+MUTE_CONFIRMATION = BASE.with_name("m8-i40-operator-confirmation.json")
 AUDIT = ("I-37", "campaign-audit")
 MUTE = ("I-40", "campaign-mute-round-trip")
 READS = (("I-18", "all-count"), ("I-26", "fixture-title"), ("I-27", "idle"),
@@ -41,6 +44,59 @@ def inventory():
             for selection in (AUDIT, *READS, *IDLE)]
     rows.extend(row(toolchain, selection) for toolchain in live.TOOLCHAINS for selection in (MUTE, AUDIT))
     return [{**item, "ordinal": index} for index, item in enumerate(rows, 1)]
+
+
+def post_mute_inventory():
+    final_audits = [item for item in inventory() if item["ordinal"] in (18, 20)]
+    live.require([item["toolchain"] for item in final_audits] == list(live.TOOLCHAINS)
+                 and all(key(item) == AUDIT and item["effect"] == "read-only" for item in final_audits),
+                 "post_mute_inventory_not_read_only")
+    return [{**item, "prior_ordinal": item["ordinal"], "ordinal": index}
+            for index, item in enumerate(final_audits, 1)]
+
+
+def post_mute_evidence(document, original):
+    source = original.with_name(original.name + "-qualification")
+    live.require(not any((source / name).exists() for name in
+                         (".active-invocation", "STOP", "attempt-18", "attempt-19", "attempt-20"))
+                 and not any(source.glob("*/.active-invocation")), "prior_qualification_held")
+    checksums = (MUTE_ATTEMPT / "SHA256SUMS").read_text(encoding="ascii").splitlines()
+    records = {}
+    anchors = {}
+    for name, relative in (("approved.json", "approved.json"), ("summary.json", "summary.json"),
+                           ("first-failure.json", "first-failure.json"),
+                           ("attempt-17.json", "attempt-17/case/result.json")):
+        raw = (MUTE_ATTEMPT / name).read_bytes().replace(b"\r\n", b"\n")
+        anchors[name] = hashlib.sha256(raw).hexdigest()
+        live.require(f"{anchors[name]}  {name}" in checksums
+                     and (source / relative).read_bytes().replace(b"\r\n", b"\n") == raw,
+                     "prior_qualification_receipt_changed")
+        records[name] = json.loads(raw)
+    approved = records["approved.json"]
+    live.require(approved.pop("scope_sha256") == MUTE_SCOPE == campaign.scope_digest(approved)
+                 and approved["cases"] == inventory()
+                 and approved["fixture"] == document["fixture"] and approved["profile"] == document["profile"],
+                 "prior_qualification_identity_changed")
+    summary = records["summary.json"]
+    live.require(summary["scope_sha256"] == MUTE_SCOPE and summary["planned"] == len(inventory())
+                 and summary["reason"] == "unresolved_first_failure"
+                 and [item["ordinal"] for item in summary["results"]] == list(range(1, 18))
+                 and summary["results"][-1] == {"ordinal": 17, "case": MUTE[0], "subcase": MUTE[1],
+                                                "toolchain": live.TOOLCHAINS[0], "outcome": "failed"},
+                 "prior_qualification_summary_changed")
+    failure = records["attempt-17.json"]
+    live.require(failure == json.loads((source / "attempt-17/first-failure.json").read_bytes())
+                 and key(failure) == MUTE and failure["campaign_scope_sha256"] == MUTE_SCOPE
+                 and (failure["outcome"], failure["settlement"], failure["restoration"], failure["delivery"]) ==
+                 ("failed", "confirmed", "unverified", "possibly-executed"), "prior_mute_failure_changed")
+    manual = MUTE_CONFIRMATION.read_bytes().replace(b"\r\n", b"\n")
+    live.require(json.loads(manual) == {"failed_receipt_lf_sha256": anchors["attempt-17.json"],
+                                      "source": "maintainer-ui-report", "playback": "stopped",
+                                      "speaker_muted": False, "volume_percent": 100},
+                 "operator_confirmation_mismatch")
+    return {"previous_scope_sha256": MUTE_SCOPE, "receipt_lf_sha256": anchors,
+            "operator_confirmation_lf_sha256": hashlib.sha256(manual).hexdigest(),
+            "unattempted_mutation_on_hold": 19}
 
 
 def preflight(document, fixture):
@@ -110,7 +166,7 @@ def coverage():
     return report
 
 
-def plan(fixture, binaries):
+def plan(fixture, binaries, post_mute=False):
     document, process = campaign.plan(fixture, binaries, continuation=True)
     document["qualification"] = {"continuation_receipts_sha256": preflight(document, fixture),
                                  "audit_by_toolchain": [row(t, AUDIT) for t in live.TOOLCHAINS],
@@ -121,6 +177,13 @@ def plan(fixture, binaries):
     document["cases"] = inventory()
     document["mutation"] = "Two reversible mute trials only. No audio playback or recording."
     document["limits"]["maximum_recovery_audits"] = len(READS) + len(IDLE)
+    if post_mute:
+        original = campaign.original_root(fixture, document["fixture"]["id"])
+        document["post_mute"] = post_mute_evidence(document, original)
+        document["cases"] = post_mute_inventory()
+        document["mutation"] = "None. Only settle the two pending read-only baseline audits."
+        document["limits"]["maximum_recovery_audits"] = 0
+        document["qualification"].pop("candidate_catalog")
     return document, process
 
 
@@ -164,15 +227,21 @@ def recoverable(item, result):
 
 def run(document, process, fixture, binaries, approval):
     scope = campaign.scope_digest(document)
+    post_mute = "post_mute" in document
     live.require(approval == scope, "qualification_scope_mismatch")
-    live.require(document["cases"] == inventory()
+    live.require(document["cases"] == (post_mute_inventory() if post_mute else inventory())
                  and document["qualification"]["audit_by_toolchain"] == [row(t, AUDIT) for t in live.TOOLCHAINS]
                  and document["fixture"]["namespace_sha256"] == campaign.fixture_namespace(fixture),
                  "qualification_plan_changed")
     live.require(document["qualification"]["continuation_receipts_sha256"] == preflight(document, fixture),
                  "qualification_prerequisites_changed")
     original = campaign.original_root(fixture, document["fixture"]["id"])
-    directory = original.with_name(original.name + "-qualification")
+    suffix = "-qualification"
+    if post_mute:
+        live.require(document["post_mute"] == post_mute_evidence(document, original),
+                     "post_mute_evidence_changed")
+        suffix += "-post-i40"
+    directory = original.with_name(original.name + suffix)
     try:
         directory.mkdir()
     except FileExistsError as error:
@@ -254,11 +323,13 @@ def main():
     parser.add_argument("--rust-1-100-1-exe", type=Path, required=True)
     parser.add_argument("--rust-1-88-0-exe", type=Path, required=True)
     parser.add_argument("--approve")
+    parser.add_argument("--continue-after-i40", action="store_true",
+                        help="only reconcile the operator-confirmed baseline on both toolchains")
     args = parser.parse_args()
     try:
         fixture = args.fixture_root.resolve(strict=True)
         binaries = tuple(path.resolve(strict=True) for path in (args.rust_1_100_1_exe, args.rust_1_88_0_exe))
-        document, process = plan(fixture, binaries)
+        document, process = plan(fixture, binaries, post_mute=args.continue_after_i40)
         if args.approve is None:
             print(json.dumps({"scope_sha256": campaign.scope_digest(document), **document}, indent=2))
             return 0

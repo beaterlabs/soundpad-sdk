@@ -74,6 +74,76 @@ class QualificationTests(unittest.TestCase):
         self.assertEqual(receipt["outcome"], "failed")
         self.assertNotIn("restoration", receipt)
 
+    def test_post_mute_evidence_is_bound_to_the_unchanged_attempt_and_operator_report(self):
+        with tempfile.TemporaryDirectory() as temp:
+            original = Path(temp) / "m8-automated-1234"
+            source = original.with_name(original.name + "-qualification")
+            attempt = source / "attempt-17"
+            (attempt / "case").mkdir(parents=True)
+            archive = qualification.MUTE_ATTEMPT
+            for name in ("approved.json", "summary.json", "first-failure.json"):
+                (source / name).write_bytes((archive / name).read_bytes())
+            receipt = (archive / "attempt-17.json").read_bytes()
+            (attempt / "case/result.json").write_bytes(receipt)
+            (attempt / "first-failure.json").write_bytes(receipt)
+            doc = json.loads((source / "approved.json").read_bytes())
+            self.assertEqual(qualification.post_mute_evidence(doc, original)["unattempted_mutation_on_hold"], 19)
+            changed_profile = {**doc, "profile": {**doc["profile"], "process_ref": "different"}}
+            with self.assertRaisesRegex(live.Denied, "prior_qualification_identity_changed"):
+                qualification.post_mute_evidence(changed_profile, original)
+            report = Path(temp) / "operator.json"
+            report.write_text("{}", encoding="ascii")
+            with patch.object(qualification, "MUTE_CONFIRMATION", report), self.assertRaisesRegex(
+                    live.Denied, "operator_confirmation_mismatch"):
+                qualification.post_mute_evidence(doc, original)
+            (attempt / "case/result.json").write_bytes(b"{}")
+            with self.assertRaisesRegex(live.Denied, "prior_qualification_receipt_changed"):
+                qualification.post_mute_evidence(doc, original)
+            (attempt / "case/result.json").write_bytes(receipt)
+            (source / "attempt-19/.active-invocation").mkdir(parents=True)
+            with self.assertRaisesRegex(live.Denied, "prior_qualification_held"):
+                qualification.post_mute_evidence(doc, original)
+
+    def test_post_mute_permits_only_pending_read_only_audits_and_stops_on_failed_baseline(self):
+        for first_pass in (True, False):
+            with self.subTest(first_pass=first_pass), tempfile.TemporaryDirectory() as temp:
+                fixture = Path(temp) / "fixture"
+                rows = qualification.post_mute_inventory()
+                self.assertEqual([(r["prior_ordinal"], r["toolchain"], r["effect"], qualification.key(r)) for r in rows],
+                                 [(18, "1.100.1", "read-only", qualification.AUDIT),
+                                  (20, "1.88.0", "read-only", qualification.AUDIT)])
+                doc = {"fixture": {"id": "1234", "namespace_sha256": campaign.fixture_namespace(fixture)},
+                       "cases": rows, "post_mute": {}, "artifacts": {t: {"test_sha256": ""} for t in live.TOOLCHAINS},
+                       "qualification": {"continuation_receipts_sha256": {},
+                                         "audit_by_toolchain": [qualification.row(t, qualification.AUDIT)
+                                                                for t in live.TOOLCHAINS]}}
+
+                def launch(args, permit):
+                    self.assertFalse(args.mutation)
+                    ok = first_pass
+                    args.evidence_directory.mkdir()
+                    result = {"case": args.case, "subcase": args.subcase, "campaign_scope_sha256": permit.scope,
+                              "toolchain": args.toolchain, "effect": "read-only", "selector": "live_fixture_query",
+                              "outcome": "passed", "settlement": "confirmed"}
+                    if not ok:
+                        result.update(self.failure())
+                        live.store_result(args.evidence_directory.parent / "first-failure.json", result)
+                    live.store_result(args.evidence_directory / "result.json", result)
+                    return ok
+
+                with (patch.object(qualification, "preflight", return_value={}),
+                      patch.object(qualification, "post_mute_evidence", return_value={}),
+                      patch.object(live, "launch", side_effect=launch) as child):
+                    expanded = {**doc, "cases": rows + [qualification.row("1.88.0", qualification.MUTE)]}
+                    with self.assertRaisesRegex(live.Denied, "qualification_plan_changed"):
+                        qualification.run(expanded, {}, fixture, (Path("a"), Path("b")), campaign.scope_digest(expanded))
+                    child.assert_not_called()
+                    scope = campaign.scope_digest(doc)
+                    self.assertEqual(qualification.run(doc, {}, fixture, (Path("a"), Path("b")), scope), first_pass)
+                    self.assertEqual(child.call_count, 2 if first_pass else 1)
+                    with self.assertRaisesRegex(live.Denied, "qualification_already_reserved"):
+                        qualification.run(doc, {}, fixture, (Path("a"), Path("b")), scope)
+
     def test_live_dispatch_rechecks_baseline_and_quarantines_dependents(self):
         for audit_pass in (True, False):
             with self.subTest(audit_pass=audit_pass), tempfile.TemporaryDirectory() as temp:
