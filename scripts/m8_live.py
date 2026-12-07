@@ -1,0 +1,379 @@
+"""Interactive launcher for the explicitly selected M8 read-only cases."""
+import argparse
+from dataclasses import dataclass
+from datetime import datetime, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import threading
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+DEADLINE = 60.0
+REAP = 5.0
+CAPTURE = 32 * 1024
+FLAGS = ("--exact", "--ignored", "--nocapture", "--test-threads=1")
+CI_NAMES = ("CI", "GITHUB_ACTIONS", "TF_BUILD", "GITLAB_CI", "JENKINS_URL",
+            "TEAMCITY_VERSION", "BUILDKITE", "APPVEYOR", "CIRCLECI")
+TOOLCHAINS = ("1.100.1", "1.88.0")
+PUBLIC_SMOKE = "client::tests::win_lifecycle::live_tier2_public_client_readonly_smoke"
+PRIVATE_PREFIX = "transport::windows::tests::probes::"
+CASE_SELECTORS = {
+    ("I-29", "product-version"): "live_product_version",
+    ("I-30", "remote-control-version"): "live_remote_control_version",
+    ("I-41", "responsive"): "live_responsive_ping",
+    ("I-58", "trial-status"): "live_trial_status",
+    ("M82-SMOKE", "public-client"): PUBLIC_SMOKE,
+    ("M82-FRAMING", "identification"): PRIVATE_PREFIX + "live_tier2_readonly_steam_framing_and_version_identification",
+    ("M82-FRAMING", "anonymous"): PRIVATE_PREFIX + "live_tier2_readonly_steam_framing_and_version_anonymous",
+    ("M82-FRAMING", "version-chunks"): PRIVATE_PREFIX + "live_tier2_p01_small_read_buffer_checks",
+}
+PRODUCT = "4.0.35"
+RC = "1.1.2"
+STEAM_IMAGE = "7c3249269bd6f33f6826a002b41b93c9f0fdb69b1c32b3d0f47aa039feadab4b"
+
+
+class Denied(Exception):
+    """A fixed diagnostic code safe for a qualification record."""
+
+
+def require(condition, reason):
+    if not condition:
+        raise Denied(reason)
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def wait_until(child, deadline):
+    while (remaining := deadline - time.monotonic()) > 0:
+        try:
+            child.wait(timeout=remaining)
+            return time.monotonic() <= deadline
+        except subprocess.TimeoutExpired:
+            continue
+    return False
+
+
+def stop_child(child, deadline):
+    if child.poll() is None:
+        try:
+            child.kill()
+        except OSError:
+            if child.poll() is None:
+                return False
+    return child.poll() is not None or wait_until(child, deadline)
+
+
+@dataclass
+class ChildResult:
+    exit_code: int | None
+    timed_out: bool
+    reaped: bool
+    output_complete: bool
+    grant_delivered: bool
+    dropped_bytes: int
+    elapsed_seconds: float
+    output: bytes
+
+
+def supervise(command, *, grant=None, env=None, timeout=DEADLINE, reap_budget=REAP):
+    """Contain only the direct child. Raw output never leaves this process."""
+    start = time.monotonic()
+    deadline = start + timeout
+    child = subprocess.Popen(
+        command, cwd=ROOT, env=env, shell=False, bufsize=0, stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT, stdin=subprocess.PIPE if grant else subprocess.DEVNULL,
+    )
+    captured = bytearray()
+    dropped = 0
+    read_ok = False
+    input_ok = grant is None
+    lock = threading.Lock()
+
+    def drain():
+        nonlocal dropped, read_ok
+        try:
+            with child.stdout as stream:
+                while piece := stream.read(4096):
+                    with lock:
+                        keep = min(len(piece), CAPTURE - len(captured))
+                        captured.extend(piece[:keep])
+                        dropped += len(piece) - keep
+            read_ok = True
+        except OSError:
+            pass
+
+    def send(record):
+        nonlocal input_ok
+        try:
+            with child.stdin as stream:
+                input_ok = stream.write(record) == len(record)
+        except OSError:
+            pass
+
+    reader = threading.Thread(target=drain, daemon=True)
+    writer = None
+    try:
+        reader.start()
+        if grant is not None:
+            record = grant(child.pid)
+            require(0 < len(record) <= 512, "grant_size")
+            writer = threading.Thread(target=send, args=(record,), daemon=True)
+            writer.start()
+        timed_out = not wait_until(child, deadline)
+        cleanup_end = time.monotonic() + reap_budget if timed_out else deadline
+        reaped = stop_child(child, cleanup_end) if timed_out else True
+        # EOF can be withheld by an inherited handle. Never wait indefinitely
+        # for a pipe reader or writer, and do not close their pipe under a lock.
+        join_end = min(cleanup_end, time.monotonic() + reap_budget)
+        reader.join(max(0.0, join_end - time.monotonic()))
+        if writer is not None:
+            writer.join(max(0.0, join_end - time.monotonic()))
+    except BaseException:
+        stop_child(child, time.monotonic() + reap_budget)
+        raise
+    with lock:
+        return ChildResult(child.returncode, timed_out, reaped, not reader.is_alive() and read_ok,
+                           input_ok and (writer is None or not writer.is_alive()), dropped,
+                           time.monotonic() - start, bytes(captured))
+
+
+def grant_bytes(case, subcase, selector, revision, toolchain, child_pid, expires):
+    fields = ("M8LIVE1", case, subcase, selector, "read-only", "steam-paid", "629520",
+              "25351065", PRODUCT, RC, "false", STEAM_IMAGE, "no-library", revision,
+              toolchain, str(child_pid), str(expires))
+    return ("|".join(fields) + "\n").encode("ascii")
+
+
+def bounded_output(command, reason):
+    result = supervise(command, timeout=8)
+    require(result.exit_code == 0 and result.reaped and not result.timed_out
+            and result.output_complete and not result.dropped_bytes, reason)
+    return result.output.decode("utf-8").strip()
+
+
+def git(*args):
+    return bounded_output(["git", "--no-optional-locks", *args], "git_metadata_unavailable")
+
+
+def metadata():
+    script = r"""
+    $ErrorActionPreference = 'Stop'
+    $all = @(Get-Process -Name 'Soundpad*' -ErrorAction SilentlyContinue)
+    $ui = @($all | Where-Object ProcessName -eq 'Soundpad')
+    $services = @($all | Where-Object ProcessName -eq 'SoundpadService')
+    $compilers = @(Get-Process -Name 'cargo','rustc','cl','link','lld-link' -ErrorAction SilentlyContinue)
+    $here = (Get-Process -Id $PID).SessionId
+    if ($ui.Count -ne 1 -or $services.Count -gt 1 -or $all.Count -ne ($ui.Count + $services.Count) -or
+        $compilers.Count -ne 0 -or $ui[0].SessionId -ne $here -or !$ui[0].Path -or
+        ($services.Count -eq 1 -and $services[0].SessionId -ne $here)) { exit 4 }
+    $fi = (Get-Item -LiteralPath $ui[0].Path).VersionInfo
+    [pscustomobject]@{
+        pid=$ui[0].Id; started=$ui[0].StartTime.ToUniversalTime().ToString('o'); session=$here;
+        image=$ui[0].Path; product=$fi.ProductVersion; file=$fi.FileVersion;
+        architecture=[System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString();
+        service=if ($services.Count -eq 1) { $services[0].Id } else { $null }
+    } | ConvertTo-Json -Compress
+    """
+    output = bounded_output(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+                            "process_or_compiler_precondition")
+    return json.loads(output)
+
+
+def verify_profile():
+    snapshot = metadata()
+    require(snapshot["architecture"] == "X64" and snapshot["product"] == snapshot["file"] == PRODUCT,
+            "profile_version_or_architecture")
+    image = Path(snapshot["image"]).resolve(strict=True)
+    common = image.parent.parent
+    library = common.parent
+    require(image.name.lower() == "soundpad.exe" and common.name.lower() == "common"
+            and library.name.lower() == "steamapps", "steam_image_layout")
+    require(digest(image) == STEAM_IMAGE, "steam_image_digest_mismatch")
+    with (library / "appmanifest_629520.acf").open("rb") as stream:
+        contents = stream.read(256 * 1024 + 1)
+    require(len(contents) <= 256 * 1024, "steam_manifest_size")
+    fields = re.findall(r'(?m)^[ \t]*"(appid|name|installdir|buildid)"[ \t]+"([^"\r\n]*)"',
+                        contents.decode("utf-8-sig"))
+    values = dict(fields)
+    require(len(fields) == len(values) == 4 and values.get("appid") == "629520"
+            and values.get("buildid") == "25351065" and values.get("name", "").lower() == "soundpad"
+            and values.get("installdir", "").lower() == image.parent.name.lower(), "steam_manifest_mismatch")
+    require(metadata() == snapshot, "process_snapshot_changed")
+    return snapshot
+
+
+def store_result(directory, record):
+    # Exclusive creation prevents overwriting earlier attempts.
+    with (directory / "result.json").open("x", encoding="utf-8") as stream:
+        json.dump(record, stream, indent=2)
+        stream.write("\n")
+
+
+def inspect(result, selection, selector):
+    case, subcase = selection
+    output = result.output.decode("utf-8", errors="replace")
+    connects = len(re.findall(r"\bM8_CONNECT\r?$", output, re.M))
+    expected_connects = 3 if subcase == "version-chunks" else 1
+    settlement = len(re.findall(r"\bM8_SETTLEMENT confirmed\r?$", output, re.M)) == 1
+    complete = result.reaped and result.output_complete and not result.timed_out and result.dropped_bytes == 0
+    selected = (len(re.findall(r"(?m)^running 1 test\r?$", output)) == 1
+                and len(re.findall(r"(?m)^test " + re.escape(selector) + r" \.\.\.", output)) == 1)
+    record = {
+        "exit_code": result.exit_code, "timed_out": result.timed_out, "child_reaped": result.reaped,
+        "diagnostics_complete": result.output_complete, "diagnostic_bytes_kept": len(result.output),
+        "diagnostic_bytes_discarded": result.dropped_bytes, "grant_delivered": result.grant_delivered,
+        "elapsed_seconds": round(result.elapsed_seconds, 6), "connect_attempts_observed": connects,
+        "settlement": "confirmed" if complete and result.grant_delivered and selected
+        and settlement and 1 <= connects <= expected_connects else "unconfirmed",
+        "outcome": "failed",
+    }
+    markers = re.findall(r"\bM8_(?:GATE_DENIED|CASE_FAILED) ([a-z_]{1,48})\b", output)
+    known_markers = {
+        "ci_denied", "unsupported_platform", "exact_selection_required", "interactive_launcher_required",
+        "unbound_test_build", "unbound_test_toolchain", "redirected_grant_required", "grant_input_timeout",
+        "grant_input_error", "grant_reader_start_failed", "grant_too_large", "malformed_grant",
+        "grant_does_not_match_selection_or_profile", "grant_child_mismatch", "invalid_grant_lifetime", "synthetic_connector_disabled",
+        "runtime", "connect", "shutdown", "query", "observation_mismatch", "ping", "ping_mismatch",
+        "product_version", "product_mismatch", "rc_version", "rc_mismatch", "trial_status", "trial_mismatch",
+    }
+    if markers and markers[0] in known_markers:
+        record["child_failure_stage"] = markers[0]
+    if not complete or not result.grant_delivered or result.exit_code != 0:
+        if result.timed_out:
+            record["reason"] = "child_deadline"
+        elif not complete:
+            record["reason"] = "child_evidence_incomplete"
+        elif not result.grant_delivered:
+            record["reason"] = "grant_delivery_failed"
+        else:
+            record["reason"] = "child_failed"
+        return record
+    try:
+        require(selected and len(re.findall(r"(?m)^test result: ok\. 1 passed; 0 failed; 0 ignored;", output)) == 1,
+                "libtest_selection_or_result_missing")
+        require(connects == expected_connects and settlement, "settlement_or_dispatch_missing")
+        if case in ("I-29", "I-30", "I-41", "I-58"):
+            value = {"I-29": PRODUCT, "I-30": RC, "I-41": "acknowledged", "I-58": "false"}[case]
+            require(re.findall(r"\bM8_RESULT ([^\r\n]+)", output) == [value], "typed_result_mismatch")
+            record["observation"] = value
+        elif subcase == "public-client":
+            observations = re.findall(r"\bLIVE_M4_CLIENT_SMOKE ([^\r\n]+)", output)
+            require(observations == [f"product_version={PRODUCT} rc_version={RC} is_trial=false"], "smoke_mismatch")
+            record["observation"] = {"product": PRODUCT, "rc": RC, "is_trial": False}
+        elif subcase == "version-chunks":
+            chunks = [tuple(map(int, row)) for row in re.findall(
+                r"\bP01_CHUNK_TEST chunk_dma=(\d+) r1_chunks=(\d+) r1_bytes=(\d+) r2_chunks=(\d+) r2_bytes=(\d+)\r?$", output, re.M
+            )]
+            require([row[0] for row in chunks] == [1, 32, 4096], "version_buffer_selection_mismatch")
+            _, _, rc_total, _, product_total = chunks[0]
+            for size, rc_parts, rc_bytes, product_parts, product_bytes in chunks:
+                require((rc_bytes, product_bytes) == (rc_total, product_total) and rc_bytes > 0 and product_bytes > 0
+                        and rc_parts == (rc_bytes + size - 1)//size and product_parts == (product_bytes + size - 1)//size,
+                        "version_framing_mismatch")
+            record["version_chunks"] = [dict(zip(("buffer", "rc_chunks", "rc_bytes", "product_chunks", "product_bytes"), row)) for row in chunks]
+        else:
+            probes = re.findall(
+                r"\bLIVE_PROBE qos=(Identification|Anonymous) pipe_flags=0x([0-9a-fA-F]+) server_out_buf=(\d+) "
+                r"server_in_buf=(\d+) read_mode=0x([0-9a-fA-F]+) instances=(\d+) alive_bytes=(\d+) "
+                r"rc=RemoteControlVersion rc_bytes=(\d+) rc_chunks=(\d+) ver=ProductVersion "
+                r"ver_bytes=(\d+) trial=Flag trial_bytes=(\d+)\r?$", output, re.M,
+            )
+            require(len(probes) == 1, "qos_observation_missing")
+            qos, flags, outgoing, incoming, read_mode, instances, ack, rc_bytes, rc_chunks, product_bytes, trial_bytes = probes[0]
+            require(qos.lower() == subcase and int(flags, 16) & 4 and int(read_mode, 16) & 2
+                    and min(map(int, (ack, rc_bytes, product_bytes, trial_bytes))) > 0
+                    and int(rc_chunks) == (int(rc_bytes) + 4095)//4096, "qos_or_message_mode_mismatch")
+            record["qos"] = {"mode": qos, "pipe_flags": int(flags, 16), "read_mode": int(read_mode, 16),
+                             "server_in": int(incoming), "server_out": int(outgoing), "instances": int(instances),
+                             "ack_bytes": int(ack), "rc_bytes": int(rc_bytes), "rc_chunks": int(rc_chunks),
+                             "product_bytes": int(product_bytes), "trial_bytes": int(trial_bytes)}
+        record["outcome"] = "passed"
+    except Denied as error:
+        record["reason"] = str(error)
+    return record
+
+
+def launch(args):
+    require(not any(name in os.environ for name in CI_NAMES), "ci_denied")
+    require(sys.stdin.isatty(), "interactive_terminal_required")
+    require(sys.platform == "win32" and sys.getwindowsversion().build >= 22000, "windows_11_required")
+    selection = args.case, args.subcase
+    selector = CASE_SELECTORS.get(selection)
+    require(selector is not None, "case_or_subcase_not_enabled")
+    require(args.profile == "steam-paid", "profile_not_enabled")
+    revision = git("rev-parse", "HEAD")
+    require(re.fullmatch("[a-f0-9]{40}", revision) and not git("status", "--porcelain=v1", "--untracked-files=all"),
+            "clean_committed_revision_required")
+    binary = args.exe.resolve(strict=True)
+    require(binary.suffix.lower() == ".exe" and not binary.is_relative_to(ROOT) and digest(binary) == args.sha256,
+            "scratch_test_executable_digest_mismatch")
+    destination = args.evidence_directory.resolve()
+    require(not destination.is_relative_to(ROOT) and not destination.exists(), "new_evidence_directory_outside_checkout_required")
+    print(f"One read-only case {args.case}/{args.subcase} on {args.profile} build 25351065 using Rust {args.toolchain}.")
+    print(f"Expected product {PRODUCT}, RC {RC}, revision {revision}.")
+    print("Confirm the manually launched paid Steam instance is the only one serving the endpoint and the RC prerequisite is supported by the approved build evidence.")
+    phrase = f"{args.case}/{args.subcase} {args.profile} 25351065"
+    require(input(f"Type {phrase} to authorize this single invocation\n> ") == phrase, "operator_declined")
+    destination.mkdir()
+    record = {"case": args.case, "subcase": args.subcase, "profile": "steam-paid", "steam_app": 629520,
+              "steam_build": 25351065, "product": PRODUCT, "rc_prerequisite": RC,
+              "soundpad_sha256": STEAM_IMAGE, "process_ref": "operator-confirmed-ui",
+              "fixture": "no-library", "revision": revision, "tree": git("rev-parse", "HEAD^{tree}"),
+              "toolchain": args.toolchain, "test_sha256": args.sha256, "selector": selector, "flags": list(FLAGS),
+              "started_utc": datetime.now(timezone.utc).isoformat(), "settlement": "unconfirmed"}
+    with (destination / "started.json").open("x", encoding="utf-8") as stream:
+        json.dump(record, stream, indent=2)
+        stream.write("\n")
+    try:
+        process = verify_profile()
+        require(git("rev-parse", "HEAD") == revision and not git("status", "--porcelain=v1", "--untracked-files=all"),
+                "revision_changed")
+        require(digest(binary) == args.sha256, "test_executable_changed")
+        env = dict(os.environ, SOUNDPAD_M8_LAUNCHER="interactive-v1")
+        if verify_profile() != process:
+            raise Denied("authorized_process_changed")
+        grant = lambda pid: grant_bytes(*selection, selector, revision, args.toolchain, pid, int(time.time()) + 30)
+        result = supervise([str(binary), selector, *FLAGS], grant=grant, env=env)
+        record.update(inspect(result, selection, selector))
+        if record["outcome"] == "passed":
+            require(verify_profile() == process, "authorized_process_changed_after")
+    except Denied as error:
+        record.update(outcome="failed", reason=str(error))
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+        record.update(outcome="failed", reason="launcher_io_or_metadata_error")
+    except KeyboardInterrupt:
+        record.update(outcome="failed", reason="operator_interrupted")
+    record["finished_utc"] = datetime.now(timezone.utc).isoformat()
+    store_result(destination, record)
+    print(f"M8 {record['outcome']}" if record["outcome"] == "passed" else f"M8 failed {record['reason']}")
+    return record["outcome"] == "passed"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--case", required=True)
+    parser.add_argument("--subcase", required=True)
+    parser.add_argument("--profile", required=True, choices=("steam-paid", "standalone-paid", "standalone-trial"))
+    parser.add_argument("--toolchain", required=True, choices=TOOLCHAINS)
+    parser.add_argument("--exe", required=True, type=Path)
+    parser.add_argument("--sha256", required=True)
+    parser.add_argument("--evidence-directory", required=True, type=Path)
+    try:
+        return 0 if launch(parser.parse_args()) else 1
+    except Denied as error:
+        print(f"M8 denied {error}", file=sys.stderr)
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError, EOFError, KeyboardInterrupt):
+        print("M8 denied launcher_preparation_error", file=sys.stderr)
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -33,7 +33,31 @@ Run opt-in suites on Windows 11 x64 for current Steam paid, standalone paid, and
 3. Exercise Soundpad restart, a busy endpoint where available, lost replies, and recovery. Verify selected/output sound, timing, and capture with observable fixture behavior and test-run evidence. A command returning an acknowledgement alone is insufficient to assert its application side effect.
 4. Restore Soundpad settings and remove owned fixtures. Retain details such as real versions, results by case, duration, evidence type, and limitations in the qualification report. Mark any unavailable edition or audio route blocked with the missing prerequisite.
 
-Planned invocation after the suite exists is `cargo test --locked --test soundpad_live -- --ignored --test-threads=1`. Finer procedures and criteria are assigned in the [protocol probe register](PROTOCOL.md#open-questions-and-probes).
+### M8.3 live integration target
+
+Ordinary `cargo test --locked --test soundpad_live` runs scripted cases and authorization tests. Its four live tests remain ignored. The four legacy live selectors also require the same grant before entering their existing client or private transport paths. A broad `--ignored` run cannot authorize a connection, even in a process that receives a grant. The compatibility ledger retains all three profiles and all 58 forms per profile. [Ledger](../tests/fixtures/m8-coverage.csv)
+
+The interactive launcher rejects CI and requires a terminal and an explicit response naming one case, subcase, and profile. The prebuilt child receives a short grant on redirected input. It requires the exact selector and flag sequence, the approved profile and read-only action class, a matching embedded SDK revision and toolchain, its own PID, and a short expiry. It checks bounded input with a two-second wait and requires EOF. The launcher checks the Steam App ID, manifest build, executable version and digest, the running UI instance and session, and the visible Soundpad processes before connecting. The operator confirms the paid profile, the independently established RC prerequisite, and that no other installation is serving the endpoint. A locally modified binary or launcher can bypass these accident-prevention checks. The fixed local pipe does not authenticate the server.
+
+The enabled public cases are `I-29/product-version`, `I-30/remote-control-version`, `I-41/responsive`, and `I-58/trial-status` on the M8.2 Steam paid build. They use the SDK client and shutdown contract. This target does not perform capability refresh, implicit version queries, or state changes. The separate legacy case names are `M82-SMOKE/public-client`, `M82-FRAMING/identification`, `M82-FRAMING/anonymous`, and `M82-FRAMING/version-chunks`. Low-level diagnostics stay in those private tests. The absence subcase of I-41 and both standalone profiles remain outside the enabled set.
+
+For a separately approved live run, prebuild the selected test target from the clean authorized revision with the matching embedded identity. Use an operator-owned scratch target directory outside the checkout. Use `--test soundpad_live` for the integration target and `--lib` for the legacy selectors. Select the single test-profile artifact for the named target from Cargo's JSON output and record its SHA-256. The embedded toolchain label records the operator's build declaration. Retain the exact build command and compiler identity as provenance. Keep compilation separate from live execution. The repository's pinned Rust versions are `1.100.1` and `1.88.0`.
+
+```powershell
+$env:SOUNDPAD_M8_BUILD_REVISION = (git rev-parse HEAD).Trim()
+$env:SOUNDPAD_M8_BUILD_TOOLCHAIN = '1.100.1'
+cargo +1.100.1 test --locked --offline --no-run --test soundpad_live --target-dir $approvedScratch --message-format=json
+```
+
+Invoke the launcher from an interactive operator console only after preconditions and separate live approval are in place. Use a new evidence directory outside the checkout. For example, the command shape for an approved responsive ping is shown below. The launcher supplies the exact libtest selector and flags. Help and the synthetic suite work without a Soundpad installation.
+
+```powershell
+python -B scripts/m8_live.py --case I-41 --subcase responsive --profile steam-paid --toolchain 1.100.1 --exe $testExe --sha256 $testSha256 --evidence-directory $approvedEvidenceDirectory
+```
+
+Each invocation launches one child. The launcher bounds the child to 60 seconds on a monotonic clock, allows up to five seconds for reap, and keeps at most 32 KiB of diagnostics in memory while continuing to drain the pipe. Input and output worker joins are bounded. It persists a start record and a sanitized first result, without aborting or restarting Soundpad or retrying an assertion, timeout, or uncertain operation. A child exit or reap does not establish native settlement. A settlement record requires the SDK or transport shutdown marker after the settled exchange. An ordinary query error or observation mismatch after connection still takes the shutdown path.
+
+Synthetic launcher tests use `python -B scripts/test_m8_live.py`. Pass `--integration`, `--legacy`, and `--toolchain` with both test executables built with `SOUNDPAD_M8_SYNTHETIC_ONLY=1` and with the accepted baseline SHA and matching toolchain in the build identity variables. The suite verifies that both binaries have the interlock before sending grants. Every entry point in those binaries denies the connector even after successful authorization. The in-process scripted adapter separately exercises a positive observation, mismatch, and shutdown failure. Finer live procedures remain in the [protocol probe register](PROTOCOL.md#open-questions-and-probes).
 
 ## Performance and resource measurements
 
@@ -71,7 +95,7 @@ Run `cargo test --locked --lib` with each filter. Confirm selection using `-- --
 | `m6_capabilities::` | Windows isolated fake pipes with native write counts, no mutation replay, replacement state, and runtime destruction in a subprocess. |
 | `lifecycle` | Existing lifecycle cases including L48 and augmented L57–L63. Verify before-reply revocation, retirement fencing and healthy frame reuse. |
 
-The four ignored live smoke tests preserve their exact opt-in invocations. The planned M8 integration target owns full real-Soundpad qualification. P12 and P14 require separate authorization. [Read-only procedures](PROTOCOL.md#m6-read-only-p12-and-p14-qualification)
+The four ignored live smoke tests retain their exact selectors and use the [M8.3 launcher](#m83-live-integration-target). The live release matrix remains open. P12 and P14 require separate authorization. [Read-only procedures](PROTOCOL.md#m6-read-only-p12-and-p14-qualification)
 
 ## M7 synthetic qualification
 

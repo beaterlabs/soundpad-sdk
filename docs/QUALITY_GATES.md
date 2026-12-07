@@ -74,3 +74,7 @@ Retain all M5 gates and current CI platforms. Run the [named M6 filters](TESTING
 ## M7 synthetic engineering gates
 
 Retain the full M6 gates. Execute the five M7 filters on their supported platforms and both accepted toolchains. Require all three 1,000-call mixes with exact reply and write ledgers, successful 100-cycle recovery and exact owned lifecycle quiescence and native process-handle baseline before replacement. Preserve every L48, `t17`, L31 and L57–L63 assertion. Run the historical stress script and confirm each suite and iteration count. Review sanitizer and profiling evidence separately when those tools receive authorization. Retain the existing performance threshold and all live release gates. [M7 test commands](TESTING.md#m7-synthetic-qualification)
+
+## M8.3 harness gates
+
+Retain the earlier engineering and release gates. On both pinned Rust toolchains, compile and run the scripted integration tests and the denied-only launcher subprocess checks across the new and legacy selectors. Reconcile all 174 ledger entries. Inspect the source diff and locked package inventory, including test-only Rust sources covered by the existing include pattern. Qualify the exact feature revision with the existing hosted workflow and record local supervisor and launcher results independently. Live qualification on that revision requires separate authorization. [Harness procedure](TESTING.md#m83-live-integration-target)

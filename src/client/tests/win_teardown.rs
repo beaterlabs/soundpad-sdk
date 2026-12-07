@@ -952,36 +952,48 @@ fn l56_late_native_exchange_poll_does_not_restart_delivery_grace() {
 #[test]
 #[ignore = "Opt-in Tier 2 public Client read-only smoke probe requiring an authorized running Soundpad instance"]
 fn live_tier2_public_client_readonly_smoke() {
+    use crate::test_support::live_gate::{self, Case};
+
+    live_gate::require(Case::LegacySmoke);
     let rt = Builder::new_current_thread()
         .enable_all()
         .build()
         .expect("build current_thread Tokio runtime with timer driver");
     rt.block_on(async {
+        println!("M8_CONNECT");
         let client = Client::connect()
             .await
-            .expect("Client::connect() must succeed against authorized running Soundpad");
-        client
-            .ping()
-            .await
-            .expect("Client::ping() must succeed");
-        let product_version = client
-            .product_version()
-            .await
-            .expect("Client::product_version() must succeed");
-        let rc_version = client
-            .remote_control_version()
-            .await
-            .expect("Client::remote_control_version() must succeed");
-        let is_trial = client
-            .is_trial()
-            .await
-            .expect("Client::is_trial() must succeed on RC 1.1.2+ Soundpad");
-        println!(
-            "LIVE_M4_CLIENT_SMOKE product_version={product_version} rc_version={rc_version} is_trial={is_trial}"
-        );
+            .unwrap_or_else(|_| panic!("M8_CASE_FAILED connect"));
+        let result = async {
+            client.ping().await.map_err(|_| "ping")?;
+            let product = client
+                .product_version()
+                .await
+                .map_err(|_| "product_version")?;
+            if product.as_str() != live_gate::STEAM_PRODUCT {
+                return Err("product_mismatch");
+            }
+            let rc = client
+                .remote_control_version()
+                .await
+                .map_err(|_| "rc_version")?;
+            if rc.to_string() != live_gate::STEAM_RC {
+                return Err("rc_mismatch");
+            }
+            if client.is_trial().await.map_err(|_| "trial_status")? {
+                return Err("trial_mismatch");
+            }
+            println!(
+                "LIVE_M4_CLIENT_SMOKE product_version={product} rc_version={rc} is_trial=false"
+            );
+            Ok(())
+        }
+        .await;
         client
             .shutdown()
             .await
-            .expect("Client::shutdown() must cleanly settle");
+            .unwrap_or_else(|_| panic!("M8_CASE_FAILED shutdown"));
+        println!("M8_SETTLEMENT confirmed");
+        result.unwrap_or_else(|reason| panic!("M8_CASE_FAILED {reason}"));
     });
 }

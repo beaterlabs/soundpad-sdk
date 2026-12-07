@@ -404,3 +404,11 @@ M7.3 classified the earlier native fake-pipe ping flag as measurement variabilit
 The accepted API, W-01–W-58, production lifecycle and resource limits, production FFI, native engine and retirement coordinator, dependency graph and CI remain in force. Carry forward deferred fuzzing, external profiling and per-class handle, task, CPU, allocation and retained-memory evidence. Real Soundpad qualification still includes P10, P12, P14 and the remaining P02–P14 probes, I-01–I-58, standalone paid and trial compatibility, large real responses, live recovery and sustained resource use. All four production registry sources remain `SourceUnqualified`. ADR 0002 stays provisional. The repository is private, MIT-licensed and `publish = false`. Every stable release gate remains in force. [Release gates](docs/QUALITY_GATES.md#release-gates)
 
 Staged acceptance is contingent on all four jobs passing on this single documentation-only main revision. The exact final revision and run are reported in the maintainer handoff.
+
+## M8.2 Steam paid read-only checkpoint
+
+The maintainer accepted the separate version-only preflight and eight exact live invocations on SDK revision a4ca8056328bd850dac25a0a79a1d36fa823dcd4. Steam App ID 629520 build 25351065 reported product 4.0.35, RC 1.1.2, and strict false trial status. Both toolchains passed Identification, Anonymous, and version-response framing at 1, 32, and 4,096 bytes. This evidence is separate from M4.3 and contributes partial I-29, I-30, I-41, and I-58 observations. [M8 evidence](docs/reviews/evidence/m8/README.md)
+
+## M8.3 local harness implementation
+
+The integration target adds four gated read-only Steam cases and accounts for all 174 form/profile entries. The shared gate covers the four legacy probes. The interactive launcher and test-only synthetic interlock provide exact selection, bounded supervision, and sanitized first-result recording. Local qualification and independent review are recorded separately from the M8.2 live evidence. Hosted qualification and any live execution on the harness revision require maintainer authorization. [M8.3 local review](docs/reviews/M8_LIVE_HARNESS_REVIEW.md)

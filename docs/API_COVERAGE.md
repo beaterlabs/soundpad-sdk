@@ -12,6 +12,8 @@ Inventory verified against the vendor-linked Java RC 1.1.2 source on 2026-12-05.
 - Upstream **L** means the Java and pinned JS sources encode that wire form. **p** marks the existing Rust typed play wrapper and **g** its typed list wrapper with different casing. Raw send APIs are not explicit coverage. [Upstream audit](UPSTREAM_AUDIT.md)
 - Each **U-nn** asserts exact bytes against independently authored reference-derived fixtures, parses the listed success shape, and rejects the listed failure variants where applicable. Exercise argument limits and sentinel values for the row and a fake transport status response. Each **W-nn** exercises the public method and verifies command ID, independent golden bytes, send count, typed success, rejection or ambiguity, malformed and mismatched replies, and delivery certainty. Each **I-nn** asserts the row's fixture outcome on the release matrix, with **Pnn** fixing the shared procedure. [Testing](TESTING.md#unit-and-command-coverage)
 
+The [M8 coverage ledger](../tests/fixtures/m8-coverage.csv) accounts for all 174 form/profile entries. M8.3 enables only I-29, I-30, responsive I-41, and I-58 for the recorded Steam paid build. Its tests are synthetic. Existing M8.2 observations are scoped to those subcases and their tested build. The ledger keeps harness availability, prior evidence, and documented trial limitations in separate columns. [M8.2 evidence](reviews/evidence/m8/README.md)
+
 ## Wire forms
 
 | ID | Min RC | Wire form and types | Purpose | Client method and success | Reply and errors | State/retry | Trial | Upstream | Tests | Integration scenario |
