@@ -1,0 +1,13 @@
+{
+    "fixture":  "f118ee12a3c8ea37",
+    "all_sounds_before_setup":  0,
+    "prior_library_restored":  false,
+    "all_sounds_after_setup":  3,
+    "verification":  "operator-confirmed-in-soundpad",
+    "expected_media":  [
+                           "01-anchor.wav",
+                           "02-middle.wav",
+                           "03-final.wav"
+                       ],
+    "utc":  "2026-12-07T12:27:21.3754640Z"
+}

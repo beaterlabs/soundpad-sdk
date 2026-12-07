@@ -14,7 +14,7 @@ Inventory verified against the vendor-linked Java RC 1.1.2 source on 2026-12-05.
 
 The [M8 coverage ledger](../tests/fixtures/m8-coverage.csv) preserves all 174 original form/profile entries and adds 58 for Steam demo. The [scenario catalog](../tests/fixtures/m8-scenarios.tsv) tracks subcases, including holds that apply to part of a form. The ledger separates launcher availability, live evidence, and vendor trial limitations. Steam demo is a separate blocked profile. Its behavior and equivalence to standalone trial require attributable evidence. The M8.2 observations apply to the recorded Steam paid build and the tested parts of I-29, I-30, I-41, and I-58. [M8.2 evidence](reviews/evidence/m8/README.md)
 
-The ledger's `recent_live_observation` column records exact subcase results from the subsequent Steam paid harness campaign. That campaign passed the four identity subcases and stopped on I-23/normal. The I-23 form remains open. [Harness campaign evidence](reviews/evidence/m8/m8-live-62ad28c/README.md)
+The ledger's `recent_live_observation` column records exact subcase results from the Steam paid harness campaigns. The first campaign passed the four identity subcases and stopped on I-23/normal. The targeted retry passed I-23/normal with a decoded count of three, followed by I-24 and both I-25 subcases. I-31 stopped the continuation with uncertain mutation delivery. The initial failure and the remaining I-23 subcases stay in the evidence and qualification register. [First campaign](reviews/evidence/m8/m8-live-62ad28c/README.md), [retry and continuation](reviews/evidence/m8/m8-retry-e59c9f2/README.md)
 
 ## Wire forms
 
