@@ -292,13 +292,18 @@ async fn reversible_mute(client: &impl FixtureVolume) -> Result<()> {
     {
         return Err(Failed::Precondition);
     }
-    for muted in [true, false] {
+    for (expected, step) in [(true, "set"), (false, "restore")] {
         client.toggle_mute().await?;
-        require(
-            client.muted().await? == muted
-                && client.read_volume().await?.get() == 100
-                && client.read_play_status().await? == PlayStatus::Stopped,
-        )?;
+        println!("M8_MUTE_ACK {step}");
+        let muted = client.muted().await?;
+        println!("M8_MEASURE mute_after_{step} {}", u8::from(muted));
+        require(muted == expected)?;
+        let volume = client.read_volume().await?.get();
+        println!("M8_MEASURE mute_volume_after_{step} {volume}");
+        require(volume == 100)?;
+        let stopped = client.read_play_status().await? == PlayStatus::Stopped;
+        println!("M8_MEASURE mute_stopped_after_{step} {}", u8::from(stopped));
+        require(stopped)?;
     }
     Ok(())
 }
@@ -618,7 +623,12 @@ async fn run(
         }
         40 if v == "campaign-mute-round-trip" => {
             reversible_mute(c).await?;
-            require(f.names(&c.sound_list().await?)? == BASELINE)?;
+            let fixture_matches = f.names(&c.sound_list().await?)? == BASELINE;
+            println!(
+                "M8_MEASURE mute_library_after_restore {}",
+                u8::from(fixture_matches)
+            );
+            require(fixture_matches)?;
             println!("M8_RESTORATION mute");
         }
         40 => {

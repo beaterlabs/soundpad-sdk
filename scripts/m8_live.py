@@ -308,6 +308,11 @@ def inspect(result, selection, selector):
             steps = re.findall(r"(?m)^M8_VOLUME_ACK (set|restore)\r?$", output)
             if steps in (["set"], ["set", "restore"]):
                 record["volume_acknowledged_writes"] = steps
+        if selection == ("I-40", "campaign-mute-round-trip") and result.grant_delivered:
+            names += r"|mute_(?:(?:volume_|stopped_)?after_(?:set|restore)|library_after_restore)"
+            steps = re.findall(r"(?m)^M8_MUTE_ACK (set|restore)\r?$", output)
+            if steps in (["set"], ["set", "restore"]):
+                record["mute_acknowledged_writes"] = steps
         measurements = re.findall(
             rf"(?m)^M8_MEASURE ({names}) (-?\d{{1,20}})\r?$",
             output,

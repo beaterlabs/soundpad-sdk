@@ -61,6 +61,19 @@ class QualificationTests(unittest.TestCase):
         permit.complete(receipt, fake)
         self.assertEqual(receipt["restoration"], "sdk-verified-unmuted")
 
+    def test_mute_mismatch_keeps_readback_separate_from_restoration(self):
+        output = (
+            b"running 1 test\ntest live_fixture_mutation ... M8_CONNECT\n"
+            b"M8_MUTE_ACK set\nM8_MEASURE mute_after_set 1\nM8_MEASURE mute_volume_after_set 0\n"
+            b"M8_SETTLEMENT confirmed\nM8_DELIVERY possibly-executed\nM8_CASE_FAILED observation_mismatch\n"
+        )
+        result = live.ChildResult(101, False, True, True, True, 0, 0.01, output)
+        receipt = live.inspect(result, qualification.MUTE, "live_fixture_mutation")
+        self.assertEqual(receipt["mute_acknowledged_writes"], ["set"])
+        self.assertEqual(receipt["measurements"], {"mute_after_set": 1, "mute_volume_after_set": 0})
+        self.assertEqual(receipt["outcome"], "failed")
+        self.assertNotIn("restoration", receipt)
+
     def test_live_dispatch_rechecks_baseline_and_quarantines_dependents(self):
         for audit_pass in (True, False):
             with self.subTest(audit_pass=audit_pass), tempfile.TemporaryDirectory() as temp:
