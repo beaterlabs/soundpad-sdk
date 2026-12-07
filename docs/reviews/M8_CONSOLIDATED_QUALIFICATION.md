@@ -13,7 +13,11 @@ The engineering work starts from feature checkpoint `c0c05d2bd260da71524cc75adcf
 
 The M8.2 bundle retains the accepted Steam paid build 25351065 observations for app 629520, product 4.0.35, RC 1.1.2 and strict false trial status. Its version-only preflight and eight existing probes are separate from this revision and from M4.3. All 18 manifest entries, 15 original-to-retained mappings, and 26 original anchors were verified against the retained scratch evidence and binaries. The M8.2 version-response evidence leaves full P01 and XML framing open. [M8.2 evidence](evidence/m8/README.md)
 
-A four-clip fixture was generated in user-local scratch. Fixture ID `f118ee12a3c8ea37`, manifest SHA-256 `e391d5c56fa8f02937e13cb6b59dbe37fc71a550833fff983d777e75820199d1`. No fixture operation, app mutation, or restoration was performed while preparing this record. Live observations for this revision require separate invocation records.
+A four-clip fixture was generated in user-local scratch. Fixture ID `f118ee12a3c8ea37`, manifest SHA-256 `e391d5c56fa8f02937e13cb6b59dbe37fc71a550833fff983d777e75820199d1`. The later live campaign passed all four identity cases on Rust 1.100.1. It stopped at the first fixture query, I-23/normal, on a decoded list count mismatch. Native settlement was confirmed. No harness mutation ran, and restoration of the operator's original library remains unverified. [Exact invocation records and failure seal](evidence/m8/m8-live-62ad28c/README.md)
+
+## Hosted engineering checks
+
+Windows, Ubuntu and Dependency Policy passed on feature revision `62ad28cdc5264e3dbecb101f1f516b3c9593d37a` and its synthetic merge with the accepted main, `9222e0168655abe76842740fab114f4b1c56691e`. Job logs confirm both checkout SHAs and both pinned Rust toolchains in the Rust jobs. Windows passed 246 library, seven integration, and three doc tests per toolchain. Ubuntu passed 189 library, seven integration, and three doc tests per toolchain. Each platform ignored the six integration live selectors. Cargo-deny 0.22.3 passed advisories, bans, licenses, and sources. Both initial macOS jobs were cancelled before checkout. Only those jobs were requeued. [Draft PR #8](https://github.com/beaterlabs/soundpad-rs/pull/8), [feature CI](https://github.com/beaterlabs/soundpad-rs/actions/runs/47814950330), [merge CI](https://github.com/beaterlabs/soundpad-rs/actions/runs/47814878249)
 
 ## Local engineering checks
 
@@ -22,6 +26,8 @@ Windows qualification used the pinned Rust 1.100.1 and 1.88.0 toolchains with lo
 On each toolchain the unfiltered run passed 246 library tests and seven integration tests, with five library and six integration tests ignored. The separate lifecycle and transport filters passed 55 and 45 tests respectively, and three doctests passed. The full run included the explicitly approved native registry open/close cleanup test. The Python 3.13.17 suite exercised all ten live selectors using interlocked test binaries, and tested supervisor bounds, the first-failure seal, generated-media integrity and the ledger. Ordinary synthetic runs carried no live grant and made no contact with Soundpad.
 
 The package inventory remains 77 entries. Cargo excludes the integration driver, fixture catalog, scripts and review records under the existing package include rules. The changed gate under `src/test_support/` remains packaged as test-only source. Production behavior, dependencies, Cargo.lock, public exports, Windows FFI and hosted CI configuration are unchanged. Local cargo-deny, Actionlint and PowerShell Core remain unavailable. Windows PowerShell is available.
+
+Independent review verified the retained live evidence and the I-23 diagnostic follow-up. The follow-up reports the actual numeric count from the first validated reply even when the expectation fails. It keeps the same expected counts and removes the duplicate query. Both pinned toolchains passed the locked offline check, Clippy, 246 library tests, eight integration tests, three doc tests, rustdoc and verified packaging. All 13 Python tests passed with each interlocked binary pair. No live retry was performed.
 
 ## Release gates
 

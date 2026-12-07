@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "id": "f118ee12a3c8ea37",
+  "large": false,
+  "files": {
+    "01-anchor.wav": {
+      "sha256": "7636b9f3385d9b153c3158f6df131e3fe46177f7b0d62995883e7063c732fbcf",
+      "milliseconds": 4000
+    },
+    "02-middle.wav": {
+      "sha256": "60730b524446168033e2b7037834bc19cb523d5a040edac8756d7aef2b279944",
+      "milliseconds": 5000
+    },
+    "03-final.wav": {
+      "sha256": "3ee482d40d5c466de47a22bddd2313fc62e3a84751a6dc8aaa098f5c9359549a",
+      "milliseconds": 6000
+    },
+    "04-insert caf\u00e9 \u65e5\u672c\u8a9e \ud83d\ude00.wav": {
+      "sha256": "9fe51bf81807fc54eeb7871fe28be7fe99b32f5d032b052baafdb944f45289d1",
+      "milliseconds": 3000
+    }
+  }
+}
