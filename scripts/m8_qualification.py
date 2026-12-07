@@ -17,12 +17,29 @@ BASE_SCOPE = "220316f94e8ee575a23dafcee1ecf9b0b2a27bc87ffc85b9319e85002902d3cf"
 MUTE_ATTEMPT = BASE.with_name("m8-qualification-95f1d8c")
 MUTE_SCOPE = "78f0cc169e5fe7b50bf2e5b8beb37d537eb04b10ca402ea73a473c9ffa85d2da"
 MUTE_CONFIRMATION = BASE.with_name("m8-i40-operator-confirmation.json")
+RESTORED = BASE.with_name("m8-post-i40-ccdcf0b")
+RESTORED_SCOPE = "22afd8ee85a2612fa4b7e48f2ec09250e1e0e32e9116431e590ca9c193f5bb93"
 AUDIT = ("I-37", "campaign-audit")
 MUTE = ("I-40", "campaign-mute-round-trip")
 READS = (("I-18", "all-count"), ("I-26", "fixture-title"), ("I-27", "idle"),
          ("I-37", "maximum"), ("I-38", "unmuted-baseline"))
 IDLE = {("I-19", "idle"): "GetPlaybackPositionInMs", ("I-20", "idle"): "GetPlaybackDurationInMs"}
 DEPENDENTS = {("I-37", "maximum"): {MUTE}, ("I-38", "unmuted-baseline"): {MUTE}}
+FIXTURE_READS = {
+    ("I-26", "campaign-title-observation"): ("AmbiguousResponse", {"GetTitleText"}),
+    ("I-21", "campaign-position-observation"): ("UnknownValue", {"GetRecordingPositionInMs"}),
+    ("I-22", "campaign-peak-observation"): ("UnknownValue", {"GetRecordingPeak"}),
+    **{(form, f"campaign-category-{variant}"): ("InvalidXml", commands)
+       for form, commands in (("I-53", {"GetCategories"}), ("I-54", {"GetCategories", "GetCategory"}))
+       for variant in ("metadata", "sounds", "icons", "both")},
+}
+OBSERVATION_METRICS = {
+    "campaign-title-observation": {"title_length", "title_fixture_marker", "title_product_marker"},
+    "campaign-position-observation": {"recording_position_nonzero"},
+    "campaign-peak-observation": {"recording_peak_nonzero"},
+}
+CATEGORY_METRICS = {"category_count", "category_sound_entries", "category_icon_fields"}
+NO_CATEGORY_DEPENDENTS = {selection for selection in FIXTURE_READS if selection[0] == "I-54"}
 
 
 def key(row):
@@ -53,6 +70,49 @@ def post_mute_inventory():
                  "post_mute_inventory_not_read_only")
     return [{**item, "prior_ordinal": item["ordinal"], "ordinal": index}
             for index, item in enumerate(final_audits, 1)]
+
+
+def observation_inventory():
+    rows = [row(toolchain, selection) for toolchain in live.TOOLCHAINS
+            for selection in (AUDIT, *FIXTURE_READS, AUDIT)]
+    live.require(all(item["effect"] == "read-only" for item in rows), "observation_inventory_not_read_only")
+    return [{**item, "ordinal": index} for index, item in enumerate(rows, 1)]
+
+
+def restored_evidence(document, original):
+    source = original.with_name(original.name + "-qualification-post-i40")
+    live.require(not any((source / name).exists() for name in (".active-invocation", "STOP", "first-failure.json"))
+                 and not any(source.glob("*/.active-invocation")), "restored_qualification_held")
+    checksums = (RESTORED / "SHA256SUMS").read_text(encoding="ascii").splitlines()
+    records = {}
+    anchors = {}
+    for name, relative in (("approved.json", "approved.json"), ("summary.json", "summary.json"),
+                           ("attempt-01.json", "attempt-01/case/result.json"),
+                           ("attempt-02.json", "attempt-02/case/result.json")):
+        raw = (RESTORED / name).read_bytes().replace(b"\r\n", b"\n")
+        anchors[name] = hashlib.sha256(raw).hexdigest()
+        live.require(f"{anchors[name]}  {name}" in checksums
+                     and (source / relative).read_bytes().replace(b"\r\n", b"\n") == raw,
+                     "restored_qualification_receipt_changed")
+        records[name] = json.loads(raw)
+    previous = records["approved.json"]
+    live.require(previous.pop("scope_sha256") == RESTORED_SCOPE == campaign.scope_digest(previous)
+                 and previous["cases"] == post_mute_inventory() and previous["post_mute"] == document["post_mute"]
+                 and previous["fixture"] == document["fixture"] and previous["profile"] == document["profile"],
+                 "restored_qualification_identity_changed")
+    expected_results = []
+    for slot in previous["cases"]:
+        case = records[f"attempt-{slot['ordinal']:02d}.json"]
+        live.require(key(case) == AUDIT and case["campaign_scope_sha256"] == RESTORED_SCOPE
+                     and case["toolchain"] == slot["toolchain"] and case["process_ref"] == previous["profile"]["process_ref"]
+                     and case["fixture_manifest_sha256"] == previous["fixture"]["manifest_sha256"]
+                     and case["outcome"] == "passed" and case["settlement"] == "confirmed"
+                     and case["measurements"]["volume_before"] == 100, "restored_qualification_audit_missing")
+        expected_results.append({k: slot[k] for k in ("ordinal", "case", "subcase", "toolchain")} | {"outcome": "passed"})
+    live.require(records["summary.json"] == {"scope_sha256": RESTORED_SCOPE, "reason": "completed",
+                                             "results": expected_results, "planned": 2},
+                 "restored_qualification_summary_changed")
+    return {"previous_scope_sha256": RESTORED_SCOPE, "receipt_lf_sha256": anchors}
 
 
 def post_mute_evidence(document, original):
@@ -129,9 +189,9 @@ def preflight(document, fixture):
     return {name: digest for name, (_, digest) in archived.items()}
 
 
-def coverage():
+def coverage(observe=False):
     catalog = live.scenario_catalog()
-    selected = {key(item) for item in inventory()}
+    selected = {key(item) for item in (observation_inventory() if observe else inventory())}
     covered = {key(item) for item in campaign.continuation_inventory()}
     blockers = {
         31: "Unicode append outcome unresolved", 32: "depends on unresolved Unicode insertion",
@@ -143,6 +203,11 @@ def coverage():
         47: "bounded capture termination and output restoration are unverified",
         48: "bounded capture termination and output restoration are unverified",
     }
+    quarantine = {}
+    if observe:
+        covered.update((set(READS) - {("I-26", "fixture-title")}) | IDLE.keys())
+        quarantine[("I-26", "fixture-title")] = "named fixture title assertion failed; renamed library unavailable"
+        blockers[40] = "mute mutation and original automatic restoration unresolved"
     report = []
     for selection, entry in catalog.items():
         form = int(selection[0][2:])
@@ -151,7 +216,7 @@ def coverage():
         elif selection in covered:
             disposition = "previous_read_only_pass"
         else:
-            reason = blockers.get(form)
+            reason = quarantine.get(selection, blockers.get(form))
             if reason is None:
                 if entry["setup"].startswith("requires-"):
                     reason = entry["setup"]
@@ -166,7 +231,7 @@ def coverage():
     return report
 
 
-def plan(fixture, binaries, post_mute=False):
+def plan(fixture, binaries, post_mute=False, observe=False):
     document, process = campaign.plan(fixture, binaries, continuation=True)
     document["qualification"] = {"continuation_receipts_sha256": preflight(document, fixture),
                                  "audit_by_toolchain": [row(t, AUDIT) for t in live.TOOLCHAINS],
@@ -177,13 +242,26 @@ def plan(fixture, binaries, post_mute=False):
     document["cases"] = inventory()
     document["mutation"] = "Two reversible mute trials only. No audio playback or recording."
     document["limits"]["maximum_recovery_audits"] = len(READS) + len(IDLE)
-    if post_mute:
+    if post_mute or observe:
         original = campaign.original_root(fixture, document["fixture"]["id"])
         document["post_mute"] = post_mute_evidence(document, original)
         document["cases"] = post_mute_inventory()
         document["mutation"] = "None. Only settle the two pending read-only baseline audits."
         document["limits"]["maximum_recovery_audits"] = 0
         document["qualification"].pop("candidate_catalog")
+    if observe:
+        document["restored_fixture"] = restored_evidence(document, original)
+        document["cases"] = observation_inventory()
+        document["mutation"] = "None. Only read-only observations against the existing generated-clip library."
+        document["limits"]["maximum_recovery_audits"] = len(FIXTURE_READS)
+        document["qualification"]["candidate_catalog"] = coverage(observe=True)
+        document["qualification"]["quarantine"] = (
+            "Complete settled read-only assertion mismatches, case-matched protocol errors, or missing "
+            "fixture category require a passing independent fixture audit before continuation."
+        )
+        document["qualification"]["dependent_cases"] = {
+            "no_fixture_category": sorted("/".join(selection) for selection in NO_CATEGORY_DEPENDENTS)
+        }
     return document, process
 
 
@@ -194,11 +272,18 @@ class Permit(campaign.Permit):
         return super().before_child(process, {**record, "effect": "read-only"})
 
     def complete(self, record, result):
-        if (record["case"], record["subcase"]) == AUDIT:
+        selection = key(record)
+        if selection == AUDIT:
             live.require(record.get("measurements", {}).get("volume_before") == 100,
                          "qualification_baseline_unverified")
+        if selection in FIXTURE_READS:
+            measurements = record.get("measurements", {})
+            expected = OBSERVATION_METRICS.get(selection[1], CATEGORY_METRICS)
+            live.require(set(measurements) == expected and all(type(v) is int and v >= 0 for v in measurements.values())
+                         and all(value in (0, 1) for name, value in measurements.items()
+                                 if name.endswith(("_marker", "_nonzero"))), "observation_evidence_missing")
         if record["effect"] == "mutation":
-            live.require((record["case"], record["subcase"]) == MUTE
+            live.require(selection == MUTE
                          and len(re.findall(rb"(?m)^M8_RESTORATION mute\r?$", result.output)) == 1,
                          "qualification_mute_restoration_unverified")
             record["restoration"] = "sdk-verified-unmuted"
@@ -220,7 +305,15 @@ def recoverable(item, result):
         return False
     if result.get("child_failure_stage") == "observation_mismatch":
         return True
-    command = IDLE.get(key(item))
+    selection = key(item)
+    if selection in FIXTURE_READS:
+        if item["case"] == "I-54" and result.get("child_failure_stage") == "no_fixture_category":
+            return True
+        kind, commands = FIXTURE_READS[selection]
+        typed = result.get("read_protocol_failure", {})
+        return (result.get("child_failure_stage") == "query" and typed.get("kind") == kind
+                and typed.get("command") in commands)
+    command = IDLE.get(selection)
     return (command is not None and result.get("child_failure_stage") == "query"
             and result.get("unknown_read_value") == command)
 
@@ -228,8 +321,10 @@ def recoverable(item, result):
 def run(document, process, fixture, binaries, approval):
     scope = campaign.scope_digest(document)
     post_mute = "post_mute" in document
+    observe = "restored_fixture" in document
+    expected_cases = observation_inventory() if observe else post_mute_inventory() if post_mute else inventory()
     live.require(approval == scope, "qualification_scope_mismatch")
-    live.require(document["cases"] == (post_mute_inventory() if post_mute else inventory())
+    live.require(document["cases"] == expected_cases and (not observe or post_mute)
                  and document["qualification"]["audit_by_toolchain"] == [row(t, AUDIT) for t in live.TOOLCHAINS]
                  and document["fixture"]["namespace_sha256"] == campaign.fixture_namespace(fixture),
                  "qualification_plan_changed")
@@ -241,6 +336,10 @@ def run(document, process, fixture, binaries, approval):
         live.require(document["post_mute"] == post_mute_evidence(document, original),
                      "post_mute_evidence_changed")
         suffix += "-post-i40"
+    if observe:
+        live.require(document["restored_fixture"] == restored_evidence(document, original),
+                     "restored_qualification_evidence_changed")
+        suffix += "-observations"
     directory = original.with_name(original.name + suffix)
     try:
         directory.mkdir()
@@ -304,6 +403,9 @@ def run(document, process, fixture, binaries, approval):
                 break
             quarantine.add(key(item))
             quarantine.update(DEPENDENTS.get(key(item), ()))
+            if failure.get("child_failure_stage") == "no_fixture_category":
+                results[-1]["outcome"] = "blocked"
+                quarantine.update(NO_CATEGORY_DEPENDENTS)
             results[-1]["after_failure_audit"] = "passed"
         else:
             reason = "completed_with_quarantine" if quarantine else "completed"
@@ -323,13 +425,16 @@ def main():
     parser.add_argument("--rust-1-100-1-exe", type=Path, required=True)
     parser.add_argument("--rust-1-88-0-exe", type=Path, required=True)
     parser.add_argument("--approve")
-    parser.add_argument("--continue-after-i40", action="store_true",
-                        help="only reconcile the operator-confirmed baseline on both toolchains")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--continue-after-i40", action="store_true",
+                       help="only reconcile the operator-confirmed baseline on both toolchains")
+    modes.add_argument("--observe-restored-fixture", action="store_true",
+                       help="observe the restored fixture without state-changing operations")
     args = parser.parse_args()
     try:
         fixture = args.fixture_root.resolve(strict=True)
         binaries = tuple(path.resolve(strict=True) for path in (args.rust_1_100_1_exe, args.rust_1_88_0_exe))
-        document, process = plan(fixture, binaries, post_mute=args.continue_after_i40)
+        document, process = plan(fixture, binaries, post_mute=args.continue_after_i40, observe=args.observe_restored_fixture)
         if args.approve is None:
             print(json.dumps({"scope_sha256": campaign.scope_digest(document), **document}, indent=2))
             return 0

@@ -275,13 +275,17 @@ def inspect(result, selection, selector):
     }
     known_markers.update({"fixture_case_unavailable", "fixture_path_invalid", "fixture_grant_required",
                           "fixture_identity_invalid", "fixture_precondition", "campaign_permit_required",
-                          "campaign_volume_baseline_unavailable"})
+                          "campaign_volume_baseline_unavailable", "no_fixture_category"})
     if markers and markers[0] in known_markers:
         record["child_failure_stage"] = markers[0]
     if selector == "live_fixture_query" and complete and selected and result.grant_delivered:
         commands = re.findall(r"(?m)^M8_UNKNOWN_READ ([A-Za-z]{1,32})\r?$", output)
         if len(commands) == 1:
             record["unknown_read_value"] = commands[0]
+        typed = re.findall(r"(?m)^M8_READ_PROTOCOL (UnknownValue|InvalidXml|AmbiguousResponse)\|([A-Za-z]{1,32})\r?$", output)
+        if len(typed) == 1:
+            kind, command = typed[0]
+            record["read_protocol_failure"] = {"kind": kind, "command": command}
     if selection == ("I-31", "unicode-path") and complete and selected and result.grant_delivered:
         typed = re.findall(
             r"(?m)^M8_APPEND_ERROR (baseline-read|append|post-append-read)\|([A-Za-z]{1,30})\|"
@@ -302,6 +306,7 @@ def inspect(result, selection, selector):
         record["delivery"] = "possibly-executed" if result.grant_delivered else "unconfirmed"
     if selector in ("live_fixture_query", "live_fixture_mutation") and complete and selected:
         names = "position_ms|duration_ms|capture_ms|capture_peak|sound_count|title_length|status_length|category_count|volume_before"
+        names += "|title_fixture_marker|title_product_marker|recording_position_nonzero|recording_peak_nonzero|category_sound_entries|category_icon_fields"
         volume_case = selection == ("I-39", "campaign-restore-mid") and result.grant_delivered
         if volume_case:
             names += "|volume_after_set|volume_after_restore|muted_after_set|muted_after_restore|stopped_after_restore|library_after_restore"

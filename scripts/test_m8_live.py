@@ -144,6 +144,90 @@ class QualificationTests(unittest.TestCase):
                     with self.assertRaisesRegex(live.Denied, "qualification_already_reserved"):
                         qualification.run(doc, {}, fixture, (Path("a"), Path("b")), scope)
 
+    def test_restored_observation_inventory_is_read_only_and_scoped(self):
+        rows = qualification.observation_inventory()
+        self.assertEqual(len(rows), 26)
+        for toolchain in live.TOOLCHAINS:
+            selected = [qualification.key(item) for item in rows if item["toolchain"] == toolchain]
+            self.assertEqual(selected, [qualification.AUDIT, *qualification.FIXTURE_READS, qualification.AUDIT])
+        self.assertTrue(all(item["effect"] == "read-only" and item["selector"] == "live_fixture_query" for item in rows))
+        coverage = {qualification.key(item): item["disposition"] for item in qualification.coverage(observe=True)}
+        self.assertEqual(set(coverage), set(live.scenario_catalog()))
+        self.assertEqual({key for key, status in coverage.items() if status == "planned"},
+                         {qualification.key(row) for row in rows})
+        self.assertIn("unresolved", coverage[qualification.MUTE])
+        blocked = {**self.failure(), "child_failure_stage": "no_fixture_category"}
+        tree = qualification.row(live.TOOLCHAINS[0], ("I-53", "campaign-category-sounds"))
+        entry = qualification.row(live.TOOLCHAINS[0], ("I-54", "campaign-category-sounds"))
+        self.assertFalse(qualification.recoverable(tree, blocked))
+        self.assertTrue(qualification.recoverable(entry, blocked))
+        invalid_xml = {**self.failure(), "child_failure_stage": "query",
+                       "read_protocol_failure": {"kind": "InvalidXml", "command": "GetCategories"}}
+        self.assertTrue(qualification.recoverable(tree, invalid_xml))
+        self.assertFalse(qualification.recoverable(tree, {**invalid_xml, "settlement": "unconfirmed"}))
+        invalid_xml["read_protocol_failure"]["command"] = "GetSoundlist"
+        self.assertFalse(qualification.recoverable(tree, invalid_xml))
+
+    def test_missing_fixture_category_quarantines_family_after_recovery_audit(self):
+        for audit_pass in (True, False):
+            with self.subTest(audit_pass=audit_pass), tempfile.TemporaryDirectory() as temp:
+                fixture = Path(temp) / "fixture"
+                rows = qualification.observation_inventory()
+                attempts = []
+                doc = {"fixture": {"id": "1234", "namespace_sha256": campaign.fixture_namespace(fixture)},
+                       "cases": rows, "post_mute": {}, "restored_fixture": {},
+                       "artifacts": {t: {"test_sha256": ""} for t in live.TOOLCHAINS},
+                       "qualification": {"continuation_receipts_sha256": {},
+                                         "audit_by_toolchain": [qualification.row(t, qualification.AUDIT)
+                                                                for t in live.TOOLCHAINS]}}
+
+                def launch(args, permit):
+                    self.assertFalse(args.mutation)
+                    attempts.append((args.case, args.subcase, args.toolchain))
+                    failed_category = args.case == "I-54"
+                    ok = not failed_category and (audit_pass or not args.evidence_directory.parent.name.startswith("audit-"))
+                    result = {"case": args.case, "subcase": args.subcase, "campaign_scope_sha256": permit.scope,
+                              "toolchain": args.toolchain, "effect": "read-only", "selector": "live_fixture_query",
+                              "outcome": "passed", "settlement": "confirmed"}
+                    if not ok:
+                        result.update(self.failure())
+                        if failed_category:
+                            result["child_failure_stage"] = "no_fixture_category"
+                        live.store_result(args.evidence_directory.parent / "first-failure.json", result)
+                    args.evidence_directory.mkdir()
+                    live.store_result(args.evidence_directory / "result.json", result)
+                    return ok
+
+                with (patch.object(qualification, "preflight", return_value={}),
+                      patch.object(qualification, "post_mute_evidence", return_value={}),
+                      patch.object(qualification, "restored_evidence", return_value={}),
+                      patch.object(live, "launch", side_effect=launch)):
+                    scope = campaign.scope_digest(doc)
+                    self.assertEqual(qualification.run(doc, {}, fixture, (Path("a"), Path("b")), scope), audit_pass)
+                self.assertEqual([x for x in attempts if x[0] == "I-54"],
+                                 [("I-54", "campaign-category-metadata", "1.100.1")])
+                self.assertEqual(any(x[2] == "1.88.0" for x in attempts), audit_pass)
+                summary_path = Path(temp) / "m8-automated-1234-qualification-post-i40-observations/summary.json"
+                summary = json.loads(summary_path.read_bytes())
+                self.assertEqual(sum(x["outcome"] == "quarantined" for x in summary["results"]), 7 if audit_pass else 0)
+
+    def test_observation_retains_numeric_shape_and_redacts_text(self):
+        title = ("I-26", "campaign-title-observation")
+        output = (b"running 1 test\ntest live_fixture_query ... M8_CONNECT\n"
+                  b"M8_MEASURE title_length 8\nM8_MEASURE title_fixture_marker 0\n"
+                  b"M8_MEASURE title_product_marker 1\nM8_TITLE private text\n"
+                  b"M8_SETTLEMENT confirmed\nM8_FIXTURE_RESULT I-26 campaign-title-observation\n"
+                  b"test result: ok. 1 passed; 0 failed; 0 ignored;\n")
+        child = live.ChildResult(0, False, True, True, True, 0, 0.01, output)
+        record = live.inspect(child, title, "live_fixture_query")
+        self.assertNotIn("private", json.dumps(record))
+        permit = qualification.Permit({}, "scope", {}, None, time.monotonic() + 200)
+        record.update(case=title[0], subcase=title[1], effect="read-only")
+        permit.complete(record, child)
+        record["measurements"]["title_fixture_marker"] = 2
+        with self.assertRaisesRegex(live.Denied, "observation_evidence_missing"):
+            permit.complete(record, child)
+
     def test_live_dispatch_rechecks_baseline_and_quarantines_dependents(self):
         for audit_pass in (True, False):
             with self.subTest(audit_pass=audit_pass), tempfile.TemporaryDirectory() as temp:

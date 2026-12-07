@@ -7,7 +7,7 @@ use soundpad_sdk::{
     CategoryView, Client, Error, MillisecondOffset, OutputLines, PlayStatus, RemovalMode,
     SeekPosition, SoundIndex, SoundList, SoundRange, SoundRow, Volume,
 };
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 const SCENARIOS: &str = include_str!("../fixtures/m8-scenarios.tsv");
@@ -45,6 +45,7 @@ enum Failed {
     Sdk(Error),
     Append(&'static str, Error, bool),
     Precondition,
+    NoFixtureCategory,
     Observation,
 }
 
@@ -114,19 +115,20 @@ impl Fixture {
 
     fn name(&self, sound: &soundpad_sdk::Sound) -> Result<String> {
         let path = decode_url(sound.url_text().ok_or(Failed::Precondition)?);
-        let actual = path.canonicalize().map_err(|_| Failed::Precondition)?;
-        if actual.parent() != Some(self.resolved.as_path()) {
-            return Err(Failed::Precondition);
-        }
-        let name = actual
-            .file_name()
-            .and_then(|name| name.to_str())
-            .ok_or(Failed::Precondition)?;
-        if !media_name(name) {
+        let name = fixture_leaf(&path, &self.root, &self.resolved).ok_or(Failed::Precondition)?;
+        if path.canonicalize().map_err(|_| Failed::Precondition)? != self.resolved.join(name) {
             return Err(Failed::Precondition);
         }
         Ok(name.to_owned())
     }
+}
+
+fn fixture_leaf<'a>(path: &'a Path, root: &Path, resolved: &Path) -> Option<&'a str> {
+    let parent = path.parent()?;
+    if parent != root && parent != resolved {
+        return None;
+    }
+    path.file_name()?.to_str().filter(|name| media_name(name))
 }
 
 fn media_name(name: &str) -> bool {
@@ -208,6 +210,121 @@ fn check_category(
     for child in view.subcategories() {
         check_category(child, requested, fixture)?;
     }
+    Ok(())
+}
+
+fn same_category_outline(left: CategoryView<'_>, right: CategoryView<'_>) -> bool {
+    left.index() == right.index()
+        && left.name() == right.name()
+        && left.category_type_raw() == right.category_type_raw()
+        && left.hidden() == right.hidden()
+        && left.subcategories().len() == right.subcategories().len()
+        && left
+            .subcategories()
+            .zip(right.subcategories())
+            .all(|(a, b)| same_category_outline(a, b))
+}
+
+fn generated_category<'a>(
+    views: impl Iterator<Item = CategoryView<'a>>,
+    fixture: &Fixture,
+) -> Option<CategoryView<'a>> {
+    for view in views {
+        if view.sounds().present().is_some_and(|sounds| {
+            !sounds.is_empty()
+                && sounds.iter().all(|sound| {
+                    fixture
+                        .name(sound)
+                        .is_ok_and(|name| BASELINE.contains(&name.as_str()))
+                })
+        }) {
+            return Some(view);
+        }
+        if let Some(found) = generated_category(view.subcategories(), fixture) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+fn category_by_index<'a>(
+    mut views: impl Iterator<Item = CategoryView<'a>>,
+    index: CategoryIndex,
+) -> Option<CategoryView<'a>> {
+    views.find_map(|view| {
+        if view.index() == index {
+            Some(view)
+        } else {
+            category_by_index(view.subcategories(), index)
+        }
+    })
+}
+
+fn projection_counts(view: CategoryView<'_>, fixture: &Fixture) -> Result<(usize, usize, usize)> {
+    let mut counts = (1, 0, usize::from(view.icon_text().present().is_some()));
+    if let Some(sounds) = view.sounds().present() {
+        for sound in sounds {
+            if !BASELINE.contains(&fixture.name(sound)?.as_str()) {
+                return Err(Failed::Precondition);
+            }
+        }
+        counts.1 = sounds.len();
+    }
+    for child in view.subcategories() {
+        let (categories, sounds, icons) = projection_counts(child, fixture)?;
+        counts.0 += categories;
+        counts.1 += sounds;
+        counts.2 += icons;
+    }
+    Ok(counts)
+}
+
+async fn inspect_category_projection(c: &Client, s: Scenario<'_>, f: &Fixture) -> Result<()> {
+    let variant = s
+        .subcase
+        .strip_prefix("campaign-category-")
+        .ok_or(Failed::Precondition)?;
+    let requested = fields(variant);
+    let (mut categories, mut sounds, mut icons) = (0, 0, 0);
+    if s.number == 53 {
+        let actual = c.categories(requested).await?;
+        if requested != CategoryFields::METADATA_ONLY {
+            let metadata = c.categories(CategoryFields::METADATA_ONLY).await?;
+            require(
+                actual.categories().len() == metadata.categories().len()
+                    && actual
+                        .categories()
+                        .zip(metadata.categories())
+                        .all(|(a, b)| same_category_outline(a, b)),
+            )?;
+        }
+        for view in actual.categories() {
+            let (nodes, entries, fields) = projection_counts(view, f)?;
+            categories += nodes;
+            sounds += entries;
+            icons += fields;
+        }
+    } else {
+        let candidates = c.categories(CategoryFields::new(true, false)).await?;
+        let expected =
+            generated_category(candidates.categories(), f).ok_or(Failed::NoFixtureCategory)?;
+        let reply = c.category(expected.index(), requested).await?;
+        let actual = reply.as_view();
+        require(same_category_outline(actual, expected))?;
+        if requested.with_sounds() {
+            require(actual.sounds().present() == expected.sounds().present())?;
+        }
+        if requested.with_icons() {
+            let icons = c.categories(requested).await?;
+            let expected = category_by_index(icons.categories(), expected.index())
+                .ok_or(Failed::Observation)?;
+            require(actual.icon_text().present() == expected.icon_text().present())?;
+        }
+        (categories, sounds, icons) = projection_counts(actual, f)?;
+    }
+    println!("M8_MEASURE category_count {categories}");
+    println!("M8_MEASURE category_sound_entries {sounds}");
+    println!("M8_MEASURE category_icon_fields {icons}");
     Ok(())
 }
 
@@ -368,6 +485,9 @@ async fn run(
         CategorySelector::Index(category)
     };
     let v = s.subcase;
+    if matches!(s.number, 53 | 54) && v.starts_with("campaign-category-") {
+        return inspect_category_projection(c, s, f).await;
+    }
     if matches!(s.number, 46 | 49 | 52 | 54 | 55 | 57) || (s.number == 45 && v == "child") {
         let target = c.category(category, CategoryFields::METADATA_ONLY).await?;
         if !f.owns_category(target.as_view()) {
@@ -468,11 +588,22 @@ async fn run(
         }
         21 => {
             let millis = c.recording_position().await?.as_duration().as_millis();
-            println!("M8_MEASURE capture_ms {millis}");
+            if v == "campaign-position-observation" {
+                println!(
+                    "M8_MEASURE recording_position_nonzero {}",
+                    u8::from(millis != 0)
+                );
+            } else {
+                println!("M8_MEASURE capture_ms {millis}");
+            }
         }
         22 => {
             let peak = c.recording_peak().await?.raw();
-            println!("M8_MEASURE capture_peak {peak}");
+            if v == "campaign-peak-observation" {
+                println!("M8_MEASURE recording_peak_nonzero {}", u8::from(peak != 0));
+            } else {
+                println!("M8_MEASURE capture_peak {peak}");
+            }
         }
         23 if v == "campaign-baseline" => {
             require(c.sound_file_count().await? == 3)?;
@@ -492,8 +623,21 @@ async fn run(
         }
         26 => {
             let title = c.title_text().await?;
-            require(title.contains("m8-fixture"))?;
             println!("M8_MEASURE title_length {}", title.len());
+            let fixture_marker = title.contains("m8-fixture");
+            println!(
+                "M8_MEASURE title_fixture_marker {}",
+                u8::from(fixture_marker)
+            );
+            if v == "fixture-title" {
+                require(fixture_marker)?;
+            } else {
+                require(!title.is_empty())?;
+                println!(
+                    "M8_MEASURE title_product_marker {}",
+                    u8::from(title.contains("Soundpad"))
+                );
+            }
         }
         27 => {
             let status = c.status_bar_text().await?;
@@ -905,6 +1049,7 @@ pub(super) fn live(selector: &str, effect: &str) {
                 panic!("M8_CASE_FAILED query");
             }
             Err(Failed::Precondition) => panic!("M8_CASE_FAILED fixture_precondition"),
+            Err(Failed::NoFixtureCategory) => panic!("M8_CASE_FAILED no_fixture_category"),
             Err(Failed::Observation) => {
                 if scenario.mutation {
                     println!("M8_DELIVERY possibly-executed");
@@ -945,13 +1090,16 @@ fn report_case_error(result: &Result<()>, mutation: bool) {
             }
         );
     } else if let Err(Failed::Sdk(error)) = result {
-        if !mutation
-            && matches!(
-                error.kind(),
-                soundpad_sdk::ErrorKind::Protocol(soundpad_sdk::ProtocolFailureKind::UnknownValue)
-            )
-        {
-            println!("M8_UNKNOWN_READ {}", error.command().unwrap_or("none"));
+        if !mutation && let soundpad_sdk::ErrorKind::Protocol(kind) = error.kind() {
+            use soundpad_sdk::ProtocolFailureKind;
+            if *kind == ProtocolFailureKind::UnknownValue {
+                println!("M8_UNKNOWN_READ {}", error.command().unwrap_or("none"));
+            }
+            println!(
+                "M8_READ_PROTOCOL {:?}|{}",
+                kind,
+                error.command().unwrap_or("none")
+            );
         }
         report_error(error, mutation);
     }
@@ -977,4 +1125,26 @@ fn fixture_catalog_exact_effect_and_media_policy() {
         decode_url("file:///C:/fixture/caf%C3%A9.wav"),
         PathBuf::from("C:/fixture/café.wav")
     );
+}
+
+#[test]
+fn fixture_lookup_rejects_foreign_paths_before_filesystem_access() {
+    let root = Path::new("scratch/fixture");
+    let resolved = Path::new("resolved/fixture");
+    assert_eq!(
+        fixture_leaf(&root.join(ANCHOR), root, resolved),
+        Some(ANCHOR)
+    );
+    assert_eq!(
+        fixture_leaf(&resolved.join(ANCHOR), root, resolved),
+        Some(ANCHOR)
+    );
+    for path in [
+        r"\\server\share\01-anchor.wav",
+        "scratch/sibling/01-anchor.wav",
+        "scratch/fixture/../fixture/01-anchor.wav",
+        "scratch/fixture/other.wav",
+    ] {
+        assert_eq!(fixture_leaf(Path::new(path), root, resolved), None);
+    }
 }

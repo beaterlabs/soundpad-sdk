@@ -33,8 +33,10 @@ I-19	paused	read-only	fixture	P07/P11 compare idle and paused position after see
 I-20	idle	read-only	fixture	P07/P11 compare idle and known clip duration
 I-20	active	read-only	fixture	P07/P11 compare idle and known clip duration
 I-21	idle	read-only	fixture	P07/P11 compare idle and active capture
+I-21	campaign-position-observation	read-only	fixture	P07 capture typed recording-position shape without identifying recording state
 I-21	capture	read-only	requires-bounded-local-capture	P07/P11 compare idle and active capture
 I-22	idle	read-only	fixture	P07/P11 compare silence, synthetic signal, and idle capture
+I-22	campaign-peak-observation	read-only	fixture	P07 capture typed recording-peak shape without identifying recording state
 I-22	silence	read-only	requires-bounded-local-capture	P07/P11 compare silence, synthetic signal, and idle capture
 I-22	signal	read-only	requires-bounded-local-capture	P07/P11 compare silence, synthetic signal, and idle capture
 I-23	empty	read-only	fixture	P04/P10 compare empty, singleton, and large lists
@@ -46,6 +48,7 @@ I-24	from-two	read-only	fixture	P10 start at 2 and verify first and last returne
 I-25	two-through-three	read-only	fixture	P10 test 2 through 3 and singleton 2 through 2
 I-25	singleton	read-only	fixture	P10 test 2 through 3 and singleton 2 through 2
 I-26	fixture-title	read-only	fixture	P07 reproduce changed title and log free-text/status distinction
+I-26	campaign-title-observation	read-only	fixture	P07 classify baseline title reply without retaining text or asserting a fixture rename
 I-27	idle	read-only	fixture	P07 capture empty and activity-dependent status text
 I-27	active	read-only	fixture	P07 capture empty and activity-dependent status text
 I-28	stopped	read-only	fixture	P07/P11 capture stopped, playing, paused and seeking when observable
@@ -96,10 +99,18 @@ I-53	sounds	read-only	fixture	P04/P10 test all four flag combinations with neste
 I-53	icons	read-only	fixture	P04/P10 test all four flag combinations with nested categories
 I-53	both	read-only	fixture	P04/P10 test all four flag combinations with nested categories
 I-53	large-icons	read-only	fixture	P04/P10 test all four flag combinations with nested categories
+I-53	campaign-category-metadata	read-only	fixture	P10 observe metadata on the loaded generated-clip library
+I-53	campaign-category-sounds	read-only	fixture	P10 compare tree metadata and verify returned sound ownership
+I-53	campaign-category-icons	read-only	fixture	P10 compare tree metadata and observe icon presence
+I-53	campaign-category-both	read-only	fixture	P10 compare tree metadata and observe both optional fields
 I-54	metadata	read-only	fixture	P10 test nested category and both optional fields
 I-54	sounds	read-only	fixture	P10 test nested category and both optional fields
 I-54	icons	read-only	fixture	P10 test nested category and both optional fields
 I-54	both	read-only	fixture	P10 test nested category and both optional fields
+I-54	campaign-category-metadata	read-only	fixture	P10 compare a category containing generated media against the tree
+I-54	campaign-category-sounds	read-only	fixture	P10 compare category metadata and generated-media order against the tree
+I-54	campaign-category-icons	read-only	fixture	P10 compare category metadata and icon presence against the tree
+I-54	campaign-category-both	read-only	fixture	P10 compare category metadata and optional fields against the tree
 I-55	explicit-speakers	mutation	fixture	P10/P12 play position 2 by explicit category and sentinel -1; observe speakers distinctly
 I-55	explicit-microphone	mutation	fixture	P10/P12 play position 2 by explicit category and sentinel -1; observe microphone distinctly
 I-55	explicit-both	mutation	fixture	P10/P12 play position 2 by explicit category and sentinel -1; observe both distinctly
