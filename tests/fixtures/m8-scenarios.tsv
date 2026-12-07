@@ -41,6 +41,7 @@ I-23	empty	read-only	fixture	P04/P10 compare empty, singleton, and large lists
 I-23	singleton	read-only	fixture	P04/P10 compare empty, singleton, and large lists
 I-23	normal	read-only	fixture	P04/P10 compare empty, singleton, and large lists
 I-23	large	read-only	fixture	P04/P10 compare empty, singleton, and large lists
+I-23	campaign-baseline	read-only	fixture	Verify exactly three ordered generated clips and corroborate the decoded list with the independent count query
 I-24	from-two	read-only	fixture	P10 start at 2 and verify first and last returned entries
 I-25	two-through-three	read-only	fixture	P10 test 2 through 3 and singleton 2 through 2
 I-25	singleton	read-only	fixture	P10 test 2 through 3 and singleton 2 through 2
@@ -64,11 +65,13 @@ I-36	unsaved	mutation	requires-verified-active-save-target	P11 exercise saved an
 I-37	zero	read-only	fixture	P11 compare after setting 0, 37 and 100
 I-37	mid	read-only	fixture	P11 compare after setting 0, 37 and 100
 I-37	maximum	read-only	fixture	P11 compare after setting 0, 37 and 100
+I-37	campaign-volume-baseline	read-only	fixture	Record the stopped and unmuted original Soundpad volume for restoration before granting a temporary change
 I-38	explicit	read-only	fixture	P07/P11 check both explicit mute and zero-volume case
 I-38	zero	read-only	fixture	P07/P11 check both explicit mute and zero-volume case
 I-39	zero	mutation	fixture	P11 set both valid endpoints and compare observed volume
 I-39	mid	mutation	fixture	P11 set both valid endpoints and compare observed volume
 I-39	maximum	mutation	fixture	P11 set both valid endpoints and compare observed volume
+I-39	campaign-restore-mid	mutation	fixture	Set Soundpad volume to 37 while stopped and unmuted, verify, restore the original volume, and verify again
 I-40	mute	mutation	fixture	P11 toggle twice at nonzero volume and verify states
 I-40	unmute	mutation	fixture	P11 toggle twice at nonzero volume and verify states
 I-41	responsive	read-only	identity	P02 check responsive instance and then pipe absence

@@ -70,6 +70,8 @@ Synthetic launcher tests use `python -B scripts/test_m8_live.py`. Pass `--integr
 
 Recording cases that start or depend on active capture require a verified local time limit and stop procedure. Undo, redo, replay, disk-confirmed removal and save also require the case-specific target or history evidence listed in the catalog. Row counts and typed category checks do not measure the wire XML size. Full P01 and P04 require separate evidence.
 
+For a single approval covering multiple exact cases, use the [Steam paid campaign procedure](reviews/M8_CAMPAIGN_QUALIFICATION.md). The first plan verifies the loaded fixture and permits only a verified, reversible Soundpad volume change. The individual launcher remains available.
+
 ## Performance and resource measurements
 
 Run `pwsh -File scripts/m7-bench.ps1 -Toolchain 1.100.1` and repeat for `1.88.0`. The script builds the optimized private test harness, passes its exact executable to `cargo bench --locked --bench sdk`, and verifies one completed test and every expected sample row. The custom target skips measurement during ordinary all-target runs. Each case has 32 warm-up operations and five runs. Each run uses 1,000 samples, or 50 for the 16 MiB minus one byte fixture. It reports nearest-rank p50/p95/p99 in nanoseconds and batch throughput.

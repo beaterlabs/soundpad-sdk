@@ -16,6 +16,8 @@ The [M8 coverage ledger](../tests/fixtures/m8-coverage.csv) preserves all 174 or
 
 The ledger's `recent_live_observation` column records exact subcase results from the Steam paid harness campaigns. The first campaign passed the four identity subcases and stopped on I-23/normal. The targeted retry passed I-23/normal with a decoded count of three, followed by I-24 and both I-25 subcases. I-31 stopped the continuation with uncertain mutation delivery. The initial failure and the remaining I-23 subcases stay in the evidence and qualification register. [First campaign](reviews/evidence/m8/m8-live-62ad28c/README.md), [retry and continuation](reviews/evidence/m8/m8-retry-e59c9f2/README.md)
 
+The maintainer observed no Unicode clip after I-31. Its failure attribution and wire delivery remain open. The initial automated campaign lets the verified disposable fixture proceed through its approved read-only cases and reversible volume change. [I-31 investigation and campaign scope](reviews/M8_CAMPAIGN_QUALIFICATION.md)
+
 ## Wire forms
 
 | ID | Min RC | Wire form and types | Purpose | Client method and success | Reply and errors | State/retry | Trial | Upstream | Tests | Integration scenario |

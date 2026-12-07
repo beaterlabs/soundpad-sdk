@@ -12,6 +12,7 @@ use std::time::Duration;
 
 const SCENARIOS: &str = include_str!("../fixtures/m8-scenarios.tsv");
 const ANCHOR: &str = "01-anchor.wav";
+const BASELINE: [&str; 3] = [ANCHOR, "02-middle.wav", "03-final.wav"];
 const INSERT: &str = "04-insert café 日本語 😀.wav";
 
 #[derive(Clone, Copy)]
@@ -42,6 +43,7 @@ fn select(case: &str, subcase: &str, effect: &str) -> Option<Scenario<'static>> 
 #[derive(Debug)]
 enum Failed {
     Sdk(Error),
+    Append(&'static str, Error, bool),
     Precondition,
     Observation,
 }
@@ -213,6 +215,7 @@ trait FixtureVolume {
     async fn read_play_status(&self) -> Result<PlayStatus>;
     async fn write_volume(&self, value: Volume) -> Result<()>;
     async fn read_volume(&self) -> Result<Volume>;
+    async fn muted(&self) -> Result<bool>;
 }
 
 impl FixtureVolume for Client {
@@ -227,6 +230,10 @@ impl FixtureVolume for Client {
     async fn read_volume(&self) -> Result<Volume> {
         Ok(self.volume().await?)
     }
+
+    async fn muted(&self) -> Result<bool> {
+        Ok(self.is_muted().await?)
+    }
 }
 
 async fn set_fixture_volume(client: &impl FixtureVolume, target: u8) -> Result<()> {
@@ -236,6 +243,25 @@ async fn set_fixture_volume(client: &impl FixtureVolume, target: u8) -> Result<(
     let volume = Volume::try_new(target)?;
     client.write_volume(volume).await?;
     require(client.read_volume().await? == volume)
+}
+
+async fn reversible_volume(client: &impl FixtureVolume, expected: Volume) -> Result<()> {
+    let before = client.read_volume().await?;
+    let target = Volume::try_new(37)?;
+    if before != expected
+        || before.get() == 0
+        || before == target
+        || client.muted().await?
+        || client.read_play_status().await? != PlayStatus::Stopped
+    {
+        return Err(Failed::Precondition);
+    }
+    client.write_volume(target).await?;
+    require(client.read_volume().await? == target && !client.muted().await?)?;
+    client.write_volume(before).await?;
+    require(client.read_volume().await? == before && !client.muted().await?)?;
+    require(client.read_play_status().await? == PlayStatus::Stopped)?;
+    Ok(())
 }
 
 async fn media_count(c: &Client, f: &Fixture) -> Result<usize> {
@@ -267,8 +293,24 @@ async fn burst_record(c: &Client, number: u8) -> Result<()> {
     require(position?.as_duration() > Duration::ZERO)
 }
 
-async fn run(c: &Client, s: Scenario<'_>, f: &Fixture) -> Result<()> {
-    let names = f.names(&c.sound_list().await?)?;
+async fn run(
+    c: &Client,
+    s: Scenario<'_>,
+    f: &Fixture,
+    campaign: bool,
+    campaign_volume: Option<Volume>,
+) -> Result<()> {
+    let before = c.sound_list().await.map_err(|error| {
+        if s.number == 31 {
+            Failed::Append("baseline-read", error, false)
+        } else {
+            Failed::Sdk(error)
+        }
+    })?;
+    let names = f.names(&before)?;
+    if (campaign || s.subcase == "campaign-baseline") && names != BASELINE {
+        return Err(Failed::Precondition);
+    }
     if s.mutation && !names.iter().any(|name| name == ANCHOR) {
         return Err(Failed::Precondition);
     }
@@ -388,6 +430,10 @@ async fn run(c: &Client, s: Scenario<'_>, f: &Fixture) -> Result<()> {
             let peak = c.recording_peak().await?.raw();
             println!("M8_MEASURE capture_peak {peak}");
         }
+        23 if v == "campaign-baseline" => {
+            require(c.sound_file_count().await? == 3)?;
+            check_sound_list_count("normal", n)?;
+        }
         23 => check_sound_list_count(v, n)?,
         24 => {
             let part = c.sound_list_from(index).await?;
@@ -424,14 +470,24 @@ async fn run(c: &Client, s: Scenario<'_>, f: &Fixture) -> Result<()> {
             }
             let path = f.local_file(INSERT)?;
             match s.number {
-                31 => c.add_sound(&path).await?,
+                31 => c.add_sound(&path).await.map_err(|error| {
+                    let sent = error.may_have_executed();
+                    Failed::Append("append", error, sent)
+                })?,
                 32 => c.insert_sound(&path, index).await?,
                 _ => {
                     c.insert_sound_in_category(&path, category, position)
                         .await?
                 }
             }
-            let after = f.names(&c.sound_list().await?)?;
+            let after = c.sound_list().await.map_err(|error| {
+                if s.number == 31 {
+                    Failed::Append("post-append-read", error, true)
+                } else {
+                    Failed::Sdk(error)
+                }
+            })?;
+            let after = f.names(&after)?;
             require(
                 after.len() == n + 1
                     && after.iter().any(|name| name == INSERT)
@@ -478,8 +534,25 @@ async fn run(c: &Client, s: Scenario<'_>, f: &Fixture) -> Result<()> {
             }
             c.save_sound_list().await?;
         }
+        37 if v == "campaign-volume-baseline" => {
+            let before = c.volume().await?.get();
+            if before == 0
+                || before == 37
+                || c.is_muted().await?
+                || c.play_status().await? != PlayStatus::Stopped
+            {
+                return Err(Failed::Precondition);
+            }
+            println!("M8_MEASURE volume_before {before}");
+        }
         37 => require(c.volume().await?.get() == level(v))?,
         38 => require(c.is_muted().await?)?,
+        39 if v == "campaign-restore-mid" => {
+            let expected = campaign_volume.ok_or(Failed::Precondition)?;
+            reversible_volume(c, expected).await?;
+            require(f.names(&c.sound_list().await?)? == BASELINE)?;
+            println!("M8_RESTORATION volume");
+        }
         39 => {
             set_fixture_volume(c, level(v)).await?;
         }
@@ -595,6 +668,10 @@ fn fixture_volume_checks_its_precondition_and_observes_without_replay() {
             self.steps.borrow_mut().push("read");
             Ok(self.volume.get())
         }
+
+        async fn muted(&self) -> Result<bool> {
+            Ok(false)
+        }
     }
 
     let rt = tokio::runtime::Builder::new_current_thread()
@@ -616,6 +693,27 @@ fn fixture_volume_checks_its_precondition_and_observes_without_replay() {
             reflect_write
         );
         assert_eq!(script.steps.into_inner(), expected);
+    }
+    for reflect_write in [false, true] {
+        let script = Script {
+            playback: PlayStatus::Stopped,
+            volume: Cell::new(Volume::try_new(21).unwrap()),
+            reflect_write,
+            steps: RefCell::new(Vec::new()),
+        };
+        assert_eq!(
+            rt.block_on(reversible_volume(&script, Volume::try_new(21).unwrap()))
+                .is_ok(),
+            reflect_write
+        );
+        assert_eq!(script.volume.get().get(), 21);
+        let writes = script
+            .steps
+            .into_inner()
+            .iter()
+            .filter(|&&step| step == "set")
+            .count();
+        assert_eq!(writes, if reflect_write { 2 } else { 1 });
     }
 }
 
@@ -651,6 +749,28 @@ pub(super) fn live(selector: &str, effect: &str) {
     let (case, subcase, id) = crate::live_gate::require_fixture(selector, effect);
     let scenario = select(&case, &subcase, effect)
         .unwrap_or_else(|| panic!("M8_GATE_DENIED fixture_case_unavailable"));
+    let campaign = std::env::var("SOUNDPAD_M8_CAMPAIGN_BASELINE").is_ok_and(|scope| {
+        scope.len() == 64
+            && scope
+                .bytes()
+                .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+    });
+    assert!(
+        campaign || !scenario.subcase.starts_with("campaign-"),
+        "M8_GATE_DENIED campaign_permit_required"
+    );
+    let campaign_volume = if scenario.subcase == "campaign-restore-mid" {
+        Some(
+            std::env::var("SOUNDPAD_M8_EXPECTED_VOLUME")
+                .ok()
+                .and_then(|value| value.parse().ok())
+                .filter(|value| (1..=100).contains(value) && *value != 37)
+                .and_then(|value| Volume::try_new(value).ok())
+                .unwrap_or_else(|| panic!("M8_GATE_DENIED campaign_volume_baseline_unavailable")),
+        )
+    } else {
+        None
+    };
     let fixture =
         Fixture::open(&id).unwrap_or_else(|_| panic!("M8_GATE_DENIED fixture_path_invalid"));
     let rt = tokio::runtime::Builder::new_current_thread()
@@ -662,18 +782,16 @@ pub(super) fn live(selector: &str, effect: &str) {
         let client = Client::connect()
             .await
             .unwrap_or_else(|_| panic!("M8_CASE_FAILED connect"));
-        let result = run(&client, scenario, &fixture).await;
+        let result = run(&client, scenario, &fixture, campaign, campaign_volume).await;
         if client.shutdown().await.is_err() {
-            if let Err(Failed::Sdk(error)) = &result {
-                report_error(error, scenario.mutation);
-            }
+            report_case_error(&result, scenario.mutation);
             panic!("M8_CASE_FAILED shutdown");
         }
         println!("M8_SETTLEMENT confirmed");
         match result {
             Ok(()) => println!("M8_FIXTURE_RESULT {case} {subcase}"),
-            Err(Failed::Sdk(error)) => {
-                report_error(&error, scenario.mutation);
+            Err(Failed::Sdk(_) | Failed::Append(..)) => {
+                report_case_error(&result, scenario.mutation);
                 panic!("M8_CASE_FAILED query");
             }
             Err(Failed::Precondition) => panic!("M8_CASE_FAILED fixture_precondition"),
@@ -695,6 +813,30 @@ fn report_error(error: &Error, mutation: bool) {
         "not-sent"
     };
     println!("M8_DELIVERY {certainty}");
+}
+
+fn report_case_error(result: &Result<()>, mutation: bool) {
+    if let Err(Failed::Append(step, error, dispatched)) = result {
+        let status = error.application_code().unwrap_or(0);
+        let native = error.win32_code().unwrap_or(0);
+        println!(
+            "M8_APPEND_ERROR {step}|{}|{:?}|{:?}|{:?}|{status}|{native}",
+            error.command().unwrap_or("none"),
+            error.stage(),
+            error.delivery_certainty(),
+            error.kind(),
+        );
+        println!(
+            "M8_DELIVERY {}",
+            if *dispatched {
+                "possibly-executed"
+            } else {
+                "not-sent"
+            }
+        );
+    } else if let Err(Failed::Sdk(error)) = result {
+        report_error(error, mutation);
+    }
 }
 
 #[test]

@@ -274,9 +274,23 @@ def inspect(result, selection, selector):
         "product_version", "product_mismatch", "rc_version", "rc_mismatch", "trial_status", "trial_mismatch",
     }
     known_markers.update({"fixture_case_unavailable", "fixture_path_invalid", "fixture_grant_required",
-                          "fixture_identity_invalid", "fixture_precondition"})
+                          "fixture_identity_invalid", "fixture_precondition", "campaign_permit_required",
+                          "campaign_volume_baseline_unavailable"})
     if markers and markers[0] in known_markers:
         record["child_failure_stage"] = markers[0]
+    if selection == ("I-31", "unicode-path") and complete and selected and result.grant_delivered:
+        typed = re.findall(
+            r"(?m)^M8_APPEND_ERROR (baseline-read|append|post-append-read)\|([A-Za-z]{1,30})\|"
+            r"([A-Za-z]{1,25})\|(NotSent|MayHaveExecuted)\|([A-Za-z0-9_(),:{} ]{1,160})\|"
+            r"(\d{1,5})\|(\d{1,10})\r?$",
+            output,
+        )
+        if len(typed) == 1:
+            step, command, stage, delivery, kind, application, win32 = typed[0]
+            record["sdk_error"] = {"step": step, "command": command, "stage": stage,
+                                   "delivery": delivery, "kind": kind,
+                                   "application_code": int(application) or None,
+                                   "win32_code": int(win32) or None}
     certainty = re.findall(r"(?m)\bM8_DELIVERY (not-sent|possibly-executed)\r?$", output)
     if len(certainty) == 1:
         record["delivery"] = certainty[0]
@@ -284,7 +298,7 @@ def inspect(result, selection, selector):
         record["delivery"] = "possibly-executed" if result.grant_delivered else "unconfirmed"
     if selector in ("live_fixture_query", "live_fixture_mutation") and complete and selected:
         measurements = re.findall(
-            r"(?m)^M8_MEASURE (position_ms|duration_ms|capture_ms|capture_peak|sound_count|title_length|status_length|category_count) (-?\d{1,20})\r?$",
+            r"(?m)^M8_MEASURE (position_ms|duration_ms|capture_ms|capture_peak|sound_count|title_length|status_length|category_count|volume_before) (-?\d{1,20})\r?$",
             output,
         )
         if measurements and len(dict(measurements)) == len(measurements):
@@ -371,9 +385,9 @@ def campaign(parent):
         active.rmdir()
 
 
-def launch(args):
+def launch(args, permit=None):
     require(not any(name in os.environ for name in CI_NAMES), "ci_denied")
-    require(sys.stdin.isatty(), "interactive_terminal_required")
+    require(permit is not None or sys.stdin.isatty(), "interactive_terminal_required")
     require(sys.platform == "win32" and sys.getwindowsversion().build >= 22000, "windows_11_required")
     selection = args.case, args.subcase
     selector = CASE_SELECTORS.get(selection)
@@ -382,6 +396,8 @@ def launch(args):
     if selector is None:
         scenario = scenario_catalog().get(selection)
         require(scenario is not None and scenario["setup"] == "fixture", "case_or_subcase_not_enabled")
+        require(permit is not None or not args.subcase.startswith("campaign-"),
+                "campaign_permit_required")
         require(args.fixture_root is not None, "disposable_fixture_required")
         require(scenario["effect"] in ("read-only", "mutation"), "unknown_fixture_effect")
         require(scenario["effect"] != "mutation" or args.mutation, "separate_mutation_opt_in_required")
@@ -401,10 +417,14 @@ def launch(args):
     require(destination.parent.is_dir() and not destination.is_relative_to(ROOT) and not destination.exists(),
             "new_evidence_directory_outside_checkout_required")
     with campaign(destination.parent) as (failure, attempted):
-        return execute(args, selection, selector, scenario, fixture_identity, revision, binary, destination, failure, attempted)
+        if permit is not None:
+            permit.check(args, selector, scenario, fixture_identity, revision)
+        return execute(args, selection, selector, scenario, fixture_identity, revision, binary, destination,
+                       failure, attempted, permit)
 
 
-def execute(args, selection, selector, scenario, fixture_identity, revision, binary, destination, failure, attempted):
+def execute(args, selection, selector, scenario, fixture_identity, revision, binary, destination,
+            failure, attempted, permit=None):
     effect = scenario["effect"] if scenario else "read-only"
     print(f"One {effect} case {args.case}/{args.subcase} on {args.profile} build 25351065 using Rust {args.toolchain}.")
     print(f"Expected product {PRODUCT}, RC {RC}, revision {revision}.")
@@ -419,7 +439,8 @@ def execute(args, selection, selector, scenario, fixture_identity, revision, bin
             print("Record the fixture's original list, category, selection, routing, mute and volume. Keep local Stop available.")
             print("Set a low audible level before playback. Verify the selected or playing clip is generated audio.")
             phrase = f"mutate {phrase} {fixture_identity[0]}"
-    require(input(f"Type {phrase} to authorize this single invocation\n> ") == phrase, "operator_declined")
+    if permit is None:
+        require(input(f"Type {phrase} to authorize this single invocation\n> ") == phrase, "operator_declined")
     destination.mkdir()
     record = {"case": args.case, "subcase": args.subcase, "profile": "steam-paid", "steam_app": 629520,
               "steam_build": 25351065, "product": PRODUCT, "rc_prerequisite": RC,
@@ -430,6 +451,8 @@ def execute(args, selection, selector, scenario, fixture_identity, revision, bin
               "started_utc": datetime.now(timezone.utc).isoformat(), "settlement": "unconfirmed"}
     if fixture_identity:
         record["fixture_manifest_sha256"] = fixture_identity[1]
+    if permit is not None:
+        record["campaign_scope_sha256"] = permit.scope
     child_attempted = False
     with (destination / "started.json").open("x", encoding="utf-8") as stream:
         json.dump(record, stream, indent=2)
@@ -443,7 +466,11 @@ def execute(args, selection, selector, scenario, fixture_identity, revision, bin
         require(git("rev-parse", "HEAD") == revision and not git("status", "--porcelain=v1", "--untracked-files=all"),
                 "revision_changed")
         require(digest(binary) == args.sha256, "test_executable_changed")
-        env = dict(os.environ, SOUNDPAD_M8_LAUNCHER="interactive-v1")
+        env = {key: value for key, value in os.environ.items() if not key.startswith("SOUNDPAD_M8_")}
+        env["SOUNDPAD_M8_LAUNCHER"] = "interactive-v1"
+        if permit is not None:
+            env.update(permit.before_child(process, record))
+            env["SOUNDPAD_M8_CAMPAIGN_BASELINE"] = permit.scope
         if verify_profile() != process:
             raise Denied("authorized_process_changed")
         if scenario:
@@ -453,6 +480,8 @@ def execute(args, selection, selector, scenario, fixture_identity, revision, bin
                                               args.toolchain, pid, int(time.time()) + 30)
         else:
             grant = lambda pid: grant_bytes(*selection, selector, revision, args.toolchain, pid, int(time.time()) + 30)
+        if permit is not None:
+            permit.available()
         attempted.touch(exist_ok=False)
         child_attempted = True
         result = supervise([str(binary), selector, *FLAGS], grant=grant, env=env)
@@ -464,7 +493,9 @@ def execute(args, selection, selector, scenario, fixture_identity, revision, bin
             record["generated_media_unchanged_before_restore"] = True
         if record["outcome"] == "passed":
             require(verify_profile() == process, "authorized_process_changed_after")
-            if scenario:
+            if permit is not None:
+                permit.complete(record, result)
+            elif scenario:
                 observed = f"observed {args.case}/{args.subcase}"
                 require(input(f"Compare the named setup and effect in Soundpad. Type {observed} to attest\n> ") == observed,
                         "effect_unverified")

@@ -10,6 +10,7 @@ import time
 import unittest
 from unittest.mock import patch
 
+import m8_campaign as campaign
 import m8_live as live
 
 
@@ -19,6 +20,96 @@ REVISION = "a4ca8056328bd850dac25a0a79a1d36fa823dcd4"
 
 def python_child(code):
     return [sys.executable, "-I", "-c", code]
+
+
+class CampaignTests(unittest.TestCase):
+    def test_campaign_exact_inventory_and_only_reversible_mutation(self):
+        rows = campaign.inventory()
+        self.assertEqual(len(rows), 26)
+        for toolchain in live.TOOLCHAINS:
+            selected = [row for row in rows if row["toolchain"] == toolchain]
+            self.assertEqual(selected[0]["subcase"], "campaign-baseline")
+            self.assertEqual(selected[-1]["subcase"], "campaign-baseline")
+            self.assertEqual([(row["case"], row["subcase"]) for row in selected
+                              if row["effect"] == "mutation"], [("I-39", "campaign-restore-mid")])
+        self.assertNotIn("I-31", {row["case"] for row in rows})
+
+    def test_approval_is_scope_bound_and_first_failure_stops_the_campaign(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            parent = Path(temporary)
+            fixture = parent / "fixture"
+            document = {"fixture": {"id": "0000", "namespace_sha256": campaign.fixture_namespace(fixture)},
+                        "cases": campaign.inventory(),
+                        "artifacts": {v: {"test_sha256": v} for v in live.TOOLCHAINS}}
+            approval = campaign.scope_digest(document)
+            changed = {**document, "limits": {"seconds": 1}}
+            with patch.object(live, "launch", side_effect=[True, False]) as launch:
+                with self.assertRaisesRegex(live.Denied, "campaign_approval_scope_mismatch"):
+                    campaign.run(changed, {}, fixture, live.TOOLCHAINS, approval)
+                with self.assertRaisesRegex(live.Denied, "campaign_evidence_namespace_changed"):
+                    campaign.run(document, {}, parent / "copied" / "fixture", live.TOOLCHAINS, approval)
+                self.assertFalse(list(parent.iterdir()))
+                self.assertFalse(campaign.run(document, {}, fixture, live.TOOLCHAINS, approval))
+                self.assertEqual(launch.call_count, 2)
+                self.assertEqual(launch.call_args_list[0].args[0].subcase, "campaign-baseline")
+                with self.assertRaisesRegex(live.Denied, "campaign_root_already_reserved"):
+                    campaign.run(document, {}, fixture, live.TOOLCHAINS, approval)
+            summary = json.loads((parent / "m8-automated-0000" / "summary.json").read_text())
+            self.assertEqual((summary["completed"], summary["reason"]), (1, "case_failed"))
+
+    def test_permit_rejects_wrong_order_changed_process_stop_and_missing_restoration(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            row = campaign.inventory()[0]
+            document = {"cases": [row], "revision": REVISION, "fixture": {"id": "f", "manifest_sha256": "m"}}
+            permit = campaign.Permit(document, "scope", {"pid": 7}, directory, time.monotonic() + 200)
+            args = argparse.Namespace(toolchain=row["toolchain"], case=row["case"], subcase=row["subcase"],
+                                      mutation=False, profile="steam-paid")
+            permit.check(args, row["selector"], True, ("f", "m"), REVISION)
+            with self.assertRaisesRegex(live.Denied, "campaign_case_differs_from_approval"):
+                permit.check(args, "incorrect", True, ("f", "m"), REVISION)
+            with self.assertRaisesRegex(live.Denied, "campaign_process_changed"):
+                permit.before_child({"pid": 8}, {})
+            result = live.ChildResult(0, False, True, True, True, 0, 0.01, b"arbitrary stdout")
+            with self.assertRaisesRegex(live.Denied, "campaign_restore_evidence_missing"):
+                permit.complete({"case": "I-39", "subcase": "campaign-restore-mid", "effect": "mutation"}, result)
+            (directory / "STOP").touch()
+            with self.assertRaisesRegex(live.Denied, "campaign_stop_requested"):
+                permit.available()
+
+    def test_volume_mutation_uses_durable_prior_value_from_the_same_scope(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            row = next(row for row in campaign.inventory() if row["effect"] == "mutation")
+            toolchain = row["toolchain"]
+            document = {"artifacts": {toolchain: {"test_sha256": "test", "rustc_sha256": "rustc"}},
+                        "tree": "tree", "lockfile_sha256": "lock"}
+            permit = campaign.Permit(document, "scope", {"pid": 7}, directory, time.monotonic() + 200)
+            permit.completed = row["ordinal"] - 1
+            receipt = directory / f"case-{permit.completed:02d}"
+            receipt.mkdir()
+            record = {"toolchain": toolchain, "effect": "mutation", "test_sha256": "test",
+                      "compiler": {"rustc_sha256": "rustc"}, "tree": "tree", "lockfile_sha256": "lock"}
+            result = {"case": "I-37", "subcase": "campaign-volume-baseline", "outcome": "passed",
+                      "settlement": "confirmed", "campaign_scope_sha256": "different", "toolchain": toolchain,
+                      "measurements": {"volume_before": 23}}
+            path = receipt / "result.json"
+            path.write_text(json.dumps(result), encoding="utf-8")
+            with self.assertRaisesRegex(live.Denied, "campaign_volume_baseline_unavailable"):
+                permit.before_child({"pid": 7}, record)
+            result["campaign_scope_sha256"] = "scope"
+            path.write_text(json.dumps(result), encoding="utf-8")
+            self.assertEqual(permit.before_child({"pid": 7}, record), {"SOUNDPAD_M8_EXPECTED_VOLUME": "23"})
+            self.assertEqual(record["previous_volume"], 23)
+
+    def test_interactive_launcher_cannot_start_campaign_only_cases(self):
+        args = argparse.Namespace(case="I-39", subcase="campaign-restore-mid")
+        with patch.dict(live.os.environ, {}, clear=True), patch.object(live.sys, "platform", "win32"), \
+             patch.object(live.sys, "getwindowsversion", return_value=argparse.Namespace(build=22631), create=True), \
+             patch.object(live.sys.stdin, "isatty", return_value=True), patch.object(live, "supervise") as child:
+            with self.assertRaisesRegex(live.Denied, "campaign_permit_required"):
+                live.launch(args)
+            child.assert_not_called()
 
 
 class SupervisorTests(unittest.TestCase):
@@ -79,6 +170,21 @@ class SupervisorTests(unittest.TestCase):
         self.assertEqual(record["settlement"], "confirmed")
         self.assertEqual(record["outcome"], "failed")
         self.assertNotIn("private fixture data", json.dumps(record))
+
+    def test_append_failure_retains_typed_per_request_error_and_separate_case_delivery(self):
+        output = (
+            b"running 1 test\ntest live_fixture_mutation ... M8_CONNECT\n"
+            b"M8_SETTLEMENT confirmed\n"
+            b"M8_APPEND_ERROR post-append-read|GetSoundlist|Queue|NotSent|QueueFull|0|0\n"
+            b"M8_DELIVERY possibly-executed\nM8_CASE_FAILED query\n"
+        )
+        result = live.ChildResult(101, False, True, True, True, 0, 0.01, output)
+        record = live.inspect(result, ("I-31", "unicode-path"), "live_fixture_mutation")
+        self.assertEqual(record["sdk_error"], {
+            "step": "post-append-read", "command": "GetSoundlist", "stage": "Queue",
+            "delivery": "NotSent", "kind": "QueueFull", "application_code": None, "win32_code": None,
+        })
+        self.assertEqual(record["delivery"], "possibly-executed")
 
     def test_record_keeps_first_failure_and_never_retries(self):
         with tempfile.TemporaryDirectory() as temporary:
