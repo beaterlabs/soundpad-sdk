@@ -6,8 +6,13 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::task::{Context, Waker};
 use std::time::{Duration, Instant};
 
+use crate::error::{TransportError, TransportStage};
+use crate::protocol::command::Command;
 use crate::test_support::watchdog::{NATIVE_BUDGET, event, isolated};
-use crate::transport::windows::{engine::TestOwnerHooks, retirement::RetirementCoordinator};
+use crate::transport::policy::TransportConfig;
+use crate::transport::windows::{
+    PipeConnection, engine::TestOwnerHooks, retirement::RetirementCoordinator,
+};
 use crate::{Client, ClientConfig, DeliveryCertainty, ErrorKind};
 
 use super::fake_server::{
@@ -17,6 +22,48 @@ use super::fake_server::{
 use super::ffi::ServerPipeSpec;
 
 const WAIT: Duration = Duration::from_secs(3);
+
+#[test]
+fn m7_prolonged_peer_receipt_can_precede_native_read() {
+    let (server, seen) = spawn_pending_read_fake_server("m7_pre_read").unwrap();
+    let seen = Mutex::new(seen);
+    let (pending, read_pending) = mpsc::sync_channel(1);
+    let (blocked, entered) = mpsc::sync_channel(1);
+    let (release, drain) = mpsc::sync_channel(1);
+    release.send(()).unwrap();
+    let coordinator = RetirementCoordinator::new();
+    let mut connection = PipeConnection::connect_for_test(
+        server.pipe_name(),
+        TransportConfig::default_provisional(),
+        &coordinator,
+        None,
+        TestOwnerHooks {
+            on_after_prepare_before_read: Some(Arc::new(move |token| {
+                assert_eq!(
+                    seen.lock().unwrap().recv_timeout(WAIT).unwrap(),
+                    b"IsAlive()"
+                );
+                token.cancel();
+            })),
+            on_read_pending: Some(pending),
+            on_cancel_before_drain: Some((blocked, Arc::new(Mutex::new(drain)))),
+            ..TestOwnerHooks::default()
+        },
+    )
+    .unwrap();
+    assert!(matches!(
+        connection.exchange(&Command::IsAlive),
+        Err(TransportError::Cancelled {
+            stage: TransportStage::Read,
+            certainty: DeliveryCertainty::MayHaveExecuted,
+        })
+    ));
+    connection.shutdown().unwrap();
+    assert_eq!(coordinator.snapshot(), Ok((None, None, false)));
+    assert!(read_pending.try_recv().is_err());
+    assert!(entered.try_recv().is_err());
+    server.stop_and_join();
+}
 
 #[test]
 fn m7_prolonged_owner_outlives_both_runtime_flavors() {
@@ -46,6 +93,7 @@ fn m7_prolonged_owner_outlives_both_runtime_flavors() {
         let (server, seen) = spawn_pending_read_fake_server("m7_abandoned").unwrap();
         let coordinator = RetirementCoordinator::new();
         let writes = Arc::new(AtomicUsize::new(0));
+        let (pending, read_pending) = mpsc::sync_channel(1);
         let (blocked, entered) = mpsc::sync_channel(1);
         let (release, drain) = mpsc::sync_channel(1);
         let backend = TestPipeTransportBackend::new_with_hooks(
@@ -53,6 +101,7 @@ fn m7_prolonged_owner_outlives_both_runtime_flavors() {
             coordinator.clone(),
             TestOwnerHooks {
                 write_call_counter: Some(writes.clone()),
+                on_read_pending: Some(pending),
                 on_cancel_before_drain: Some((blocked, Arc::new(Mutex::new(drain)))),
                 ..TestOwnerHooks::default()
             },
@@ -83,6 +132,9 @@ fn m7_prolonged_owner_outlives_both_runtime_flavors() {
             .unwrap();
             assert_eq!(bytes, b"IsAlive()");
         });
+        read_pending
+            .recv_timeout(WAIT)
+            .expect("native read pending before runtime drop");
         drop(runtime);
         entered.recv_timeout(WAIT).unwrap();
         let (active, retiring, poisoned) = coordinator.snapshot().unwrap();
@@ -166,6 +218,7 @@ fn m7_prolonged_native_cleanup_both_sides_of_deadline() {
         let baseline = process_handle_count().unwrap();
         let (server, seen) = spawn_pending_read_fake_server("m7_prolonged").unwrap();
         let coordinator = RetirementCoordinator::new();
+        let (pending, read_pending) = mpsc::sync_channel(1);
         let (blocked, entered) = mpsc::sync_channel(1);
         let (release, drain) = mpsc::sync_channel(1);
         let writes = Arc::new(AtomicUsize::new(0));
@@ -174,6 +227,7 @@ fn m7_prolonged_native_cleanup_both_sides_of_deadline() {
             coordinator.clone(),
             TestOwnerHooks {
                 write_call_counter: Some(writes.clone()),
+                on_read_pending: Some(pending),
                 on_cancel_before_drain: Some((blocked, Arc::new(Mutex::new(drain)))),
                 ..TestOwnerHooks::default()
             },
@@ -191,6 +245,10 @@ fn m7_prolonged_native_cleanup_both_sides_of_deadline() {
         let command = client.clone();
         let active = runtime.spawn(async move { command.ping().await });
         assert_eq!(seen.recv_timeout(WAIT).unwrap(), b"IsAlive()");
+        read_pending
+            .recv_timeout(WAIT)
+            .expect("native read pending before shutdown");
+        event(65, u64::from(late));
         let caller = client.clone();
         let shutdown = runtime.spawn(async move { caller.shutdown().await });
         entered.recv_timeout(WAIT).unwrap();
