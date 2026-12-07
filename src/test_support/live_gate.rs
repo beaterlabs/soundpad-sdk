@@ -77,6 +77,10 @@ impl Case {
 
 fn check_selection(case: Case, args: &[OsString]) -> Result<(), &'static str> {
     let (_, _, selector) = case.selection();
+    check_exact(selector, args)
+}
+
+fn check_exact(selector: &str, args: &[OsString]) -> Result<(), &'static str> {
     if args
         != [
             selector,
@@ -174,7 +178,9 @@ fn read_bounded(
     Ok(bytes)
 }
 
-fn authorize(case: Case) -> Result<(), &'static str> {
+fn read_authorization(
+    selector: &str,
+) -> Result<(Vec<u8>, &'static str, &'static str, u64), &'static str> {
     if CI_NAMES.iter().any(|name| std::env::var_os(name).is_some()) {
         return Err("ci_denied");
     }
@@ -182,7 +188,7 @@ fn authorize(case: Case) -> Result<(), &'static str> {
         return Err("unsupported_platform");
     }
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    check_selection(case, &args)?;
+    check_exact(selector, &args)?;
     if std::env::var_os(LAUNCHER).as_deref() != Some(OsStr::new("interactive-v1")) {
         return Err("interactive_launcher_required");
     }
@@ -201,18 +207,108 @@ fn authorize(case: Case) -> Result<(), &'static str> {
         .duration_since(UNIX_EPOCH)
         .map_err(|_| "invalid_clock")?
         .as_secs();
-    validate_grant(case, &raw, revision, toolchain, std::process::id(), now)
+    Ok((raw, revision, toolchain, now))
 }
 
 pub(crate) fn require(case: Case) {
-    if let Err(reason) = authorize(case) {
+    let authorization =
+        read_authorization(case.selection().2).and_then(|(raw, revision, toolchain, now)| {
+            validate_grant(case, &raw, revision, toolchain, std::process::id(), now)
+        });
+    if let Err(reason) = authorization {
         panic!("M8_GATE_DENIED {reason}");
     }
+    reject_synthetic();
+}
+
+fn reject_synthetic() {
     // Test the authorization path without arming a real connector even if a
     // negative test unexpectedly supplies a valid grant to the selected case.
     if option_env!("SOUNDPAD_M8_SYNTHETIC_ONLY").is_some() {
         panic!("M8_GATE_DENIED synthetic_connector_disabled");
     }
+}
+
+#[allow(
+    dead_code,
+    reason = "fixture grants are used only by the integration test target"
+)]
+pub(crate) fn require_fixture(selector: &str, effect: &str) -> (String, String, String) {
+    let result = read_authorization(selector).and_then(|(raw, revision, toolchain, now)| {
+        validate_fixture(
+            &raw,
+            selector,
+            effect,
+            revision,
+            toolchain,
+            std::process::id(),
+            now,
+        )
+    });
+    let selection = result.unwrap_or_else(|reason| panic!("M8_GATE_DENIED {reason}"));
+    reject_synthetic();
+    selection
+}
+
+fn validate_fixture(
+    raw: &[u8],
+    selector: &str,
+    effect: &str,
+    revision: &str,
+    toolchain: &str,
+    pid: u32,
+    now: u64,
+) -> Result<(String, String, String), &'static str> {
+    let line = std::str::from_utf8(raw)
+        .map_err(|_| "malformed_grant")?
+        .strip_suffix('\n')
+        .ok_or("malformed_grant")?;
+    if !line.bytes().all(|byte| byte.is_ascii_graphic()) {
+        return Err("malformed_grant");
+    }
+    let mut fields = line.split('|');
+    if fields.next() != Some("M8FIX1") {
+        return Err("fixture_grant_required");
+    }
+    let case = fields.next().ok_or("malformed_grant")?;
+    let subcase = fields.next().ok_or("malformed_grant")?;
+    for expected in [
+        selector,
+        effect,
+        "steam-paid",
+        "629520",
+        "25351065",
+        STEAM_PRODUCT,
+        STEAM_RC,
+        "false",
+        STEAM_IMAGE,
+    ] {
+        if fields.next() != Some(expected) {
+            return Err("grant_does_not_match_selection_or_profile");
+        }
+    }
+    let fixture_id = fields.next().ok_or("malformed_grant")?;
+    if fixture_id.len() != 16
+        || !fixture_id
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    {
+        return Err("fixture_identity_invalid");
+    }
+    if fields.next() != Some(revision)
+        || fields.next() != Some(toolchain)
+        || fields.next().and_then(|value| value.parse().ok()) != Some(pid)
+    {
+        return Err("grant_child_mismatch");
+    }
+    let expires: u64 = fields
+        .next()
+        .and_then(|value| value.parse().ok())
+        .ok_or("malformed_grant")?;
+    if fields.next().is_some() || !(now..=now.saturating_add(60)).contains(&expires) {
+        return Err("invalid_grant_lifetime");
+    }
+    Ok((case.into(), subcase.into(), fixture_id.into()))
 }
 
 #[cfg(test)]

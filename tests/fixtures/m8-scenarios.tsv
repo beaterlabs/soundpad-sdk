@@ -1,0 +1,112 @@
+case	subcase	effect	setup	matrix_observation
+I-01	index	mutation	fixture	P10/P12 play distinct global index 2
+I-02	speakers	mutation	fixture	P11/P12 check speakers-only and microphone-only routing
+I-02	microphone	mutation	fixture	P11/P12 check speakers-only and microphone-only routing
+I-02	both	mutation	fixture	P11/P12 check speakers-only and microphone-only routing
+I-03	previous	mutation	requires-verified-fixture-playback-history	P11/P12 start middle sound and observe prior clip and routing
+I-04	next	mutation	requires-verified-fixture-playback-history	P11/P12 start middle sound and observe following clip and routing
+I-05	stop	mutation	fixture	P11 stop an active clip, verify stopped state
+I-06	pause	mutation	fixture	P11 verify active → paused → active
+I-06	resume	mutation	fixture	P11 verify active → paused → active
+I-07	forward	mutation	fixture	P11 apply -100 ms and +100 ms on a paused clip
+I-07	backward	mutation	fixture	P11 apply -100 ms and +100 ms on a paused clip
+I-08	zero	mutation	fixture	P11 verify position at zero and a positive offset, record negative behavior
+I-08	offset	mutation	fixture	P11 verify position at zero and a positive offset, record negative behavior
+I-09	bounded-default	mutation	requires-bounded-local-capture	P11 start with a synthetic signal and observe position
+I-10	bounded-stop	mutation	requires-bounded-local-capture	P11 stop active recording and verify stopped state
+I-11	unicode	mutation	fixture	P03/P05 search a Unicode term and check highlights
+I-11	comma	mutation	fixture	P03/P05 search a Unicode term and check highlights
+I-11	parentheses	mutation	fixture	P03/P05 search a Unicode term and check highlights
+I-11	spaces	mutation	fixture	P03/P05 search a Unicode term and check highlights
+I-11	backslash	mutation	fixture	P03/P05 search a Unicode term and check highlights
+I-12	reset	mutation	fixture	P11 open search, reset, and verify panel closes
+I-13	previous-hit-wrap	mutation	fixture	P11 start on first of two matches and verify wrap
+I-14	next-hit-wrap	mutation	fixture	P11 start on last match and verify wrap
+I-15	row	mutation	fixture	P10/P11 distinguish row 2 from global index 2
+I-16	up	mutation	fixture	P11 scroll -2 and +2 in a long list
+I-16	down	mutation	fixture	P11 scroll -2 and +2 in a long list
+I-17	first	mutation	fixture	P11 verify first row and record out-of-range behavior
+I-17	invalid	mutation	fixture	P11 verify first row and record out-of-range behavior
+I-18	all-count	read-only	fixture	P10 compare total when viewing a smaller category
+I-19	idle	read-only	fixture	P07/P11 compare idle and paused position after seek
+I-19	paused	read-only	fixture	P07/P11 compare idle and paused position after seek
+I-20	idle	read-only	fixture	P07/P11 compare idle and known clip duration
+I-20	active	read-only	fixture	P07/P11 compare idle and known clip duration
+I-21	idle	read-only	fixture	P07/P11 compare idle and active capture
+I-21	capture	read-only	requires-bounded-local-capture	P07/P11 compare idle and active capture
+I-22	idle	read-only	fixture	P07/P11 compare silence, synthetic signal, and idle capture
+I-22	silence	read-only	requires-bounded-local-capture	P07/P11 compare silence, synthetic signal, and idle capture
+I-22	signal	read-only	requires-bounded-local-capture	P07/P11 compare silence, synthetic signal, and idle capture
+I-23	empty	read-only	fixture	P04/P10 compare empty, singleton, and large lists
+I-23	singleton	read-only	fixture	P04/P10 compare empty, singleton, and large lists
+I-23	normal	read-only	fixture	P04/P10 compare empty, singleton, and large lists
+I-23	large	read-only	fixture	P04/P10 compare empty, singleton, and large lists
+I-24	from-two	read-only	fixture	P10 start at 2 and verify first and last returned entries
+I-25	two-through-three	read-only	fixture	P10 test 2 through 3 and singleton 2 through 2
+I-25	singleton	read-only	fixture	P10 test 2 through 3 and singleton 2 through 2
+I-26	fixture-title	read-only	fixture	P07 reproduce changed title and log free-text/status distinction
+I-27	idle	read-only	fixture	P07 capture empty and activity-dependent status text
+I-27	active	read-only	fixture	P07 capture empty and activity-dependent status text
+I-28	stopped	read-only	fixture	P07/P11 capture stopped, playing, paused and seeking when observable
+I-28	playing	read-only	fixture	P07/P11 capture stopped, playing, paused and seeking when observable
+I-28	paused	read-only	fixture	P07/P11 capture stopped, playing, paused and seeking when observable
+I-28	seeking	read-only	fixture	P07/P11 capture stopped, playing, paused and seeking when observable
+I-29	product-version	read-only	identity	P12 compare with About and distribution metadata
+I-30	remote-control-version	read-only	identity	P12 distinguish reported RC version from product version
+I-31	unicode-path	mutation	fixture	P03/P12 add a spaced Unicode path, check last entry and documented trial denial
+I-32	insert	mutation	fixture	P10/P12 insert before a known list item and compare order
+I-33	list-only	mutation	fixture	P11/P12 verify trial denial, list-only removal and confirmation timing and outcome with disposable files
+I-33	disk-confirmation	mutation	requires-independently-verified-deletion-targets	P11/P12 verify trial denial, list-only removal and confirmation timing and outcome with disposable files
+I-34	undo	mutation	requires-verified-fixture-history	P11 add a dummy entry then verify undo removes it
+I-35	redo	mutation	requires-verified-fixture-history	P11 redo an undone add and verify list contents
+I-36	saved	mutation	requires-verified-active-save-target	P11 exercise saved and never-saved lists in scratch storage
+I-36	unsaved	mutation	requires-verified-active-save-target	P11 exercise saved and never-saved lists in scratch storage
+I-37	zero	read-only	fixture	P11 compare after setting 0, 37 and 100
+I-37	mid	read-only	fixture	P11 compare after setting 0, 37 and 100
+I-37	maximum	read-only	fixture	P11 compare after setting 0, 37 and 100
+I-38	explicit	read-only	fixture	P07/P11 check both explicit mute and zero-volume case
+I-38	zero	read-only	fixture	P07/P11 check both explicit mute and zero-volume case
+I-39	zero	mutation	fixture	P11 set both valid endpoints and compare observed volume
+I-39	mid	mutation	fixture	P11 set both valid endpoints and compare observed volume
+I-39	maximum	mutation	fixture	P11 set both valid endpoints and compare observed volume
+I-40	mute	mutation	fixture	P11 toggle twice at nonzero volume and verify states
+I-40	unmute	mutation	fixture	P11 toggle twice at nonzero volume and verify states
+I-41	responsive	read-only	identity	P02 check responsive instance and then pipe absence
+I-41	absent	read-only	requires-stopped-app	P02 check responsive instance and then pipe absence
+I-42	selected	mutation	fixture	P11/P12 select a distinct clip and verify playback
+I-43	current	mutation	requires-verified-fixture-playback-history	P11/P12 play A and verify replay uses A
+I-44	previously-played	mutation	requires-verified-fixture-playback-history	P11/P12 play A then B and verify return to A
+I-45	root	mutation	fixture	P05/P10 test sentinel -1 and an existing parent
+I-45	child	mutation	fixture	P05/P10 test sentinel -1 and an existing parent
+I-46	category-position	mutation	fixture	P10/P12 insert a file in a populated category and verify order
+I-47	bounded-speakers	mutation	requires-bounded-local-capture	P11 capture synthetic speaker audio and check conflicting capture
+I-48	bounded-microphone	mutation	requires-bounded-local-capture	P11 capture a test input and check conflicting capture
+I-49	explicit	mutation	fixture	P10/P11 select a nested category and verify focus
+I-50	previous-category	mutation	fixture	P10/P11 move from middle category to its predecessor
+I-51	next-category	mutation	fixture	P10/P11 move from middle category to its successor
+I-52	remove-category	mutation	fixture	P10/P11 remove a scratch category and inspect contained sounds
+I-53	metadata	read-only	fixture	P04/P10 test all four flag combinations with nested categories
+I-53	sounds	read-only	fixture	P04/P10 test all four flag combinations with nested categories
+I-53	icons	read-only	fixture	P04/P10 test all four flag combinations with nested categories
+I-53	both	read-only	fixture	P04/P10 test all four flag combinations with nested categories
+I-53	large-icons	read-only	fixture	P04/P10 test all four flag combinations with nested categories
+I-54	metadata	read-only	fixture	P10 test nested category and both optional fields
+I-54	sounds	read-only	fixture	P10 test nested category and both optional fields
+I-54	icons	read-only	fixture	P10 test nested category and both optional fields
+I-54	both	read-only	fixture	P10 test nested category and both optional fields
+I-55	explicit-speakers	mutation	fixture	P10/P12 play position 2 by explicit category and sentinel -1; observe speakers distinctly
+I-55	explicit-microphone	mutation	fixture	P10/P12 play position 2 by explicit category and sentinel -1; observe microphone distinctly
+I-55	explicit-both	mutation	fixture	P10/P12 play position 2 by explicit category and sentinel -1; observe both distinctly
+I-55	current-speakers	mutation	fixture	P10/P12 play position 2 by explicit category and sentinel -1; observe speakers distinctly
+I-55	current-microphone	mutation	fixture	P10/P12 play position 2 by explicit category and sentinel -1; observe microphone distinctly
+I-55	current-both	mutation	fixture	P10/P12 play position 2 by explicit category and sentinel -1; observe both distinctly
+I-56	speakers	mutation	fixture	P11/P12 verify a valid clip and the requested line
+I-56	microphone	mutation	fixture	P11/P12 verify a valid clip and the requested line
+I-56	both	mutation	fixture	P11/P12 verify a valid clip and the requested line
+I-57	explicit-speakers	mutation	fixture	P10/P12 test explicit and current category with disjoint clips; observe speakers distinctly
+I-57	explicit-microphone	mutation	fixture	P10/P12 test explicit and current category with disjoint clips; observe microphone distinctly
+I-57	explicit-both	mutation	fixture	P10/P12 test explicit and current category with disjoint clips; observe both distinctly
+I-57	current-speakers	mutation	fixture	P10/P12 test explicit and current category with disjoint clips; observe speakers distinctly
+I-57	current-microphone	mutation	fixture	P10/P12 test explicit and current category with disjoint clips; observe microphone distinctly
+I-57	current-both	mutation	fixture	P10/P12 test explicit and current category with disjoint clips; observe both distinctly
+I-58	trial-status	read-only	identity	P12 compare with authorized paid and standard trial instances

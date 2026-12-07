@@ -1,5 +1,7 @@
-"""Interactive launcher for the explicitly selected M8 read-only cases."""
+"""Interactive launcher for one explicitly selected M8 case."""
 import argparse
+from contextlib import contextmanager
+import csv
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
@@ -11,6 +13,8 @@ import subprocess
 import sys
 import threading
 import time
+
+import m8_fixtures
 
 ROOT = Path(__file__).resolve().parents[1]
 DEADLINE = 60.0
@@ -35,6 +39,15 @@ CASE_SELECTORS = {
 PRODUCT = "4.0.35"
 RC = "1.1.2"
 STEAM_IMAGE = "7c3249269bd6f33f6826a002b41b93c9f0fdb69b1c32b3d0f47aa039feadab4b"
+
+
+def scenario_catalog():
+    with (ROOT / "tests/fixtures/m8-scenarios.tsv").open(newline="", encoding="utf-8") as stream:
+        rows = list(csv.DictReader(stream, delimiter="\t"))
+    by_case = {(row["case"], row["subcase"]): row for row in rows}
+    if len(by_case) != len(rows):
+        raise ValueError("duplicate fixture selection")
+    return by_case
 
 
 class Denied(Exception):
@@ -152,6 +165,12 @@ def grant_bytes(case, subcase, selector, revision, toolchain, child_pid, expires
     return ("|".join(fields) + "\n").encode("ascii")
 
 
+def fixture_grant(case, subcase, selector, effect, identity, revision, toolchain, child_pid, expires):
+    fields = ("M8FIX1", case, subcase, selector, effect, "steam-paid", "629520", "25351065",
+              PRODUCT, RC, "false", STEAM_IMAGE, identity, revision, toolchain, str(child_pid), str(expires))
+    return ("|".join(fields) + "\n").encode("ascii")
+
+
 def bounded_output(command, reason):
     result = supervise(command, timeout=8)
     require(result.exit_code == 0 and result.reaped and not result.timed_out
@@ -161,6 +180,16 @@ def bounded_output(command, reason):
 
 def git(*args):
     return bounded_output(["git", "--no-optional-locks", *args], "git_metadata_unavailable")
+
+
+def compiler(toolchain):
+    path = Path(bounded_output(["rustup", "which", "--toolchain", toolchain, "rustc"], "compiler_unavailable"))
+    info = bounded_output([str(path), "-vV"], "compiler_unavailable")
+    require(re.search(rf"(?m)^release: {re.escape(toolchain)}$", info)
+            and re.search(r"(?m)^host: x86_64-pc-windows-msvc$", info), "compiler_identity_mismatch")
+    revision = re.findall(r"(?m)^commit-hash: ([a-f0-9]{40})$", info)
+    require(len(revision) == 1, "compiler_commit_unavailable")
+    return {"version": toolchain, "rustc_commit": revision[0], "rustc_sha256": digest(path)}
 
 
 def metadata():
@@ -210,9 +239,9 @@ def verify_profile():
     return snapshot
 
 
-def store_result(directory, record):
+def store_result(path, record):
     # Exclusive creation prevents overwriting earlier attempts.
-    with (directory / "result.json").open("x", encoding="utf-8") as stream:
+    with path.open("x", encoding="utf-8") as stream:
         json.dump(record, stream, indent=2)
         stream.write("\n")
 
@@ -244,8 +273,22 @@ def inspect(result, selection, selector):
         "runtime", "connect", "shutdown", "query", "observation_mismatch", "ping", "ping_mismatch",
         "product_version", "product_mismatch", "rc_version", "rc_mismatch", "trial_status", "trial_mismatch",
     }
+    known_markers.update({"fixture_case_unavailable", "fixture_path_invalid", "fixture_grant_required",
+                          "fixture_identity_invalid", "fixture_precondition"})
     if markers and markers[0] in known_markers:
         record["child_failure_stage"] = markers[0]
+    certainty = re.findall(r"(?m)\bM8_DELIVERY (not-sent|possibly-executed)\r?$", output)
+    if len(certainty) == 1:
+        record["delivery"] = certainty[0]
+    elif selector == "live_fixture_mutation":
+        record["delivery"] = "possibly-executed" if result.grant_delivered else "unconfirmed"
+    if selector in ("live_fixture_query", "live_fixture_mutation") and complete and selected:
+        measurements = re.findall(
+            r"(?m)^M8_MEASURE (position_ms|duration_ms|capture_ms|capture_peak|sound_count|title_length|status_length|category_count) (-?\d{1,20})\r?$",
+            output,
+        )
+        if measurements and len(dict(measurements)) == len(measurements):
+            record["measurements"] = {name: int(value) for name, value in measurements}
     if not complete or not result.grant_delivered or result.exit_code != 0:
         if result.timed_out:
             record["reason"] = "child_deadline"
@@ -260,7 +303,12 @@ def inspect(result, selection, selector):
         require(selected and len(re.findall(r"(?m)^test result: ok\. 1 passed; 0 failed; 0 ignored;", output)) == 1,
                 "libtest_selection_or_result_missing")
         require(connects == expected_connects and settlement, "settlement_or_dispatch_missing")
-        if case in ("I-29", "I-30", "I-41", "I-58"):
+        if selector in ("live_fixture_query", "live_fixture_mutation"):
+            require(re.findall(r"\bM8_FIXTURE_RESULT ([^\r\n]+)", output) == [f"{case} {subcase}"],
+                    "fixture_result_mismatch")
+            record["observation"] = "sdk-case-passed"
+            record["delivery"] = "reply-observed"
+        elif case in ("I-29", "I-30", "I-41", "I-58"):
             value = {"I-29": PRODUCT, "I-30": RC, "I-41": "acknowledged", "I-58": "false"}[case]
             require(re.findall(r"\bM8_RESULT ([^\r\n]+)", output) == [value], "typed_result_mismatch")
             record["observation"] = value
@@ -301,12 +349,46 @@ def inspect(result, selection, selector):
     return record
 
 
+@contextmanager
+def campaign(parent):
+    failure = parent / "first-failure.json"
+    active = parent / ".active-invocation"
+    attempted = active / "child-attempted"
+    require(not failure.exists(), "prior_failure_requires_disposition")
+    try:
+        active.mkdir()
+    except FileExistsError as error:
+        raise Denied("campaign_invocation_active") from error
+    try:
+        require(not failure.exists(), "prior_failure_requires_disposition")
+        yield failure, attempted
+    except BaseException:
+        if not attempted.exists():
+            active.rmdir()
+        raise
+    else:
+        attempted.unlink(missing_ok=True)
+        active.rmdir()
+
+
 def launch(args):
     require(not any(name in os.environ for name in CI_NAMES), "ci_denied")
     require(sys.stdin.isatty(), "interactive_terminal_required")
     require(sys.platform == "win32" and sys.getwindowsversion().build >= 22000, "windows_11_required")
     selection = args.case, args.subcase
     selector = CASE_SELECTORS.get(selection)
+    scenario = None
+    fixture_identity = None
+    if selector is None:
+        scenario = scenario_catalog().get(selection)
+        require(scenario is not None and scenario["setup"] == "fixture", "case_or_subcase_not_enabled")
+        require(args.fixture_root is not None, "disposable_fixture_required")
+        require(scenario["effect"] in ("read-only", "mutation"), "unknown_fixture_effect")
+        require(scenario["effect"] != "mutation" or args.mutation, "separate_mutation_opt_in_required")
+        args.fixture_root = args.fixture_root.resolve(strict=True)
+        require(not args.fixture_root.is_relative_to(ROOT), "fixture_must_be_outside_checkout")
+        fixture_identity = m8_fixtures.verify(args.fixture_root)
+        selector = "live_fixture_mutation" if scenario["effect"] == "mutation" else "live_fixture_query"
     require(selector is not None, "case_or_subcase_not_enabled")
     require(args.profile == "steam-paid", "profile_not_enabled")
     revision = git("rev-parse", "HEAD")
@@ -316,43 +398,101 @@ def launch(args):
     require(binary.suffix.lower() == ".exe" and not binary.is_relative_to(ROOT) and digest(binary) == args.sha256,
             "scratch_test_executable_digest_mismatch")
     destination = args.evidence_directory.resolve()
-    require(not destination.is_relative_to(ROOT) and not destination.exists(), "new_evidence_directory_outside_checkout_required")
-    print(f"One read-only case {args.case}/{args.subcase} on {args.profile} build 25351065 using Rust {args.toolchain}.")
+    require(destination.parent.is_dir() and not destination.is_relative_to(ROOT) and not destination.exists(),
+            "new_evidence_directory_outside_checkout_required")
+    with campaign(destination.parent) as (failure, attempted):
+        return execute(args, selection, selector, scenario, fixture_identity, revision, binary, destination, failure, attempted)
+
+
+def execute(args, selection, selector, scenario, fixture_identity, revision, binary, destination, failure, attempted):
+    effect = scenario["effect"] if scenario else "read-only"
+    print(f"One {effect} case {args.case}/{args.subcase} on {args.profile} build 25351065 using Rust {args.toolchain}.")
     print(f"Expected product {PRODUCT}, RC {RC}, revision {revision}.")
     print("Confirm the manually launched paid Steam instance is the only one serving the endpoint and the RC prerequisite is supported by the approved build evidence.")
     phrase = f"{args.case}/{args.subcase} {args.profile} 25351065"
+    if scenario:
+        print(f"Load only the disposable library for fixture {fixture_identity[0]}. Close voice apps and use only generated audio.")
+        print(scenario["matrix_observation"])
+        if args.case in ("I-55", "I-57") and args.subcase.startswith("current-"):
+            print("Verify the intended fixture category is selected in the UI and contains the expected clips.")
+        if effect == "mutation":
+            print("Record the fixture's original list, category, selection, routing, mute and volume. Keep local Stop available.")
+            print("Set a low audible level before playback. Verify the selected or playing clip is generated audio.")
+            phrase = f"mutate {phrase} {fixture_identity[0]}"
     require(input(f"Type {phrase} to authorize this single invocation\n> ") == phrase, "operator_declined")
     destination.mkdir()
     record = {"case": args.case, "subcase": args.subcase, "profile": "steam-paid", "steam_app": 629520,
               "steam_build": 25351065, "product": PRODUCT, "rc_prerequisite": RC,
-              "soundpad_sha256": STEAM_IMAGE, "process_ref": "operator-confirmed-ui",
-              "fixture": "no-library", "revision": revision, "tree": git("rev-parse", "HEAD^{tree}"),
+              "soundpad_sha256": STEAM_IMAGE, "process_ref": "unverified",
+              "fixture": fixture_identity[0] if fixture_identity else "no-library", "effect": effect,
+              "revision": revision, "tree": git("rev-parse", "HEAD^{tree}"),
               "toolchain": args.toolchain, "test_sha256": args.sha256, "selector": selector, "flags": list(FLAGS),
               "started_utc": datetime.now(timezone.utc).isoformat(), "settlement": "unconfirmed"}
+    if fixture_identity:
+        record["fixture_manifest_sha256"] = fixture_identity[1]
+    child_attempted = False
     with (destination / "started.json").open("x", encoding="utf-8") as stream:
         json.dump(record, stream, indent=2)
         stream.write("\n")
     try:
+        record["compiler"] = compiler(args.toolchain)
+        record["lockfile_sha256"] = digest(ROOT / "Cargo.lock")
         process = verify_profile()
+        identity = f"{process['started']}|{process['pid']}|{STEAM_IMAGE}"
+        record["process_ref"] = hashlib.sha256(identity.encode("ascii")).hexdigest()[:16]
         require(git("rev-parse", "HEAD") == revision and not git("status", "--porcelain=v1", "--untracked-files=all"),
                 "revision_changed")
         require(digest(binary) == args.sha256, "test_executable_changed")
         env = dict(os.environ, SOUNDPAD_M8_LAUNCHER="interactive-v1")
         if verify_profile() != process:
             raise Denied("authorized_process_changed")
-        grant = lambda pid: grant_bytes(*selection, selector, revision, args.toolchain, pid, int(time.time()) + 30)
+        if scenario:
+            require(m8_fixtures.verify(args.fixture_root) == fixture_identity, "fixture_changed_before_connect")
+            env["SOUNDPAD_M8_FIXTURE_ROOT"] = str(args.fixture_root)
+            grant = lambda pid: fixture_grant(*selection, selector, effect, fixture_identity[0], revision,
+                                              args.toolchain, pid, int(time.time()) + 30)
+        else:
+            grant = lambda pid: grant_bytes(*selection, selector, revision, args.toolchain, pid, int(time.time()) + 30)
+        attempted.touch(exist_ok=False)
+        child_attempted = True
         result = supervise([str(binary), selector, *FLAGS], grant=grant, env=env)
         record.update(inspect(result, selection, selector))
+        if effect == "mutation":
+            record["generated_media_unchanged_before_restore"] = False
+            require(m8_fixtures.verify(args.fixture_root) == fixture_identity,
+                    "fixture_media_changed_before_restore")
+            record["generated_media_unchanged_before_restore"] = True
         if record["outcome"] == "passed":
             require(verify_profile() == process, "authorized_process_changed_after")
-    except Denied as error:
-        record.update(outcome="failed", reason=str(error))
-    except (OSError, ValueError, KeyError, subprocess.SubprocessError):
-        record.update(outcome="failed", reason="launcher_io_or_metadata_error")
-    except KeyboardInterrupt:
-        record.update(outcome="failed", reason="operator_interrupted")
+            if scenario:
+                observed = f"observed {args.case}/{args.subcase}"
+                require(input(f"Compare the named setup and effect in Soundpad. Type {observed} to attest\n> ") == observed,
+                        "effect_unverified")
+                if effect == "mutation":
+                    restored = f"restored {fixture_identity[0]}"
+                    require(input(f"Restore the listed UI and audio baseline. Type {restored} to attest\n> ") == restored,
+                            "restoration_unverified")
+                    require(m8_fixtures.verify(args.fixture_root) == fixture_identity, "fixture_restoration_mismatch")
+                    record["restoration"] = "operator-attested"
+                    record["generated_media_unchanged"] = True
+                record["effect_evidence"] = "operator-observed"
+    except (Denied, OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError, EOFError, KeyboardInterrupt) as error:
+        reason = "launcher_io_or_metadata_error"
+        if isinstance(error, Denied):
+            reason = str(error)
+        if isinstance(error, KeyboardInterrupt):
+            reason = "operator_interrupted"
+        record["outcome"] = "failed"
+        record["followup_failure" if "reason" in record else "reason"] = reason
+    if record["outcome"] == "failed" and child_attempted and effect == "mutation":
+        record.setdefault("delivery", "possibly-executed")
+        record.setdefault("restoration", "unverified")
+        print("Stop playback or capture locally now. Check the fixture and restore the original UI and audio state manually.")
+        print("Preserve this result for maintainer disposition before starting another case.")
     record["finished_utc"] = datetime.now(timezone.utc).isoformat()
-    store_result(destination, record)
+    if record["outcome"] == "failed":
+        store_result(failure, record)
+    store_result(destination / "result.json", record)
     print(f"M8 {record['outcome']}" if record["outcome"] == "passed" else f"M8 failed {record['reason']}")
     return record["outcome"] == "passed"
 
@@ -361,11 +501,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--case", required=True)
     parser.add_argument("--subcase", required=True)
-    parser.add_argument("--profile", required=True, choices=("steam-paid", "standalone-paid", "standalone-trial"))
+    parser.add_argument("--profile", required=True, choices=("steam-paid", "steam-demo", "standalone-paid", "standalone-trial"))
     parser.add_argument("--toolchain", required=True, choices=TOOLCHAINS)
     parser.add_argument("--exe", required=True, type=Path)
     parser.add_argument("--sha256", required=True)
     parser.add_argument("--evidence-directory", required=True, type=Path)
+    parser.add_argument("--fixture-root", type=Path)
+    parser.add_argument("--mutation", action="store_true")
     try:
         return 0 if launch(parser.parse_args()) else 1
     except Denied as error:

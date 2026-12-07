@@ -1,0 +1,697 @@
+//! Typed case dispatcher and disposable-library checks.
+
+#![allow(dead_code, reason = "the live adapter is selected only on Windows")]
+
+use soundpad_sdk::{
+    CategoryFields, CategoryIndex, CategoryParent, CategoryPosition, CategorySelector,
+    CategoryView, Client, Error, MillisecondOffset, OutputLines, PlayStatus, RemovalMode,
+    SeekPosition, SoundIndex, SoundList, SoundRange, SoundRow, Volume,
+};
+use std::path::PathBuf;
+use std::time::Duration;
+
+const SCENARIOS: &str = include_str!("../fixtures/m8-scenarios.tsv");
+const ANCHOR: &str = "01-anchor.wav";
+const INSERT: &str = "04-insert café 日本語 😀.wav";
+
+#[derive(Clone, Copy)]
+struct Scenario<'a> {
+    number: u8,
+    subcase: &'a str,
+    mutation: bool,
+}
+
+fn select(case: &str, subcase: &str, effect: &str) -> Option<Scenario<'static>> {
+    for row in SCENARIOS.lines().skip(1) {
+        let mut fields = row.split('\t');
+        let id = fields.next()?;
+        let variant = fields.next()?;
+        let mode = fields.next()?;
+        let setup = fields.next()?;
+        if (id, variant, mode, setup) == (case, subcase, effect, "fixture") {
+            return Some(Scenario {
+                number: id.strip_prefix("I-")?.parse().ok()?,
+                subcase: variant,
+                mutation: mode == "mutation",
+            });
+        }
+    }
+    None
+}
+
+#[derive(Debug)]
+enum Failed {
+    Sdk(Error),
+    Precondition,
+    Observation,
+}
+
+impl From<Error> for Failed {
+    fn from(error: Error) -> Self {
+        Self::Sdk(error)
+    }
+}
+
+type Result<T> = std::result::Result<T, Failed>;
+
+fn require(value: bool) -> Result<()> {
+    if value {
+        Ok(())
+    } else {
+        Err(Failed::Observation)
+    }
+}
+
+struct Fixture {
+    root: PathBuf,
+    resolved: PathBuf,
+    category_prefix: String,
+}
+
+impl Fixture {
+    fn open(id: &str) -> Result<Self> {
+        let root = std::env::var_os("SOUNDPAD_M8_FIXTURE_ROOT")
+            .map(PathBuf::from)
+            .ok_or(Failed::Precondition)?;
+        let expected = format!("m8-fixture-{id}");
+        if !root.is_absolute() || root.file_name().and_then(|name| name.to_str()) != Some(&expected)
+        {
+            return Err(Failed::Precondition);
+        }
+        let resolved = root.canonicalize().map_err(|_| Failed::Precondition)?;
+        if resolved.file_name().and_then(|name| name.to_str()) != Some(&expected) {
+            return Err(Failed::Precondition);
+        }
+        let fixture = Self {
+            root,
+            resolved,
+            category_prefix: format!("M8-fixture-{id}-"),
+        };
+        fixture.local_file(ANCHOR)?;
+        Ok(fixture)
+    }
+
+    fn local_file(&self, name: &str) -> Result<PathBuf> {
+        let file = self.root.join(name);
+        if file.canonicalize().map_err(|_| Failed::Precondition)? != self.resolved.join(name)
+            || !file.is_file()
+        {
+            return Err(Failed::Precondition);
+        }
+        Ok(file)
+    }
+
+    fn names(&self, list: &SoundList) -> Result<Vec<String>> {
+        list.sounds().iter().map(|sound| self.name(sound)).collect()
+    }
+
+    fn owns_category(&self, view: CategoryView<'_>) -> bool {
+        view.name()
+            .is_some_and(|name| name.starts_with(&self.category_prefix))
+    }
+
+    fn name(&self, sound: &soundpad_sdk::Sound) -> Result<String> {
+        let path = decode_url(sound.url_text().ok_or(Failed::Precondition)?);
+        let actual = path.canonicalize().map_err(|_| Failed::Precondition)?;
+        if actual.parent() != Some(self.resolved.as_path()) {
+            return Err(Failed::Precondition);
+        }
+        let name = actual
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or(Failed::Precondition)?;
+        if !media_name(name) {
+            return Err(Failed::Precondition);
+        }
+        Ok(name.to_owned())
+    }
+}
+
+fn media_name(name: &str) -> bool {
+    matches!(name, ANCHOR | "02-middle.wav" | "03-final.wav" | INSERT)
+        || name
+            .strip_prefix("large-")
+            .and_then(|s| s.strip_suffix(".wav"))
+            .is_some_and(|s| {
+                s.len() == 4
+                    && s.bytes().all(|b| b.is_ascii_digit())
+                    && s.parse::<u16>().is_ok_and(|n| (1..=1200).contains(&n))
+            })
+}
+
+fn decode_url(value: &str) -> PathBuf {
+    let Some(url) = value.strip_prefix("file:///") else {
+        return PathBuf::from(value);
+    };
+    let mut bytes = Vec::with_capacity(url.len());
+    let mut remaining = url.as_bytes();
+    while let Some((&first, rest)) = remaining.split_first() {
+        if first == b'%'
+            && rest.len() >= 2
+            && let Ok(hex) = std::str::from_utf8(&rest[..2])
+            && let Ok(byte) = u8::from_str_radix(hex, 16)
+        {
+            bytes.push(byte);
+            remaining = &rest[2..];
+        } else {
+            bytes.push(first);
+            remaining = rest;
+        }
+    }
+    PathBuf::from(String::from_utf8(bytes).unwrap_or_default())
+}
+
+fn fields(subcase: &str) -> CategoryFields {
+    CategoryFields::new(
+        matches!(subcase, "sounds" | "both"),
+        matches!(subcase, "icons" | "both" | "large-icons"),
+    )
+}
+
+fn lines(subcase: &str) -> OutputLines {
+    match subcase.rsplit('-').next().unwrap_or(subcase) {
+        "microphone" => OutputLines::MICROPHONE,
+        "both" => OutputLines::BOTH,
+        _ => OutputLines::SPEAKERS,
+    }
+}
+
+fn categories_count<'a>(views: impl Iterator<Item = CategoryView<'a>>) -> usize {
+    views
+        .map(|view| 1 + categories_count(view.subcategories()))
+        .sum()
+}
+
+fn check_category(
+    view: CategoryView<'_>,
+    requested: CategoryFields,
+    fixture: &Fixture,
+) -> Result<()> {
+    require(view.sounds().was_requested() == requested.with_sounds())?;
+    require(view.icon_text().was_requested() == requested.with_icons())?;
+    if fixture.owns_category(view) && requested.with_sounds() {
+        require(
+            view.sounds()
+                .present()
+                .is_some_and(|sounds| !sounds.is_empty()),
+        )?;
+    }
+    if fixture.owns_category(view) && requested.with_icons() {
+        require(
+            view.icon_text()
+                .present()
+                .is_some_and(|icon| !icon.is_empty()),
+        )?;
+    }
+    for child in view.subcategories() {
+        check_category(child, requested, fixture)?;
+    }
+    Ok(())
+}
+
+trait FixtureVolume {
+    async fn read_play_status(&self) -> Result<PlayStatus>;
+    async fn write_volume(&self, value: Volume) -> Result<()>;
+    async fn read_volume(&self) -> Result<Volume>;
+}
+
+impl FixtureVolume for Client {
+    async fn read_play_status(&self) -> Result<PlayStatus> {
+        Ok(self.play_status().await?)
+    }
+
+    async fn write_volume(&self, value: Volume) -> Result<()> {
+        Ok(self.set_volume(value).await?)
+    }
+
+    async fn read_volume(&self) -> Result<Volume> {
+        Ok(self.volume().await?)
+    }
+}
+
+async fn set_fixture_volume(client: &impl FixtureVolume, target: u8) -> Result<()> {
+    if client.read_play_status().await? != PlayStatus::Stopped {
+        return Err(Failed::Precondition);
+    }
+    let volume = Volume::try_new(target)?;
+    client.write_volume(volume).await?;
+    require(client.read_volume().await? == volume)
+}
+
+async fn media_count(c: &Client, f: &Fixture) -> Result<usize> {
+    Ok(f.names(&c.sound_list().await?)?.len())
+}
+
+async fn burst_record(c: &Client, number: u8) -> Result<()> {
+    match number {
+        47 => c.start_recording_speakers().await?,
+        48 => c.start_recording_microphone().await?,
+        _ => c.start_recording().await?,
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let position = c.recording_position().await;
+    // Stop once even if the observation fails, since capture has started.
+    c.stop_recording().await?;
+    require(position?.as_duration() > Duration::ZERO)
+}
+
+async fn run(c: &Client, s: Scenario<'_>, f: &Fixture) -> Result<()> {
+    let names = f.names(&c.sound_list().await?)?;
+    if s.mutation && !names.iter().any(|name| name == ANCHOR) {
+        return Err(Failed::Precondition);
+    }
+    let n = names.len();
+    let index = SoundIndex::try_new(2)?;
+    let category = CategoryIndex::try_new(1)?;
+    let position = CategoryPosition::try_new(2)?;
+    let selected = if s.subcase.starts_with("current-") {
+        CategorySelector::Current
+    } else {
+        CategorySelector::Index(category)
+    };
+    let v = s.subcase;
+    if matches!(s.number, 46 | 49 | 52 | 54 | 55 | 57) || (s.number == 45 && v == "child") {
+        let target = c.category(category, CategoryFields::METADATA_ONLY).await?;
+        if !f.owns_category(target.as_view()) {
+            return Err(Failed::Precondition);
+        }
+    }
+    // The match is deliberately on matrix form IDs. Each arm uses the
+    // corresponding public wrapper rather than a raw protocol escape hatch.
+    match s.number {
+        1 => c.play_sound(index).await?,
+        2 => c.play_sound_on(index, lines(v)).await?,
+        3 => c.play_previous_sound().await?,
+        4 => c.play_next_sound().await?,
+        5 => {
+            c.stop_sound().await?;
+            require(c.play_status().await? == PlayStatus::Stopped)?;
+        }
+        6 => {
+            c.toggle_pause().await?;
+            require(
+                c.play_status().await?
+                    == if v == "pause" {
+                        PlayStatus::Paused
+                    } else {
+                        PlayStatus::Playing
+                    },
+            )?;
+        }
+        7 => {
+            let before = c.playback_position().await?.as_duration();
+            c.jump_by(MillisecondOffset::from_millis(if v == "forward" {
+                100
+            } else {
+                -100
+            }))
+            .await?;
+            let after = c.playback_position().await?.as_duration();
+            require(if v == "forward" {
+                after > before
+            } else {
+                after < before
+            })?;
+        }
+        8 => {
+            let ms = if v == "zero" { 0 } else { 500 };
+            c.seek_to(SeekPosition::try_from_millis(ms)?).await?;
+            require(
+                c.playback_position()
+                    .await?
+                    .as_duration()
+                    .as_millis()
+                    .abs_diff(ms as u128)
+                    <= 100,
+            )?;
+        }
+        9 | 47 | 48 => burst_record(c, s.number).await?,
+        10 => c.stop_recording().await?,
+        11 => {
+            c.search(match v {
+                "comma" => "middle,final",
+                "parentheses" => "(middle)",
+                "spaces" => " middle ",
+                "backslash" => r"middle\final",
+                _ => "café 日本語",
+            })
+            .await?
+        }
+        12 => c.reset_search().await?,
+        13 => c.select_previous_hit().await?,
+        14 => c.select_next_hit().await?,
+        15 => c.select_row(SoundRow::try_new(2)?).await?,
+        16 => c.scroll_by(if v == "up" { -2 } else { 2 }).await?,
+        17 => {
+            if v == "invalid" {
+                match c.scroll_to(SoundRow::try_new(i32::MAX)?).await {
+                    Err(error) if error.application_code().is_some() => (),
+                    Err(error) => return Err(error.into()),
+                    Ok(()) => return Err(Failed::Observation),
+                }
+            } else {
+                c.scroll_to(SoundRow::try_new(0)?).await?;
+            }
+        }
+        18 => require(c.sound_file_count().await? == n as u64)?,
+        19 => {
+            let millis = c.playback_position().await?.as_duration().as_millis();
+            if v == "paused" {
+                require(millis.abs_diff(500) <= 100)?;
+            }
+            println!("M8_MEASURE position_ms {millis}");
+        }
+        20 => {
+            let millis = c.playback_duration().await?.as_duration().as_millis();
+            if v == "active" {
+                require(millis == 5000)?;
+            }
+            println!("M8_MEASURE duration_ms {millis}");
+        }
+        21 => {
+            let millis = c.recording_position().await?.as_duration().as_millis();
+            println!("M8_MEASURE capture_ms {millis}");
+        }
+        22 => {
+            let peak = c.recording_peak().await?.raw();
+            println!("M8_MEASURE capture_peak {peak}");
+        }
+        23 => {
+            let expected = match v {
+                "empty" => 0,
+                "singleton" => 1,
+                "large" => 1200,
+                _ => 3,
+            };
+            require(media_count(c, f).await? == expected)?;
+            println!("M8_MEASURE sound_count {expected}");
+        }
+        24 => {
+            let part = c.sound_list_from(index).await?;
+            require(n >= 2 && f.names(&part)? == names[1..])?;
+        }
+        25 => {
+            let end = if v == "singleton" { 2 } else { 3 };
+            let part = c
+                .sound_list_range(SoundRange::try_new(index, SoundIndex::try_new(end)?)?)
+                .await?;
+            require(n >= end as usize && f.names(&part)? == names[1..end as usize])?;
+        }
+        26 => {
+            let title = c.title_text().await?;
+            require(title.contains("m8-fixture"))?;
+            println!("M8_MEASURE title_length {}", title.len());
+        }
+        27 => {
+            let status = c.status_bar_text().await?;
+            println!("M8_MEASURE status_length {}", status.len());
+        }
+        28 => {
+            let expected = match v {
+                "playing" => PlayStatus::Playing,
+                "paused" => PlayStatus::Paused,
+                "seeking" => PlayStatus::Seeking,
+                _ => PlayStatus::Stopped,
+            };
+            require(c.play_status().await? == expected)?;
+        }
+        31 | 32 | 46 => {
+            if names.iter().any(|name| name == INSERT) {
+                return Err(Failed::Precondition);
+            }
+            let path = f.local_file(INSERT)?;
+            match s.number {
+                31 => c.add_sound(&path).await?,
+                32 => c.insert_sound(&path, index).await?,
+                _ => {
+                    c.insert_sound_in_category(&path, category, position)
+                        .await?
+                }
+            }
+            let after = f.names(&c.sound_list().await?)?;
+            require(
+                after.len() == n + 1
+                    && after.iter().any(|name| name == INSERT)
+                    && (s.number != 32 || after.get(1).is_some_and(|name| name == INSERT)),
+            )?;
+            if s.number == 46 {
+                let entry = c
+                    .category(category, CategoryFields::new(true, false))
+                    .await?;
+                let sounds = entry
+                    .as_view()
+                    .sounds()
+                    .present()
+                    .ok_or(Failed::Observation)?;
+                require(f.name(sounds.get(1).ok_or(Failed::Observation)?)? == INSERT)?;
+            }
+        }
+        33 => {
+            if n < 2 {
+                return Err(Failed::Precondition);
+            }
+            c.remove_selected_entries(if v == "disk-confirmation" {
+                RemovalMode::ListAndDiskWithConfirmation
+            } else {
+                RemovalMode::ListOnly
+            })
+            .await?;
+            // A modal disk confirmation requires the operator; it is not clicked here.
+            if v == "list-only" {
+                require(media_count(c, f).await? < n)?;
+            }
+        }
+        34 => {
+            c.undo().await?;
+            require(f.names(&c.sound_list().await?)? != names)?;
+        }
+        35 => {
+            c.redo().await?;
+            require(f.names(&c.sound_list().await?)? != names)?;
+        }
+        36 => {
+            if v == "saved" && f.local_file("m8-fixture.spl").is_err() {
+                return Err(Failed::Precondition);
+            }
+            c.save_sound_list().await?;
+        }
+        37 => require(c.volume().await?.get() == level(v))?,
+        38 => require(c.is_muted().await?)?,
+        39 => {
+            set_fixture_volume(c, level(v)).await?;
+        }
+        40 => {
+            let before = c.is_muted().await?;
+            if before != (v == "unmute") {
+                return Err(Failed::Precondition);
+            }
+            c.toggle_mute().await?;
+            require(c.is_muted().await? != before)?;
+        }
+        42 => c.play_selected_sound().await?,
+        43 => c.play_current_sound_again().await?,
+        44 => c.play_previously_played_sound().await?,
+        45 | 52 => {
+            let before = categories_count(
+                c.categories(CategoryFields::METADATA_ONLY)
+                    .await?
+                    .categories(),
+            );
+            if s.number == 45 {
+                c.add_category(
+                    &format!("{}new", f.category_prefix),
+                    if v == "root" {
+                        CategoryParent::Root
+                    } else {
+                        CategoryParent::Index(category)
+                    },
+                )
+                .await?;
+            } else {
+                let target = c.category(category, CategoryFields::METADATA_ONLY).await?;
+                if !f.owns_category(target.as_view()) {
+                    return Err(Failed::Precondition);
+                }
+                c.remove_category(category).await?;
+            }
+            let after = categories_count(
+                c.categories(CategoryFields::METADATA_ONLY)
+                    .await?
+                    .categories(),
+            );
+            require(if s.number == 45 {
+                after == before + 1
+            } else {
+                after < before
+            })?;
+        }
+        49 => c.select_category(category).await?,
+        50 => c.select_previous_category().await?,
+        51 => c.select_next_category().await?,
+        53 => {
+            let requested = fields(v);
+            let tree = c.categories(requested).await?;
+            require(tree.categories().any(|view| {
+                f.owns_category(view) && view.subcategories().any(|child| f.owns_category(child))
+            }))?;
+            for view in tree.categories() {
+                check_category(view, requested, f)?;
+            }
+            println!(
+                "M8_MEASURE category_count {}",
+                categories_count(tree.categories())
+            );
+        }
+        54 => {
+            let requested = fields(v);
+            let entry = c.category(category, requested).await?;
+            let view = entry.as_view();
+            require(view.index() == category && f.owns_category(view))?;
+            check_category(view, requested, f)?;
+        }
+        55 => {
+            c.play_sound_from_category(selected, position, lines(v))
+                .await?
+        }
+        56 => c.play_random_sound(lines(v)).await?,
+        57 => {
+            c.play_random_sound_from_category(selected, lines(v))
+                .await?
+        }
+        _ => return Err(Failed::Precondition),
+    }
+    Ok(())
+}
+
+#[test]
+fn fixture_volume_checks_its_precondition_and_observes_without_replay() {
+    use std::cell::{Cell, RefCell};
+
+    struct Script {
+        playback: PlayStatus,
+        volume: Cell<Volume>,
+        reflect_write: bool,
+        steps: RefCell<Vec<&'static str>>,
+    }
+
+    impl FixtureVolume for Script {
+        async fn read_play_status(&self) -> Result<PlayStatus> {
+            self.steps.borrow_mut().push("status");
+            Ok(self.playback)
+        }
+
+        async fn write_volume(&self, value: Volume) -> Result<()> {
+            self.steps.borrow_mut().push("set");
+            if self.reflect_write {
+                self.volume.set(value);
+            }
+            Ok(())
+        }
+
+        async fn read_volume(&self) -> Result<Volume> {
+            self.steps.borrow_mut().push("read");
+            Ok(self.volume.get())
+        }
+    }
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    for (playback, reflect_write, expected) in [
+        (PlayStatus::Playing, false, &["status"][..]),
+        (PlayStatus::Stopped, false, &["status", "set", "read"][..]),
+        (PlayStatus::Stopped, true, &["status", "set", "read"][..]),
+    ] {
+        let script = Script {
+            playback,
+            volume: Cell::new(Volume::try_new(0).unwrap()),
+            reflect_write,
+            steps: RefCell::new(Vec::new()),
+        };
+        assert_eq!(
+            rt.block_on(set_fixture_volume(&script, 37)).is_ok(),
+            reflect_write
+        );
+        assert_eq!(script.steps.into_inner(), expected);
+    }
+}
+
+fn level(subcase: &str) -> u8 {
+    match subcase {
+        "zero" => 0,
+        "maximum" => 100,
+        _ => 37,
+    }
+}
+
+pub(super) fn live(selector: &str, effect: &str) {
+    let (case, subcase, id) = crate::live_gate::require_fixture(selector, effect);
+    let scenario = select(&case, &subcase, effect)
+        .unwrap_or_else(|| panic!("M8_GATE_DENIED fixture_case_unavailable"));
+    let fixture =
+        Fixture::open(&id).unwrap_or_else(|_| panic!("M8_GATE_DENIED fixture_path_invalid"));
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap_or_else(|_| panic!("M8_CASE_FAILED runtime"));
+    rt.block_on(async {
+        println!("M8_CONNECT");
+        let client = Client::connect()
+            .await
+            .unwrap_or_else(|_| panic!("M8_CASE_FAILED connect"));
+        let result = run(&client, scenario, &fixture).await;
+        if client.shutdown().await.is_err() {
+            if let Err(Failed::Sdk(error)) = &result {
+                report_error(error, scenario.mutation);
+            }
+            panic!("M8_CASE_FAILED shutdown");
+        }
+        println!("M8_SETTLEMENT confirmed");
+        match result {
+            Ok(()) => println!("M8_FIXTURE_RESULT {case} {subcase}"),
+            Err(Failed::Sdk(error)) => {
+                report_error(&error, scenario.mutation);
+                panic!("M8_CASE_FAILED query");
+            }
+            Err(Failed::Precondition) => panic!("M8_CASE_FAILED fixture_precondition"),
+            Err(Failed::Observation) => {
+                if scenario.mutation {
+                    println!("M8_DELIVERY possibly-executed");
+                }
+                panic!("M8_CASE_FAILED observation_mismatch");
+            }
+        }
+    });
+}
+
+fn report_error(error: &Error, mutation: bool) {
+    // A failed observation can follow an already acknowledged mutation.
+    let certainty = if mutation || error.may_have_executed() {
+        "possibly-executed"
+    } else {
+        "not-sent"
+    };
+    println!("M8_DELIVERY {certainty}");
+}
+
+#[test]
+fn fixture_catalog_exact_effect_and_media_policy() {
+    let mut forms = std::collections::BTreeSet::new();
+    let mut variants = std::collections::BTreeSet::new();
+    for row in SCENARIOS.lines().skip(1) {
+        let fields: Vec<_> = row.split('\t').collect();
+        assert_eq!(fields.len(), 5);
+        forms.insert(fields[0]);
+        assert!(variants.insert((fields[0], fields[1])));
+        let selected = select(fields[0], fields[1], fields[2]);
+        assert_eq!(selected.is_some(), fields[3] == "fixture");
+        assert!(select(fields[0], fields[1], "unspecified").is_none());
+    }
+    assert_eq!(forms.len(), 58);
+    assert!(media_name(INSERT) && media_name("large-1200.wav"));
+    assert!(!media_name("../01-anchor.wav") && !media_name("large-1201.wav"));
+    assert_eq!(
+        decode_url("file:///C:/fixture/caf%C3%A9.wav"),
+        PathBuf::from("C:/fixture/café.wav")
+    );
+}

@@ -82,15 +82,35 @@ class SupervisorTests(unittest.TestCase):
             with patch.dict(live.os.environ, {}, clear=True), patch("sys.platform", "win32"), \
                  patch.object(live.sys, "getwindowsversion", return_value=argparse.Namespace(build=26200), create=True), \
                  patch.object(live.sys.stdin, "isatty", return_value=True), patch("builtins.input", return_value="I-41/responsive steam-paid 25351065"), \
-                 patch.object(live, "git", side_effect=fake_git), patch.object(live, "verify_profile", return_value={"test": "synthetic"}), \
+                 patch.object(live, "git", side_effect=fake_git), patch.object(live, "compiler", return_value={}), \
+                 patch.object(live, "verify_profile", return_value={"pid": 1, "started": "synthetic"}), \
                  patch.object(live, "supervise", return_value=result) as supervisor:
                 self.assertFalse(live.launch(args))
-                with self.assertRaises(live.Denied):
+                args.evidence_directory = tmp / "another"
+                with self.assertRaisesRegex(live.Denied, "prior_failure_requires_disposition"):
                     live.launch(args)
                 supervisor.assert_called_once()
-            report = (args.evidence_directory / "result.json").read_text(encoding="utf-8")
+            report = (tmp / "evidence" / "result.json").read_text(encoding="utf-8")
+            self.assertEqual((tmp / "first-failure.json").read_text(encoding="utf-8"), report)
             self.assertEqual(json.loads(report)["child_failure_stage"], "shutdown")
             self.assertNotIn("private library", report)
+
+    def test_mutation_timeout_is_uncertain_and_unsettled(self):
+        result = live.ChildResult(1, True, True, False, True, 0, 60, b"M8_CONNECT\n")
+        record = live.inspect(result, ("I-39", "mid"), "live_fixture_mutation")
+        self.assertEqual(record["delivery"], "possibly-executed")
+        self.assertEqual(record["settlement"], "unconfirmed")
+
+    def test_campaign_retains_hold_if_result_cannot_be_written_after_attempt(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            parent = Path(temporary)
+            with self.assertRaises(OSError):
+                with live.campaign(parent) as (_, attempted):
+                    attempted.touch()
+                    raise OSError("synthetic result write failure")
+            with self.assertRaisesRegex(live.Denied, "campaign_invocation_active"):
+                with live.campaign(parent):
+                    self.fail("unexpected second invocation")
 
     def test_ci_and_redirected_parent_reject_before_profile(self):
         with patch.dict(live.os.environ, {"CI": "false"}, clear=True), patch.object(live, "verify_profile") as probe:
@@ -111,8 +131,8 @@ class CoverageTests(unittest.TestCase):
         with (live.ROOT / "tests/fixtures/m8-coverage.csv").open(newline="", encoding="utf-8") as stream:
             entries = list(csv.DictReader(stream))
         self.assertEqual(len(rows), 58)
-        self.assertEqual(len(entries), 174)
-        profiles = ("steam-paid", "standalone-paid", "standalone-trial")
+        self.assertEqual(len(entries), 232)
+        profiles = ("steam-paid", "standalone-paid", "standalone-trial", "steam-demo")
         seen = {(e["case"], e["profile"]): e for e in entries}
         enabled = set()
         for index, row in enumerate(rows, 1):
@@ -127,14 +147,38 @@ class CoverageTests(unittest.TestCase):
                 if e["harness_status"] == "enabled":
                     self.assertEqual((profile, e["effect"], e["evidence_status"]), ("steam-paid", "read-only", "m8.2-subcase-observed"))
                     enabled.add((case, e["launch_subcase"]))
+                elif e["harness_status"] == "fixture-case":
+                    self.assertEqual((profile, e["evidence_status"]), ("steam-paid", "pending"))
+                    scenario = live.scenario_catalog()[(case, e["launch_subcase"])]
+                    self.assertEqual(scenario["effect"], e["effect"])
+                    self.assertEqual(scenario["setup"], "fixture")
                 else:
                     self.assertFalse(e["launch_subcase"])
                     self.assertIn(e["evidence_status"], ("pending", "blocked-profile"))
                     if profile != "steam-paid":
                         self.assertEqual(e["harness_status"], "blocked-profile")
-                    elif e["effect"] == "mutation":
-                        self.assertEqual(e["harness_status"], "disabled-mutation")
         self.assertEqual(enabled, {key for key in live.CASE_SELECTORS if key[0].startswith("I-")})
+        self.assertEqual({key[0] for key in live.scenario_catalog()}, {f"I-{i:02d}" for i in range(1, 59)})
+
+    def test_dedicated_oracles_are_held_and_category_routes_are_explicit(self):
+        catalog = live.scenario_catalog()
+        for selection in [("I-33", "disk-confirmation"), ("I-36", "saved"), ("I-36", "unsaved"),
+                          ("I-47", "bounded-speakers"), ("I-48", "bounded-microphone"), ("I-44", "previously-played")]:
+            self.assertTrue(catalog[selection]["setup"].startswith("requires-"))
+        for form in ("I-55", "I-57"):
+            for category in ("explicit", "current"):
+                for route in ("speakers", "microphone", "both"):
+                    self.assertEqual(catalog[(form, f"{category}-{route}")]["effect"], "mutation")
+
+    def test_generated_fixture_rejects_changed_media(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            fixture = live.m8_fixtures.prepare(Path(temporary))
+            identity, total = live.m8_fixtures.verify(fixture)
+            self.assertEqual(fixture.name, f"m8-fixture-{identity}")
+            self.assertEqual(len(total), 64)
+            (fixture / "01-anchor.wav").write_bytes(b"replacement")
+            with self.assertRaises(ValueError):
+                live.m8_fixtures.verify(fixture)
 
 
 class EntryPointDenials(unittest.TestCase):
@@ -176,6 +220,25 @@ class EntryPointDenials(unittest.TestCase):
                     self.assertNotEqual(child.exit_code, 0)
                     self.assertTrue(b"M8_GATE_DENIED " + expected in child.output, "expected typed gate denial")
                     self.assertFalse(b"M8_CONNECT" in child.output, "live connector marker reached")
+        for case, subcase, effect, selector in [
+            ("I-23", "normal", "read-only", "live_fixture_query"),
+            ("I-31", "unicode-path", "mutation", "live_fixture_mutation"),
+        ]:
+            def receipt(pid):
+                return live.fixture_grant(case, subcase, selector, effect, "0123456789abcdef", REVISION,
+                                          OPTIONS.toolchain, pid, int(time.time()) + 30)
+            for command, grant, expected in [
+                ((str(OPTIONS.integration), "live_fixture_", "--ignored", "--nocapture", "--test-threads=1"),
+                 receipt, b"exact_selection_required"),
+                ((str(OPTIONS.integration), selector, *live.FLAGS),
+                 lambda pid: receipt(pid).replace(b"|steam-paid|", b"|steam-demo|"), b"grant_does_not_match_selection_or_profile"),
+                ((str(OPTIONS.integration), selector, *live.FLAGS), receipt, b"synthetic_connector_disabled"),
+            ]:
+                child = live.supervise(command, grant=grant, env=env, timeout=6)
+                self.assertTrue(child.reaped and child.output_complete and not child.timed_out)
+                self.assertNotEqual(child.exit_code, 0)
+                self.assertTrue(b"M8_GATE_DENIED " + expected in child.output, "expected fixture gate denial")
+                self.assertFalse(b"M8_CONNECT" in child.output, "live connector marker reached")
 
 
 if __name__ == "__main__":
