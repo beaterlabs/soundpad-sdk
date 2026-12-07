@@ -48,6 +48,17 @@ fn assert_wire(expected_id: CommandId, cmd: &Command<'_>, expected_wire: &str) {
 }
 
 #[test]
+fn m8_append_preserves_the_generated_unicode_filename() {
+    let path =
+        Path::new("C:\\Fixture Space\\04-insert caf\u{e9} \u{65e5}\u{672c}\u{8a9e} \u{1f600}.wav");
+    assert_wire(
+        CommandId::Rc31,
+        &Command::AddSound { path },
+        "DoAddSound(\"C:\\Fixture Space\\04-insert caf\u{e9} \u{65e5}\u{672c}\u{8a9e} \u{1f600}.wav\")",
+    );
+}
+
+#[test]
 fn u01_to_u58_exact_reference_fixtures() {
     let p_simple = Path::new(r"C:\mysounds\sound.mp3");
     let p_unicode = Path::new(r"D:\Audio Clips\café 日本語 🎵.flac");

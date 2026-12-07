@@ -89,7 +89,7 @@ I-29,standalone-trial,read-only,1.0.0,unknown,,blocked-profile,blocked-profile,
 I-30,steam-paid,read-only,1.0.0,not-applicable,remote-control-version,enabled,m8.2-subcase-observed,remote-control-version:passed:62ad28c
 I-30,standalone-paid,read-only,1.0.0,not-applicable,,blocked-profile,blocked-profile,
 I-30,standalone-trial,read-only,1.0.0,unknown,,blocked-profile,blocked-profile,
-I-31,steam-paid,mutation,1.0.0,not-applicable,unicode-path,fixture-case,pending,unicode-path:failed:e59c9f2
+I-31,steam-paid,mutation,1.0.0,not-applicable,unicode-path,fixture-case,pending,unicode-path:failed:e59c9f2 / clip-absent:operator-observed
 I-31,standalone-paid,mutation,1.0.0,not-applicable,,blocked-profile,blocked-profile,
 I-31,standalone-trial,mutation,1.0.0,documented-denial,,blocked-profile,blocked-profile,
 I-32,steam-paid,mutation,1.0.0,not-applicable,insert,fixture-case,pending,
