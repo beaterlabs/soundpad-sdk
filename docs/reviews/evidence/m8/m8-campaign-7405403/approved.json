@@ -1,0 +1,296 @@
+{
+  "scope_sha256": "839bae8c7767f8d405801144acfcbe75a6d8bc37e7bd338a0e941f1c5f9432ce",
+  "revision": "74054032554779974f97b011bae8732f60373b9a",
+  "tree": "158102626b22791b58bb5ffc827d2586457d2f90",
+  "lockfile_sha256": "c21ec2272243daa20c26a3ae8fab5865bc0a2fd887c581df7db635c9bb7c26c5",
+  "profile": {
+    "name": "steam-paid",
+    "app": 629520,
+    "build": 25351065,
+    "product": "4.0.35",
+    "rc": "1.1.2",
+    "image_sha256": "7c3249269bd6f33f6826a002b41b93c9f0fdb69b1c32b3d0f47aa039feadab4b",
+    "process_ref": "9ce9828f77568810"
+  },
+  "fixture": {
+    "id": "f118ee12a3c8ea37",
+    "manifest_sha256": "e391d5c56fa8f02937e13cb6b59dbe37fc71a550833fff983d777e75820199d1",
+    "namespace_sha256": "e9c63bd888fb6ee132c0278296072ab082898df96d6cc9b6e93bede07afe09d0",
+    "ordered_baseline": [
+      "01-anchor.wav",
+      "02-middle.wav",
+      "03-final.wav"
+    ]
+  },
+  "prior_failure": {
+    "sha256": "dd102ad4b6364ab653c48a716dfa52475fec18481ee594732eb174dc138d3e88",
+    "operator_observation_sha256": "8510f9f5760ef27025bf994c166f12ea4285a7cba8912555d5d05c70ebe1ceb9",
+    "operator_observation": "Unicode clip absent. No manual changes or restoration.",
+    "disposition": "Verify the ordered disposable baseline. I-31 remains on hold."
+  },
+  "cases": [
+    {
+      "ordinal": 1,
+      "toolchain": "1.100.1",
+      "case": "I-23",
+      "subcase": "campaign-baseline",
+      "selector": "live_fixture_query",
+      "effect": "read-only",
+      "observation": "Verify exactly three ordered generated clips and corroborate the decoded list with the independent count query"
+    },
+    {
+      "ordinal": 2,
+      "toolchain": "1.100.1",
+      "case": "I-29",
+      "subcase": "product-version",
+      "selector": "live_product_version",
+      "effect": "read-only",
+      "observation": "P12 compare with About and distribution metadata"
+    },
+    {
+      "ordinal": 3,
+      "toolchain": "1.100.1",
+      "case": "I-30",
+      "subcase": "remote-control-version",
+      "selector": "live_remote_control_version",
+      "effect": "read-only",
+      "observation": "P12 distinguish reported RC version from product version"
+    },
+    {
+      "ordinal": 4,
+      "toolchain": "1.100.1",
+      "case": "I-41",
+      "subcase": "responsive",
+      "selector": "live_responsive_ping",
+      "effect": "read-only",
+      "observation": "P02 check responsive instance and then pipe absence"
+    },
+    {
+      "ordinal": 5,
+      "toolchain": "1.100.1",
+      "case": "I-58",
+      "subcase": "trial-status",
+      "selector": "live_trial_status",
+      "effect": "read-only",
+      "observation": "P12 compare with authorized paid and standard trial instances"
+    },
+    {
+      "ordinal": 6,
+      "toolchain": "1.100.1",
+      "case": "I-23",
+      "subcase": "normal",
+      "selector": "live_fixture_query",
+      "effect": "read-only",
+      "observation": "P04/P10 compare empty, singleton, and large lists"
+    },
+    {
+      "ordinal": 7,
+      "toolchain": "1.100.1",
+      "case": "I-24",
+      "subcase": "from-two",
+      "selector": "live_fixture_query",
+      "effect": "read-only",
+      "observation": "P10 start at 2 and verify first and last returned entries"
+    },
+    {
+      "ordinal": 8,
+      "toolchain": "1.100.1",
+      "case": "I-25",
+      "subcase": "two-through-three",
+      "selector": "live_fixture_query",
+      "effect": "read-only",
+      "observation": "P10 test 2 through 3 and singleton 2 through 2"
+    },
+    {
+      "ordinal": 9,
+      "toolchain": "1.100.1",
+      "case": "I-25",
+      "subcase": "singleton",
+      "selector": "live_fixture_query",
+      "effect": "read-only",
+      "observation": "P10 test 2 through 3 and singleton 2 through 2"
+    },
+    {
+      "ordinal": 10,
+      "toolchain": "1.100.1",
+      "case": "I-28",
+      "subcase": "stopped",
+      "selector": "live_fixture_query",
+      "effect": "read-only",
+      "observation": "P07/P11 capture stopped, playing, paused and seeking when observable"
+    },
+    {
+      "ordinal": 11,
+      "toolchain": "1.100.1",
+      "case": "I-37",
+      "subcase": "campaign-volume-baseline",
+      "selector": "live_fixture_query",
+      "effect": "read-only",
+      "observation": "Record the stopped and unmuted original Soundpad volume for restoration before granting a temporary change"
+    },
+    {
+      "ordinal": 12,
+      "toolchain": "1.100.1",
+      "case": "I-39",
+      "subcase": "campaign-restore-mid",
+      "selector": "live_fixture_mutation",
+      "effect": "mutation",
+      "observation": "Set Soundpad volume to 37 while stopped and unmuted, verify, restore the original volume, and verify again"
+    },
+    {
+      "ordinal": 13,
+      "toolchain": "1.100.1",
+      "case": "I-23",
+      "subcase": "campaign-baseline",
+      "selector": "live_fixture_query",
+      "effect": "read-only",
+      "observation": "Verify exactly three ordered generated clips and corroborate the decoded list with the independent count query"
+    },
+    {
+      "ordinal": 14,
+      "toolchain": "1.88.0",
+      "case": "I-23",
+      "subcase": "campaign-baseline",
+      "selector": "live_fixture_query",
+      "effect": "read-only",
+      "observation": "Verify exactly three ordered generated clips and corroborate the decoded list with the independent count query"
+    },
+    {
+      "ordinal": 15,
+      "toolchain": "1.88.0",
+      "case": "I-29",
+      "subcase": "product-version",
+      "selector": "live_product_version",
+      "effect": "read-only",
+      "observation": "P12 compare with About and distribution metadata"
+    },
+    {
+      "ordinal": 16,
+      "toolchain": "1.88.0",
+      "case": "I-30",
+      "subcase": "remote-control-version",
+      "selector": "live_remote_control_version",
+      "effect": "read-only",
+      "observation": "P12 distinguish reported RC version from product version"
+    },
+    {
+      "ordinal": 17,
+      "toolchain": "1.88.0",
+      "case": "I-41",
+      "subcase": "responsive",
+      "selector": "live_responsive_ping",
+      "effect": "read-only",
+      "observation": "P02 check responsive instance and then pipe absence"
+    },
+    {
+      "ordinal": 18,
+      "toolchain": "1.88.0",
+      "case": "I-58",
+      "subcase": "trial-status",
+      "selector": "live_trial_status",
+      "effect": "read-only",
+      "observation": "P12 compare with authorized paid and standard trial instances"
+    },
+    {
+      "ordinal": 19,
+      "toolchain": "1.88.0",
+      "case": "I-23",
+      "subcase": "normal",
+      "selector": "live_fixture_query",
+      "effect": "read-only",
+      "observation": "P04/P10 compare empty, singleton, and large lists"
+    },
+    {
+      "ordinal": 20,
+      "toolchain": "1.88.0",
+      "case": "I-24",
+      "subcase": "from-two",
+      "selector": "live_fixture_query",
+      "effect": "read-only",
+      "observation": "P10 start at 2 and verify first and last returned entries"
+    },
+    {
+      "ordinal": 21,
+      "toolchain": "1.88.0",
+      "case": "I-25",
+      "subcase": "two-through-three",
+      "selector": "live_fixture_query",
+      "effect": "read-only",
+      "observation": "P10 test 2 through 3 and singleton 2 through 2"
+    },
+    {
+      "ordinal": 22,
+      "toolchain": "1.88.0",
+      "case": "I-25",
+      "subcase": "singleton",
+      "selector": "live_fixture_query",
+      "effect": "read-only",
+      "observation": "P10 test 2 through 3 and singleton 2 through 2"
+    },
+    {
+      "ordinal": 23,
+      "toolchain": "1.88.0",
+      "case": "I-28",
+      "subcase": "stopped",
+      "selector": "live_fixture_query",
+      "effect": "read-only",
+      "observation": "P07/P11 capture stopped, playing, paused and seeking when observable"
+    },
+    {
+      "ordinal": 24,
+      "toolchain": "1.88.0",
+      "case": "I-37",
+      "subcase": "campaign-volume-baseline",
+      "selector": "live_fixture_query",
+      "effect": "read-only",
+      "observation": "Record the stopped and unmuted original Soundpad volume for restoration before granting a temporary change"
+    },
+    {
+      "ordinal": 25,
+      "toolchain": "1.88.0",
+      "case": "I-39",
+      "subcase": "campaign-restore-mid",
+      "selector": "live_fixture_mutation",
+      "effect": "mutation",
+      "observation": "Set Soundpad volume to 37 while stopped and unmuted, verify, restore the original volume, and verify again"
+    },
+    {
+      "ordinal": 26,
+      "toolchain": "1.88.0",
+      "case": "I-23",
+      "subcase": "campaign-baseline",
+      "selector": "live_fixture_query",
+      "effect": "read-only",
+      "observation": "Verify exactly three ordered generated clips and corroborate the decoded list with the independent count query"
+    }
+  ],
+  "artifacts": {
+    "1.100.1": {
+      "test_sha256": "50cc976f753b998c391c1c6b20bedb4c6b6757fbc61630148b904a856ce8e903",
+      "version": "1.100.1",
+      "rustc_commit": "20ddd01716a87c0fcf06ae4752d85a4abc15bcdf",
+      "rustc_sha256": "f541bdcfb8aa8d620aaefd9d61ef2766261e8aac163f63e210935093d72f92d2"
+    },
+    "1.88.0": {
+      "test_sha256": "8041462a6ec94f4e53fc2fb713ed809413951e0c48139039632a450b3002c223",
+      "version": "1.88.0",
+      "rustc_commit": "6b00bc3880198600130e1cf62b8f8a93494488cc",
+      "rustc_sha256": "17e7448d6f213cdd41d1e4d8385a403e364c2b09c55b2b645f1afaf404adf1a6"
+    }
+  },
+  "limits": {
+    "campaign_seconds": 1500,
+    "child_seconds": 60.0,
+    "reap_seconds": 5.0,
+    "diagnostic_bytes": 32768,
+    "parallel_children": 1,
+    "recording_seconds": 0,
+    "automatic_retries": 0
+  },
+  "mutation": "Only SetVolume(37) while stopped and unmuted, then restore the measured prior volume",
+  "preconditions": [
+    "No concurrent Soundpad operations or fixture changes",
+    "Soundpad is stopped and initial volume is unmuted, nonzero and different from 37"
+  ],
+  "stop": "STOP file prevents new cases. Ctrl+C stops and holds the current attempt."
+}

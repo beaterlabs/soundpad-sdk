@@ -18,6 +18,8 @@ The ledger's `recent_live_observation` column records exact subcase results from
 
 The maintainer observed no Unicode clip after I-31. Its failure attribution and wire delivery remain open. The initial automated campaign lets the verified disposable fixture proceed through its approved read-only cases and reversible volume change. [I-31 investigation and campaign scope](reviews/M8_CAMPAIGN_QUALIFICATION.md)
 
+The approved campaign passed eleven exact Rust 1.100.1 read-only invocations, including the ordered baseline and stopped, unmuted volume preflight. The I-39 mutation failed on an observation mismatch with restoration unverified. The campaign stopped before the Rust 1.88.0 live sequence. [Campaign evidence](reviews/evidence/m8/m8-campaign-7405403/README.md)
+
 ## Wire forms
 
 | ID | Min RC | Wire form and types | Purpose | Client method and success | Reply and errors | State/retry | Trial | Upstream | Tests | Integration scenario |

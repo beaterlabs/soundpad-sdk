@@ -65,13 +65,13 @@ I-21,standalone-trial,read-only,1.0.0,unknown,,blocked-profile,blocked-profile,
 I-22,steam-paid,read-only,1.0.0,not-applicable,idle,fixture-case,pending,
 I-22,standalone-paid,read-only,1.0.0,not-applicable,,blocked-profile,blocked-profile,
 I-22,standalone-trial,read-only,1.0.0,unknown,,blocked-profile,blocked-profile,
-I-23,steam-paid,read-only,1.0.0,not-applicable,empty,fixture-case,pending,normal:passed:e59c9f2
+I-23,steam-paid,read-only,1.0.0,not-applicable,empty,fixture-case,pending,campaign-baseline:passed:7405403 / normal:passed:7405403
 I-23,standalone-paid,read-only,1.0.0,not-applicable,,blocked-profile,blocked-profile,
 I-23,standalone-trial,read-only,1.0.0,unknown,,blocked-profile,blocked-profile,
-I-24,steam-paid,read-only,1.0.0,not-applicable,from-two,fixture-case,pending,from-two:passed:e59c9f2
+I-24,steam-paid,read-only,1.0.0,not-applicable,from-two,fixture-case,pending,from-two:passed:7405403
 I-24,standalone-paid,read-only,1.0.0,not-applicable,,blocked-profile,blocked-profile,
 I-24,standalone-trial,read-only,1.0.0,unknown,,blocked-profile,blocked-profile,
-I-25,steam-paid,read-only,1.0.0,not-applicable,two-through-three,fixture-case,pending,two-through-three:passed:e59c9f2 / singleton:passed:e59c9f2
+I-25,steam-paid,read-only,1.0.0,not-applicable,two-through-three,fixture-case,pending,two-through-three:passed:7405403 / singleton:passed:7405403
 I-25,standalone-paid,read-only,1.0.0,not-applicable,,blocked-profile,blocked-profile,
 I-25,standalone-trial,read-only,1.0.0,unknown,,blocked-profile,blocked-profile,
 I-26,steam-paid,read-only,1.0.0,not-applicable,fixture-title,fixture-case,pending,
@@ -80,13 +80,13 @@ I-26,standalone-trial,read-only,1.0.0,unknown,,blocked-profile,blocked-profile,
 I-27,steam-paid,read-only,1.0.0,not-applicable,idle,fixture-case,pending,
 I-27,standalone-paid,read-only,1.0.0,not-applicable,,blocked-profile,blocked-profile,
 I-27,standalone-trial,read-only,1.0.0,unknown,,blocked-profile,blocked-profile,
-I-28,steam-paid,read-only,1.0.0,not-applicable,stopped,fixture-case,pending,
+I-28,steam-paid,read-only,1.0.0,not-applicable,stopped,fixture-case,pending,stopped:passed:7405403
 I-28,standalone-paid,read-only,1.0.0,not-applicable,,blocked-profile,blocked-profile,
 I-28,standalone-trial,read-only,1.0.0,unknown,,blocked-profile,blocked-profile,
-I-29,steam-paid,read-only,1.0.0,not-applicable,product-version,enabled,m8.2-subcase-observed,product-version:passed:62ad28c
+I-29,steam-paid,read-only,1.0.0,not-applicable,product-version,enabled,m8.2-subcase-observed,product-version:passed:7405403
 I-29,standalone-paid,read-only,1.0.0,not-applicable,,blocked-profile,blocked-profile,
 I-29,standalone-trial,read-only,1.0.0,unknown,,blocked-profile,blocked-profile,
-I-30,steam-paid,read-only,1.0.0,not-applicable,remote-control-version,enabled,m8.2-subcase-observed,remote-control-version:passed:62ad28c
+I-30,steam-paid,read-only,1.0.0,not-applicable,remote-control-version,enabled,m8.2-subcase-observed,remote-control-version:passed:7405403
 I-30,standalone-paid,read-only,1.0.0,not-applicable,,blocked-profile,blocked-profile,
 I-30,standalone-trial,read-only,1.0.0,unknown,,blocked-profile,blocked-profile,
 I-31,steam-paid,mutation,1.0.0,not-applicable,unicode-path,fixture-case,pending,unicode-path:failed:e59c9f2 / clip-absent:operator-observed
@@ -107,19 +107,19 @@ I-35,standalone-trial,mutation,1.0.0,unknown,,blocked-profile,blocked-profile,
 I-36,steam-paid,mutation,1.0.0,not-applicable,,blocked-oracle,pending,
 I-36,standalone-paid,mutation,1.0.0,not-applicable,,blocked-profile,blocked-profile,
 I-36,standalone-trial,mutation,1.0.0,unknown,,blocked-profile,blocked-profile,
-I-37,steam-paid,read-only,1.0.0,not-applicable,zero,fixture-case,pending,
+I-37,steam-paid,read-only,1.0.0,not-applicable,zero,fixture-case,pending,campaign-volume-baseline:passed:7405403
 I-37,standalone-paid,read-only,1.0.0,not-applicable,,blocked-profile,blocked-profile,
 I-37,standalone-trial,read-only,1.0.0,unknown,,blocked-profile,blocked-profile,
 I-38,steam-paid,read-only,1.0.0,not-applicable,explicit,fixture-case,pending,
 I-38,standalone-paid,read-only,1.0.0,not-applicable,,blocked-profile,blocked-profile,
 I-38,standalone-trial,read-only,1.0.0,unknown,,blocked-profile,blocked-profile,
-I-39,steam-paid,mutation,1.0.0,not-applicable,zero,fixture-case,pending,
+I-39,steam-paid,mutation,1.0.0,not-applicable,zero,fixture-case,pending,campaign-restore-mid:failed:7405403
 I-39,standalone-paid,mutation,1.0.0,not-applicable,,blocked-profile,blocked-profile,
 I-39,standalone-trial,mutation,1.0.0,unknown,,blocked-profile,blocked-profile,
 I-40,steam-paid,mutation,1.0.0,not-applicable,mute,fixture-case,pending,
 I-40,standalone-paid,mutation,1.0.0,not-applicable,,blocked-profile,blocked-profile,
 I-40,standalone-trial,mutation,1.0.0,unknown,,blocked-profile,blocked-profile,
-I-41,steam-paid,read-only,1.0.0,not-applicable,responsive,enabled,m8.2-subcase-observed,responsive:passed:62ad28c
+I-41,steam-paid,read-only,1.0.0,not-applicable,responsive,enabled,m8.2-subcase-observed,responsive:passed:7405403
 I-41,standalone-paid,read-only,1.0.0,not-applicable,,blocked-profile,blocked-profile,
 I-41,standalone-trial,read-only,1.0.0,unknown,,blocked-profile,blocked-profile,
 I-42,steam-paid,mutation,1.1.0,not-applicable,selected,fixture-case,pending,
@@ -170,7 +170,7 @@ I-56,standalone-trial,mutation,1.1.2,usage-limit,,blocked-profile,blocked-profil
 I-57,steam-paid,mutation,1.1.2,not-applicable,explicit-speakers,fixture-case,pending,
 I-57,standalone-paid,mutation,1.1.2,not-applicable,,blocked-profile,blocked-profile,
 I-57,standalone-trial,mutation,1.1.2,usage-limit,,blocked-profile,blocked-profile,
-I-58,steam-paid,read-only,1.1.2,not-applicable,trial-status,enabled,m8.2-subcase-observed,trial-status:passed:62ad28c
+I-58,steam-paid,read-only,1.1.2,not-applicable,trial-status,enabled,m8.2-subcase-observed,trial-status:passed:7405403
 I-58,standalone-paid,read-only,1.1.2,not-applicable,,blocked-profile,blocked-profile,
 I-58,standalone-trial,read-only,1.1.2,unknown,,blocked-profile,blocked-profile,
 I-01,steam-demo,mutation,1.0.0,verify-on-demo,,blocked-profile,blocked-profile,
