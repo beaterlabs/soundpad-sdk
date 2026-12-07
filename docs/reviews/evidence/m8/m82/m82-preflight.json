@@ -1,0 +1,50 @@
+{
+  "started_at_utc": "2026-12-07T10:42:09.114290+00:00",
+  "phase": "version_only_preflight",
+  "status": "passed",
+  "authorized_wire_form": "GetRemoteControlVersion()",
+  "live_helper_invocations": 1,
+  "qualification_invocations": 0,
+  "build": {
+    "compiler": "1.100.1",
+    "source_commit": "a4ca8056328bd850dac25a0a79a1d36fa823dcd4",
+    "sdk_lockfile_sha256": "0d39e95dc375aa8e51a7002eabc947a3b627eb375674fc3f0920465cd882841a",
+    "helper_lockfile_sha256": "11caefa0447dac4b86f5efb1154a5f12576cc313e76adf7dc5ee805ecc1c137d",
+    "helper_source_sha256": "d2a1e913c5271fee6ec8b41d58e5d2be56b381c9026e3639ac77872ebbc26822",
+    "executable": "preflight-target/debug/soundpad-m82-preflight.exe",
+    "executable_sha256": "b554c818aa47007341643d361a50caa8bc376fe5548463ddfef3a8bc3431a1f6",
+    "resolved_sdk_packages_match_accepted_lock": true,
+    "sdk_package_count": 7
+  },
+  "process": {
+    "process_id": "soundpad-ui-1",
+    "process_start_ref": "process-instance-1",
+    "session_id": "operator-session-1",
+    "steam_app_id": "629520",
+    "steam_build_id": "25351065",
+    "executable_file_version": "4.0.35",
+    "executable_product_version": "4.0.35",
+    "executable_sha256": "7c3249269bd6f33f6826a002b41b93c9f0fdb69b1c32b3d0f47aa039feadab4b",
+    "steam_service_image_matched": true,
+    "compiler_processes_visible": false
+  },
+  "child": {
+    "exit_code": 0,
+    "deadline_expired": false,
+    "reaped": true,
+    "diagnostics_complete": true,
+    "diagnostic_bytes_kept": 78,
+    "diagnostic_bytes_discarded": 0,
+    "elapsed_seconds": 0.075218
+  },
+  "sanitized_diagnostics": {
+    "markers": [],
+    "preflight_phases": [],
+    "windows_codes": []
+  },
+  "rc_version": "1.1.2",
+  "sdk_shutdown_confirmed": true,
+  "native_settlement_confirmed": true,
+  "rc_meets_minimum": true,
+  "finished_at_utc": "2026-12-07T10:42:10.616107+00:00"
+}

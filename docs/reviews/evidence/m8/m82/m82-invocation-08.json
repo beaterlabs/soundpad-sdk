@@ -1,0 +1,73 @@
+{
+  "toolchain": "1.88.0",
+  "selector": "transport::windows::tests::probes::live_tier2_p01_small_read_buffer_checks",
+  "flags": [
+    "--exact",
+    "--ignored",
+    "--nocapture",
+    "--test-threads=1"
+  ],
+  "attempted": true,
+  "status": "passed",
+  "started_at_utc": "2026-12-07T10:42:28.327421+00:00",
+  "process": {
+    "process_id": "soundpad-ui-1",
+    "process_start_ref": "process-instance-1",
+    "session_id": "operator-session-1",
+    "steam_app_id": "629520",
+    "steam_build_id": "25351065",
+    "executable_file_version": "4.0.35",
+    "executable_product_version": "4.0.35",
+    "executable_sha256": "7c3249269bd6f33f6826a002b41b93c9f0fdb69b1c32b3d0f47aa039feadab4b",
+    "steam_service_image_matched": true,
+    "compiler_processes_visible": false
+  },
+  "executable_sha256": "7e545eb1d9f4d875db6601775a03407a9b63afba5138eeeff8f2c3ecea954577",
+  "child": {
+    "exit_code": 0,
+    "deadline_expired": false,
+    "reaped": true,
+    "diagnostics_complete": true,
+    "diagnostic_bytes_kept": 424,
+    "diagnostic_bytes_discarded": 0,
+    "elapsed_seconds": 0.011018
+  },
+  "sanitized_diagnostics": {
+    "markers": [],
+    "preflight_phases": [],
+    "windows_codes": []
+  },
+  "libtest": {
+    "selected": 1,
+    "passed": 1,
+    "failed": 0,
+    "ignored": 0
+  },
+  "metrics": [
+    {
+      "buffer_bytes": 1,
+      "rc_chunks": 5,
+      "rc_bytes": 5,
+      "product_chunks": 6,
+      "product_bytes": 6,
+      "transport_shutdown_and_settlement_through_test": true
+    },
+    {
+      "buffer_bytes": 32,
+      "rc_chunks": 1,
+      "rc_bytes": 5,
+      "product_chunks": 1,
+      "product_bytes": 6,
+      "transport_shutdown_and_settlement_through_test": true
+    },
+    {
+      "buffer_bytes": 4096,
+      "rc_chunks": 1,
+      "rc_bytes": 5,
+      "product_chunks": 1,
+      "product_bytes": 6,
+      "transport_shutdown_and_settlement_through_test": true
+    }
+  ],
+  "finished_at_utc": "2026-12-07T10:42:29.585942+00:00"
+}

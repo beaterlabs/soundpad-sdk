@@ -1,0 +1,122 @@
+{
+  "steam": {
+    "VisibleSoundpadProcesses": 1,
+    "SteamManifestPresent": true,
+    "SteamPaidAppManifestMatchesRunningImage": true,
+    "SteamAppId": "629520",
+    "SteamBuildId": "25351065",
+    "SteamStateFlags": "4",
+    "ExecutableFileVersion": "4.0.35",
+    "ExecutableProductVersion": "4.0.35",
+    "ExecutableSha256": "7c3249269bd6f33f6826a002b41b93c9f0fdb69b1c32b3d0f47aa039feadab4b",
+    "ProcessIdRef": "soundpad-ui-1",
+    "WindowsSessionRef": "operator-session-1",
+    "ProcessStartRef": "process-instance-1",
+    "SameProcessAndImageThroughoutInspection": true
+  },
+  "service": {
+    "service_location_root": "ProgramFiles",
+    "service_image_name": "SoundpadService.exe",
+    "matching_installation_candidates": 1,
+    "same_sha_as_steam_component": true,
+    "version_metadata": {
+      "Company": "Leppsoft",
+      "FileVersion": "4.0.35",
+      "ProductVersion": "4.0.35"
+    }
+  },
+  "supervisor": {
+    "live_timeout_seconds": 60,
+    "reap_budget_seconds": 5,
+    "capture_limit_bytes": 32768,
+    "synthetic_checks": [
+      "success",
+      "stderr and exit status",
+      "output truncation with continued drain",
+      "timeout and reap",
+      "separate child survived",
+      "selector and executable validation"
+    ],
+    "live_invocations": 0,
+    "scratch_script_sha256": "7f523afbcc79e2183aad8109ade0abf6e979c14dbc52791ed4af12d8922f74aa"
+  },
+  "operator_confirmed_manual_launch_and_readiness": true,
+  "evidence_retention": "Keep sanitized evidence in the dedicated user-local temporary session folder until maintainer review and separate cleanup approval. Raw live output is memory-only.",
+  "rc_current_build_verified": false,
+  "first_live_invocation": null,
+  "first_live_failure": null,
+  "live_invocations": 0,
+  "live_observations": [],
+  "rc_sources": {
+    "vendor_introduction": "https://www.leppsoft.com/soundpad/en/changelog/#4.0.0",
+    "exact_product_version_release_notes": "https://store.steampowered.com/app/629520/Soundpad/?l=english",
+    "build_mapping_secondary": "https://steamdb.info/patchnotes/25351065/",
+    "historical_M4_3_commit": "5d96f777ccbf4f5e27b4fd426e24d0230c7381d2",
+    "historical_M4_3_reported_RC": "1.1.2"
+  },
+  "baseline": {
+    "revision": "a4ca8056328bd850dac25a0a79a1d36fa823dcd4",
+    "tree": "bc7f53a28868fe7e07efff578ba153434f383ab6",
+    "lockfile_checkout_sha256": "c21ec2272243daa20c26a3ae8fab5865bc0a2fd887c581df7db635c9bb7c26c5",
+    "lockfile_committed_sha256": "0d39e95dc375aa8e51a7002eabc947a3b627eb375674fc3f0920465cd882841a",
+    "branch": "main",
+    "origin": "beaterlabs/soundpad-rs",
+    "hosted_main_ref_matched": true,
+    "accepted_ci_run": 47668526356,
+    "working_tree_clean": true,
+    "diff_check_passed": true
+  },
+  "builds": {
+    "1.100.1": {
+      "revision": "a4ca8056328bd850dac25a0a79a1d36fa823dcd4",
+      "tree": "bc7f53a28868fe7e07efff578ba153434f383ab6",
+      "lockfile_checkout_sha256": "c21ec2272243daa20c26a3ae8fab5865bc0a2fd887c581df7db635c9bb7c26c5",
+      "lockfile_committed_sha256": "0d39e95dc375aa8e51a7002eabc947a3b627eb375674fc3f0920465cd882841a",
+      "toolchain": "1.100.1",
+      "compiler": "rustc 1.100.1 (20ddd0171 2026-11-25)\nbinary: rustc\ncommit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf\ncommit-date: 2026-11-25\nhost: x86_64-pc-windows-msvc\nrelease: 1.100.1\nLLVM version: 23.1.5",
+      "cargo": "cargo 1.100.1 (3acc79c0c 2026-11-05)",
+      "executable": "rust-1.100.1/debug/build/soundpad-sdk/b441ed40cefaebf0/out/soundpad_sdk-b441ed40cefaebf0.exe",
+      "executable_sha256": "b0e8c408c0bec8a5946103c2962ec581b60ff058fa766507193d559ee22543ac",
+      "compiler_executable_sha256": "f541bdcfb8aa8d620aaefd9d61ef2766261e8aac163f63e210935093d72f92d2"
+    },
+    "1.88.0": {
+      "revision": "a4ca8056328bd850dac25a0a79a1d36fa823dcd4",
+      "tree": "bc7f53a28868fe7e07efff578ba153434f383ab6",
+      "lockfile_checkout_sha256": "c21ec2272243daa20c26a3ae8fab5865bc0a2fd887c581df7db635c9bb7c26c5",
+      "lockfile_committed_sha256": "0d39e95dc375aa8e51a7002eabc947a3b627eb375674fc3f0920465cd882841a",
+      "toolchain": "1.88.0",
+      "compiler": "rustc 1.88.0 (6b00bc388 2025-06-23)\nbinary: rustc\ncommit-hash: 6b00bc3880198600130e1cf62b8f8a93494488cc\ncommit-date: 2025-06-23\nhost: x86_64-pc-windows-msvc\nrelease: 1.88.0\nLLVM version: 20.1.5",
+      "cargo": "cargo 1.88.0 (873a06493 2025-05-10)",
+      "executable": "rust-1.88.0/debug/deps/soundpad_sdk-9c875393ba5f9cc4.exe",
+      "executable_sha256": "7e545eb1d9f4d875db6601775a03407a9b63afba5138eeeff8f2c3ecea954577",
+      "compiler_executable_sha256": "17e7448d6f213cdd41d1e4d8385a403e364c2b09c55b2b645f1afaf404adf1a6"
+    }
+  },
+  "captured_at_utc": "2026-12-07T10:36:25.280715+00:00",
+  "required_selectors": [
+    "client::tests::win_lifecycle::live_tier2_public_client_readonly_smoke",
+    "transport::windows::tests::probes::live_tier2_readonly_steam_framing_and_version_identification",
+    "transport::windows::tests::probes::live_tier2_readonly_steam_framing_and_version_anonymous",
+    "transport::windows::tests::probes::live_tier2_p01_small_read_buffer_checks"
+  ],
+  "planned_invocation_flags": [
+    "--exact",
+    "--ignored",
+    "--nocapture",
+    "--test-threads=1"
+  ],
+  "planned_live_invocations": 8,
+  "compatibility": {
+    "steam_paid_pending": 58,
+    "standalone_paid_blocked": 58,
+    "standalone_trial_blocked": 58,
+    "new_live_contributions": [],
+    "pending_baseline_links": [
+      "I-29",
+      "I-30",
+      "I-41",
+      "I-58"
+    ]
+  },
+  "resolved_preparation_issue": "An initial Windows PowerShell wrapper treated Cargo progress on stderr as a terminating error. Both locked offline builds then completed using subprocess capture."
+}

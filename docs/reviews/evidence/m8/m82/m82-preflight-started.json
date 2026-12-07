@@ -1,0 +1,16 @@
+{
+  "started_at_utc": "2026-12-07T10:42:09.837184+00:00",
+  "phase": "preflight",
+  "process": {
+    "process_id": "soundpad-ui-1",
+    "process_start_ref": "process-instance-1",
+    "session_id": "operator-session-1",
+    "steam_app_id": "629520",
+    "steam_build_id": "25351065",
+    "executable_file_version": "4.0.35",
+    "executable_product_version": "4.0.35",
+    "executable_sha256": "7c3249269bd6f33f6826a002b41b93c9f0fdb69b1c32b3d0f47aa039feadab4b",
+    "steam_service_image_matched": true,
+    "compiler_processes_visible": false
+  }
+}
