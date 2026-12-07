@@ -66,6 +66,20 @@ class SupervisorTests(unittest.TestCase):
         result.timed_out = True
         self.assertEqual(live.inspect(result, ("I-41", "responsive"), "live_responsive_ping")["settlement"], "unconfirmed")
 
+    def test_fixture_mismatch_retains_the_count_and_confirmed_settlement(self):
+        output = (
+            b"running 1 test\ntest live_fixture_query ... M8_CONNECT\n"
+            b"M8_MEASURE sound_count 2\nM8_SETTLEMENT confirmed\n"
+            b"M8_CASE_FAILED observation_mismatch\nprivate fixture data\n"
+        )
+        result = live.ChildResult(101, False, True, True, True, 0, 0.01, output)
+        record = live.inspect(result, ("I-23", "normal"), "live_fixture_query")
+        self.assertEqual(record["measurements"], {"sound_count": 2})
+        self.assertEqual(record["child_failure_stage"], "observation_mismatch")
+        self.assertEqual(record["settlement"], "confirmed")
+        self.assertEqual(record["outcome"], "failed")
+        self.assertNotIn("private fixture data", json.dumps(record))
+
     def test_record_keeps_first_failure_and_never_retries(self):
         with tempfile.TemporaryDirectory() as temporary:
             tmp = Path(temporary)

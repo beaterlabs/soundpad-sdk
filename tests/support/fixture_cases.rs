@@ -242,6 +242,18 @@ async fn media_count(c: &Client, f: &Fixture) -> Result<usize> {
     Ok(f.names(&c.sound_list().await?)?.len())
 }
 
+fn check_sound_list_count(subcase: &str, actual: usize) -> Result<()> {
+    let expected = match subcase {
+        "empty" => 0,
+        "singleton" => 1,
+        "normal" => 3,
+        "large" => 1200,
+        _ => return Err(Failed::Precondition),
+    };
+    println!("M8_MEASURE sound_count {actual}");
+    require(actual == expected)
+}
+
 async fn burst_record(c: &Client, number: u8) -> Result<()> {
     match number {
         47 => c.start_recording_speakers().await?,
@@ -376,16 +388,7 @@ async fn run(c: &Client, s: Scenario<'_>, f: &Fixture) -> Result<()> {
             let peak = c.recording_peak().await?.raw();
             println!("M8_MEASURE capture_peak {peak}");
         }
-        23 => {
-            let expected = match v {
-                "empty" => 0,
-                "singleton" => 1,
-                "large" => 1200,
-                _ => 3,
-            };
-            require(media_count(c, f).await? == expected)?;
-            println!("M8_MEASURE sound_count {expected}");
-        }
+        23 => check_sound_list_count(v, n)?,
         24 => {
             let part = c.sound_list_from(index).await?;
             require(n >= 2 && f.names(&part)? == names[1..])?;
@@ -622,6 +625,26 @@ fn level(subcase: &str) -> u8 {
         "maximum" => 100,
         _ => 37,
     }
+}
+
+#[test]
+fn fixture_sound_list_count_keeps_each_subcase_expectation() {
+    for (subcase, count) in [
+        ("empty", 0),
+        ("singleton", 1),
+        ("normal", 3),
+        ("large", 1200),
+    ] {
+        assert!(check_sound_list_count(subcase, count).is_ok());
+        assert!(matches!(
+            check_sound_list_count(subcase, count + 1),
+            Err(Failed::Observation)
+        ));
+    }
+    assert!(matches!(
+        check_sound_list_count("unknown", 3),
+        Err(Failed::Precondition)
+    ));
 }
 
 pub(super) fn live(selector: &str, effect: &str) {
