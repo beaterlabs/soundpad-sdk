@@ -1,0 +1,854 @@
+{
+  "scope_sha256": "78f0cc169e5fe7b50bf2e5b8beb37d537eb04b10ca402ea73a473c9ffa85d2da",
+  "revision": "95f1d8ce91b569d78d3879f74ccc92f41aa9daa3",
+  "tree": "bdca5e70d7d3de0cba769945e70afda000b538a9",
+  "lockfile_sha256": "c21ec2272243daa20c26a3ae8fab5865bc0a2fd887c581df7db635c9bb7c26c5",
+  "profile": {
+    "name": "steam-paid",
+    "app": 629520,
+    "build": 25351065,
+    "product": "4.0.35",
+    "rc": "1.1.2",
+    "image_sha256": "7c3249269bd6f33f6826a002b41b93c9f0fdb69b1c32b3d0f47aa039feadab4b",
+    "process_ref": "9ce9828f77568810"
+  },
+  "fixture": {
+    "id": "f118ee12a3c8ea37",
+    "manifest_sha256": "e391d5c56fa8f02937e13cb6b59dbe37fc71a550833fff983d777e75820199d1",
+    "namespace_sha256": "e9c63bd888fb6ee132c0278296072ab082898df96d6cc9b6e93bede07afe09d0",
+    "ordered_baseline": [
+      "01-anchor.wav",
+      "02-middle.wav",
+      "03-final.wav"
+    ]
+  },
+  "prior_failure": {
+    "sha256": "dd102ad4b6364ab653c48a716dfa52475fec18481ee594732eb174dc138d3e88",
+    "operator_observation_sha256": "8510f9f5760ef27025bf994c166f12ea4285a7cba8912555d5d05c70ebe1ceb9",
+    "operator_observation": "Unicode clip absent. No manual changes or restoration.",
+    "disposition": "Verify the ordered disposable baseline. I-31 remains on hold."
+  },
+  "cases": [
+    {
+      "toolchain": "1.100.1",
+      "case": "I-37",
+      "subcase": "campaign-audit",
+      "effect": "read-only",
+      "selector": "live_fixture_query",
+      "ordinal": 1
+    },
+    {
+      "toolchain": "1.100.1",
+      "case": "I-18",
+      "subcase": "all-count",
+      "effect": "read-only",
+      "selector": "live_fixture_query",
+      "ordinal": 2
+    },
+    {
+      "toolchain": "1.100.1",
+      "case": "I-26",
+      "subcase": "fixture-title",
+      "effect": "read-only",
+      "selector": "live_fixture_query",
+      "ordinal": 3
+    },
+    {
+      "toolchain": "1.100.1",
+      "case": "I-27",
+      "subcase": "idle",
+      "effect": "read-only",
+      "selector": "live_fixture_query",
+      "ordinal": 4
+    },
+    {
+      "toolchain": "1.100.1",
+      "case": "I-37",
+      "subcase": "maximum",
+      "effect": "read-only",
+      "selector": "live_fixture_query",
+      "ordinal": 5
+    },
+    {
+      "toolchain": "1.100.1",
+      "case": "I-38",
+      "subcase": "unmuted-baseline",
+      "effect": "read-only",
+      "selector": "live_fixture_query",
+      "ordinal": 6
+    },
+    {
+      "toolchain": "1.100.1",
+      "case": "I-19",
+      "subcase": "idle",
+      "effect": "read-only",
+      "selector": "live_fixture_query",
+      "ordinal": 7
+    },
+    {
+      "toolchain": "1.100.1",
+      "case": "I-20",
+      "subcase": "idle",
+      "effect": "read-only",
+      "selector": "live_fixture_query",
+      "ordinal": 8
+    },
+    {
+      "toolchain": "1.88.0",
+      "case": "I-37",
+      "subcase": "campaign-audit",
+      "effect": "read-only",
+      "selector": "live_fixture_query",
+      "ordinal": 9
+    },
+    {
+      "toolchain": "1.88.0",
+      "case": "I-18",
+      "subcase": "all-count",
+      "effect": "read-only",
+      "selector": "live_fixture_query",
+      "ordinal": 10
+    },
+    {
+      "toolchain": "1.88.0",
+      "case": "I-26",
+      "subcase": "fixture-title",
+      "effect": "read-only",
+      "selector": "live_fixture_query",
+      "ordinal": 11
+    },
+    {
+      "toolchain": "1.88.0",
+      "case": "I-27",
+      "subcase": "idle",
+      "effect": "read-only",
+      "selector": "live_fixture_query",
+      "ordinal": 12
+    },
+    {
+      "toolchain": "1.88.0",
+      "case": "I-37",
+      "subcase": "maximum",
+      "effect": "read-only",
+      "selector": "live_fixture_query",
+      "ordinal": 13
+    },
+    {
+      "toolchain": "1.88.0",
+      "case": "I-38",
+      "subcase": "unmuted-baseline",
+      "effect": "read-only",
+      "selector": "live_fixture_query",
+      "ordinal": 14
+    },
+    {
+      "toolchain": "1.88.0",
+      "case": "I-19",
+      "subcase": "idle",
+      "effect": "read-only",
+      "selector": "live_fixture_query",
+      "ordinal": 15
+    },
+    {
+      "toolchain": "1.88.0",
+      "case": "I-20",
+      "subcase": "idle",
+      "effect": "read-only",
+      "selector": "live_fixture_query",
+      "ordinal": 16
+    },
+    {
+      "toolchain": "1.100.1",
+      "case": "I-40",
+      "subcase": "campaign-mute-round-trip",
+      "effect": "mutation",
+      "selector": "live_fixture_mutation",
+      "ordinal": 17
+    },
+    {
+      "toolchain": "1.100.1",
+      "case": "I-37",
+      "subcase": "campaign-audit",
+      "effect": "read-only",
+      "selector": "live_fixture_query",
+      "ordinal": 18
+    },
+    {
+      "toolchain": "1.88.0",
+      "case": "I-40",
+      "subcase": "campaign-mute-round-trip",
+      "effect": "mutation",
+      "selector": "live_fixture_mutation",
+      "ordinal": 19
+    },
+    {
+      "toolchain": "1.88.0",
+      "case": "I-37",
+      "subcase": "campaign-audit",
+      "effect": "read-only",
+      "selector": "live_fixture_query",
+      "ordinal": 20
+    }
+  ],
+  "artifacts": {
+    "1.100.1": {
+      "test_sha256": "9d4b8a66ea7a4f6e75884567c40643fb106b692e62726a7fa571a06e9c5afa65",
+      "version": "1.100.1",
+      "rustc_commit": "20ddd01716a87c0fcf06ae4752d85a4abc15bcdf",
+      "rustc_sha256": "f541bdcfb8aa8d620aaefd9d61ef2766261e8aac163f63e210935093d72f92d2"
+    },
+    "1.88.0": {
+      "test_sha256": "bb412279be3dc85716230d32db6bdb953c48545bac177545e4aa6e0d9c643285",
+      "version": "1.88.0",
+      "rustc_commit": "6b00bc3880198600130e1cf62b8f8a93494488cc",
+      "rustc_sha256": "17e7448d6f213cdd41d1e4d8385a403e364c2b09c55b2b645f1afaf404adf1a6"
+    }
+  },
+  "limits": {
+    "campaign_seconds": 1500,
+    "child_seconds": 60.0,
+    "reap_seconds": 5.0,
+    "diagnostic_bytes": 32768,
+    "parallel_children": 1,
+    "recording_seconds": 0,
+    "automatic_retries": 0,
+    "maximum_recovery_audits": 7
+  },
+  "mutation": "Two reversible mute trials only. No audio playback or recording.",
+  "preconditions": [
+    "No concurrent Soundpad operations or fixture changes",
+    "Read-only preflight verifies stopped, unmuted Soundpad volume 100"
+  ],
+  "stop": "STOP file prevents new cases. Ctrl+C stops and holds the current attempt.",
+  "continuation": {
+    "previous_scope_sha256": "839bae8c7767f8d405801144acfcbe75a6d8bc37e7bd338a0e941f1c5f9432ce",
+    "previous_records_sha256": {
+      "approved.json": "bef33f26d0dd5af0f60522bbbfafea87ba2ecf680138825091009a87caf36cba",
+      "summary.json": "068913348ee71245e93a663dbc4adc6e8113757aa8f6fb77f8ef3c3e141d323e",
+      "first-failure.json": "235dfcf06e4ebfaa8e11cb2cccdfbe6eec51b6acf89d1e5fd7b21aa1639cd6d9"
+    },
+    "manual_restoration_sha256": "d497e37183ba51359611672d96166a4954adcf64509d1a834dd6763239efcc93",
+    "reported_volume_percent": 100,
+    "disposition": "Manual restoration reported. SDK restoration is unverified. I-31 and I-39 remain on hold."
+  },
+  "qualification": {
+    "continuation_receipts_sha256": {
+      "approved.json": "7b8c4fe4cab0d2e5cf620a14c68264f160d2e00154cbdfd38ca873c2a84b4f95",
+      "summary.json": "1f41a308ea2de13c04976d97d4059595a867a600d0370f5eed26cf39212a023f",
+      "case-01.json": "76e704a291ab0589b0510c040a0e7202faf5a6bf8d3717ac8d12450f98784440",
+      "case-14.json": "11e3b959431ee87eddea2f8d148243ee87d050eba2d76634cc5b87450bef33de"
+    },
+    "audit_by_toolchain": [
+      {
+        "toolchain": "1.100.1",
+        "case": "I-37",
+        "subcase": "campaign-audit",
+        "effect": "read-only",
+        "selector": "live_fixture_query"
+      },
+      {
+        "toolchain": "1.88.0",
+        "case": "I-37",
+        "subcase": "campaign-audit",
+        "effect": "read-only",
+        "selector": "live_fixture_query"
+      }
+    ],
+    "candidate_catalog": [
+      {
+        "case": "I-01",
+        "subcase": "index",
+        "disposition": "safe playback level, route or playback fixture oracle unavailable"
+      },
+      {
+        "case": "I-02",
+        "subcase": "speakers",
+        "disposition": "safe playback level, route or playback fixture oracle unavailable"
+      },
+      {
+        "case": "I-02",
+        "subcase": "microphone",
+        "disposition": "safe playback level, route or playback fixture oracle unavailable"
+      },
+      {
+        "case": "I-02",
+        "subcase": "both",
+        "disposition": "safe playback level, route or playback fixture oracle unavailable"
+      },
+      {
+        "case": "I-03",
+        "subcase": "previous",
+        "disposition": "requires-verified-fixture-playback-history"
+      },
+      {
+        "case": "I-04",
+        "subcase": "next",
+        "disposition": "requires-verified-fixture-playback-history"
+      },
+      {
+        "case": "I-05",
+        "subcase": "stop",
+        "disposition": "safe playback level, route or playback fixture oracle unavailable"
+      },
+      {
+        "case": "I-06",
+        "subcase": "pause",
+        "disposition": "safe playback level, route or playback fixture oracle unavailable"
+      },
+      {
+        "case": "I-06",
+        "subcase": "resume",
+        "disposition": "safe playback level, route or playback fixture oracle unavailable"
+      },
+      {
+        "case": "I-07",
+        "subcase": "forward",
+        "disposition": "safe playback level, route or playback fixture oracle unavailable"
+      },
+      {
+        "case": "I-07",
+        "subcase": "backward",
+        "disposition": "safe playback level, route or playback fixture oracle unavailable"
+      },
+      {
+        "case": "I-08",
+        "subcase": "zero",
+        "disposition": "safe playback level, route or playback fixture oracle unavailable"
+      },
+      {
+        "case": "I-08",
+        "subcase": "offset",
+        "disposition": "safe playback level, route or playback fixture oracle unavailable"
+      },
+      {
+        "case": "I-09",
+        "subcase": "bounded-default",
+        "disposition": "bounded capture termination and output restoration are unverified"
+      },
+      {
+        "case": "I-10",
+        "subcase": "bounded-stop",
+        "disposition": "requires an independently bounded active capture"
+      },
+      {
+        "case": "I-11",
+        "subcase": "unicode",
+        "disposition": "required app state, independent effect oracle or restoration unavailable"
+      },
+      {
+        "case": "I-11",
+        "subcase": "comma",
+        "disposition": "required app state, independent effect oracle or restoration unavailable"
+      },
+      {
+        "case": "I-11",
+        "subcase": "parentheses",
+        "disposition": "required app state, independent effect oracle or restoration unavailable"
+      },
+      {
+        "case": "I-11",
+        "subcase": "spaces",
+        "disposition": "required app state, independent effect oracle or restoration unavailable"
+      },
+      {
+        "case": "I-11",
+        "subcase": "backslash",
+        "disposition": "required app state, independent effect oracle or restoration unavailable"
+      },
+      {
+        "case": "I-12",
+        "subcase": "reset",
+        "disposition": "required app state, independent effect oracle or restoration unavailable"
+      },
+      {
+        "case": "I-13",
+        "subcase": "previous-hit-wrap",
+        "disposition": "required app state, independent effect oracle or restoration unavailable"
+      },
+      {
+        "case": "I-14",
+        "subcase": "next-hit-wrap",
+        "disposition": "required app state, independent effect oracle or restoration unavailable"
+      },
+      {
+        "case": "I-15",
+        "subcase": "row",
+        "disposition": "required app state, independent effect oracle or restoration unavailable"
+      },
+      {
+        "case": "I-16",
+        "subcase": "up",
+        "disposition": "required app state, independent effect oracle or restoration unavailable"
+      },
+      {
+        "case": "I-16",
+        "subcase": "down",
+        "disposition": "required app state, independent effect oracle or restoration unavailable"
+      },
+      {
+        "case": "I-17",
+        "subcase": "first",
+        "disposition": "required app state, independent effect oracle or restoration unavailable"
+      },
+      {
+        "case": "I-17",
+        "subcase": "invalid",
+        "disposition": "required app state, independent effect oracle or restoration unavailable"
+      },
+      {
+        "case": "I-18",
+        "subcase": "all-count",
+        "disposition": "planned"
+      },
+      {
+        "case": "I-19",
+        "subcase": "idle",
+        "disposition": "planned"
+      },
+      {
+        "case": "I-19",
+        "subcase": "paused",
+        "disposition": "required app state, independent effect oracle or restoration unavailable"
+      },
+      {
+        "case": "I-20",
+        "subcase": "idle",
+        "disposition": "planned"
+      },
+      {
+        "case": "I-20",
+        "subcase": "active",
+        "disposition": "required app state, independent effect oracle or restoration unavailable"
+      },
+      {
+        "case": "I-21",
+        "subcase": "idle",
+        "disposition": "recording state is not independently established"
+      },
+      {
+        "case": "I-21",
+        "subcase": "capture",
+        "disposition": "recording state is not independently established"
+      },
+      {
+        "case": "I-22",
+        "subcase": "idle",
+        "disposition": "recording state is not independently established"
+      },
+      {
+        "case": "I-22",
+        "subcase": "silence",
+        "disposition": "recording state is not independently established"
+      },
+      {
+        "case": "I-22",
+        "subcase": "signal",
+        "disposition": "recording state is not independently established"
+      },
+      {
+        "case": "I-23",
+        "subcase": "empty",
+        "disposition": "required app state, independent effect oracle or restoration unavailable"
+      },
+      {
+        "case": "I-23",
+        "subcase": "singleton",
+        "disposition": "required app state, independent effect oracle or restoration unavailable"
+      },
+      {
+        "case": "I-23",
+        "subcase": "normal",
+        "disposition": "previous_read_only_pass"
+      },
+      {
+        "case": "I-23",
+        "subcase": "large",
+        "disposition": "required app state, independent effect oracle or restoration unavailable"
+      },
+      {
+        "case": "I-23",
+        "subcase": "campaign-baseline",
+        "disposition": "previous_read_only_pass"
+      },
+      {
+        "case": "I-24",
+        "subcase": "from-two",
+        "disposition": "previous_read_only_pass"
+      },
+      {
+        "case": "I-25",
+        "subcase": "two-through-three",
+        "disposition": "previous_read_only_pass"
+      },
+      {
+        "case": "I-25",
+        "subcase": "singleton",
+        "disposition": "previous_read_only_pass"
+      },
+      {
+        "case": "I-26",
+        "subcase": "fixture-title",
+        "disposition": "planned"
+      },
+      {
+        "case": "I-27",
+        "subcase": "idle",
+        "disposition": "planned"
+      },
+      {
+        "case": "I-27",
+        "subcase": "active",
+        "disposition": "required app state, independent effect oracle or restoration unavailable"
+      },
+      {
+        "case": "I-28",
+        "subcase": "stopped",
+        "disposition": "previous_read_only_pass"
+      },
+      {
+        "case": "I-28",
+        "subcase": "playing",
+        "disposition": "required app state, independent effect oracle or restoration unavailable"
+      },
+      {
+        "case": "I-28",
+        "subcase": "paused",
+        "disposition": "required app state, independent effect oracle or restoration unavailable"
+      },
+      {
+        "case": "I-28",
+        "subcase": "seeking",
+        "disposition": "required app state, independent effect oracle or restoration unavailable"
+      },
+      {
+        "case": "I-29",
+        "subcase": "product-version",
+        "disposition": "previous_read_only_pass"
+      },
+      {
+        "case": "I-30",
+        "subcase": "remote-control-version",
+        "disposition": "previous_read_only_pass"
+      },
+      {
+        "case": "I-31",
+        "subcase": "unicode-path",
+        "disposition": "Unicode append outcome unresolved"
+      },
+      {
+        "case": "I-32",
+        "subcase": "insert",
+        "disposition": "depends on unresolved Unicode insertion"
+      },
+      {
+        "case": "I-33",
+        "subcase": "list-only",
+        "disposition": "required app state, independent effect oracle or restoration unavailable"
+      },
+      {
+        "case": "I-33",
+        "subcase": "disk-confirmation",
+        "disposition": "requires-independently-verified-deletion-targets"
+      },
+      {
+        "case": "I-34",
+        "subcase": "undo",
+        "disposition": "requires-verified-fixture-history"
+      },
+      {
+        "case": "I-35",
+        "subcase": "redo",
+        "disposition": "requires-verified-fixture-history"
+      },
+      {
+        "case": "I-36",
+        "subcase": "saved",
+        "disposition": "requires-verified-active-save-target"
+      },
+      {
+        "case": "I-36",
+        "subcase": "unsaved",
+        "disposition": "requires-verified-active-save-target"
+      },
+      {
+        "case": "I-37",
+        "subcase": "zero",
+        "disposition": "required app state, independent effect oracle or restoration unavailable"
+      },
+      {
+        "case": "I-37",
+        "subcase": "mid",
+        "disposition": "required app state, independent effect oracle or restoration unavailable"
+      },
+      {
+        "case": "I-37",
+        "subcase": "maximum",
+        "disposition": "planned"
+      },
+      {
+        "case": "I-37",
+        "subcase": "campaign-volume-baseline",
+        "disposition": "previous_read_only_pass"
+      },
+      {
+        "case": "I-37",
+        "subcase": "campaign-audit",
+        "disposition": "planned"
+      },
+      {
+        "case": "I-38",
+        "subcase": "explicit",
+        "disposition": "required app state, independent effect oracle or restoration unavailable"
+      },
+      {
+        "case": "I-38",
+        "subcase": "zero",
+        "disposition": "required app state, independent effect oracle or restoration unavailable"
+      },
+      {
+        "case": "I-38",
+        "subcase": "unmuted-baseline",
+        "disposition": "planned"
+      },
+      {
+        "case": "I-39",
+        "subcase": "zero",
+        "disposition": "volume mutation outcome unresolved"
+      },
+      {
+        "case": "I-39",
+        "subcase": "mid",
+        "disposition": "volume mutation outcome unresolved"
+      },
+      {
+        "case": "I-39",
+        "subcase": "maximum",
+        "disposition": "volume mutation outcome unresolved"
+      },
+      {
+        "case": "I-39",
+        "subcase": "campaign-restore-mid",
+        "disposition": "volume mutation outcome unresolved"
+      },
+      {
+        "case": "I-40",
+        "subcase": "mute",
+        "disposition": "required app state, independent effect oracle or restoration unavailable"
+      },
+      {
+        "case": "I-40",
+        "subcase": "unmute",
+        "disposition": "required app state, independent effect oracle or restoration unavailable"
+      },
+      {
+        "case": "I-40",
+        "subcase": "campaign-mute-round-trip",
+        "disposition": "planned"
+      },
+      {
+        "case": "I-41",
+        "subcase": "responsive",
+        "disposition": "previous_read_only_pass"
+      },
+      {
+        "case": "I-41",
+        "subcase": "absent",
+        "disposition": "requires-stopped-app"
+      },
+      {
+        "case": "I-42",
+        "subcase": "selected",
+        "disposition": "safe playback level, route or playback fixture oracle unavailable"
+      },
+      {
+        "case": "I-43",
+        "subcase": "current",
+        "disposition": "requires-verified-fixture-playback-history"
+      },
+      {
+        "case": "I-44",
+        "subcase": "previously-played",
+        "disposition": "requires-verified-fixture-playback-history"
+      },
+      {
+        "case": "I-45",
+        "subcase": "root",
+        "disposition": "independently identified category fixture and restoration unavailable"
+      },
+      {
+        "case": "I-45",
+        "subcase": "child",
+        "disposition": "independently identified category fixture and restoration unavailable"
+      },
+      {
+        "case": "I-46",
+        "subcase": "category-position",
+        "disposition": "depends on Unicode insertion and verified category fixture"
+      },
+      {
+        "case": "I-47",
+        "subcase": "bounded-speakers",
+        "disposition": "bounded capture termination and output restoration are unverified"
+      },
+      {
+        "case": "I-48",
+        "subcase": "bounded-microphone",
+        "disposition": "bounded capture termination and output restoration are unverified"
+      },
+      {
+        "case": "I-49",
+        "subcase": "explicit",
+        "disposition": "independently identified category fixture and restoration unavailable"
+      },
+      {
+        "case": "I-50",
+        "subcase": "previous-category",
+        "disposition": "independently identified category fixture and restoration unavailable"
+      },
+      {
+        "case": "I-51",
+        "subcase": "next-category",
+        "disposition": "independently identified category fixture and restoration unavailable"
+      },
+      {
+        "case": "I-52",
+        "subcase": "remove-category",
+        "disposition": "independently identified category fixture and restoration unavailable"
+      },
+      {
+        "case": "I-53",
+        "subcase": "metadata",
+        "disposition": "independently identified category fixture and restoration unavailable"
+      },
+      {
+        "case": "I-53",
+        "subcase": "sounds",
+        "disposition": "independently identified category fixture and restoration unavailable"
+      },
+      {
+        "case": "I-53",
+        "subcase": "icons",
+        "disposition": "independently identified category fixture and restoration unavailable"
+      },
+      {
+        "case": "I-53",
+        "subcase": "both",
+        "disposition": "independently identified category fixture and restoration unavailable"
+      },
+      {
+        "case": "I-53",
+        "subcase": "large-icons",
+        "disposition": "independently identified category fixture and restoration unavailable"
+      },
+      {
+        "case": "I-54",
+        "subcase": "metadata",
+        "disposition": "independently identified category fixture and restoration unavailable"
+      },
+      {
+        "case": "I-54",
+        "subcase": "sounds",
+        "disposition": "independently identified category fixture and restoration unavailable"
+      },
+      {
+        "case": "I-54",
+        "subcase": "icons",
+        "disposition": "independently identified category fixture and restoration unavailable"
+      },
+      {
+        "case": "I-54",
+        "subcase": "both",
+        "disposition": "independently identified category fixture and restoration unavailable"
+      },
+      {
+        "case": "I-55",
+        "subcase": "explicit-speakers",
+        "disposition": "safe playback level, route or playback fixture oracle unavailable"
+      },
+      {
+        "case": "I-55",
+        "subcase": "explicit-microphone",
+        "disposition": "safe playback level, route or playback fixture oracle unavailable"
+      },
+      {
+        "case": "I-55",
+        "subcase": "explicit-both",
+        "disposition": "safe playback level, route or playback fixture oracle unavailable"
+      },
+      {
+        "case": "I-55",
+        "subcase": "current-speakers",
+        "disposition": "safe playback level, route or playback fixture oracle unavailable"
+      },
+      {
+        "case": "I-55",
+        "subcase": "current-microphone",
+        "disposition": "safe playback level, route or playback fixture oracle unavailable"
+      },
+      {
+        "case": "I-55",
+        "subcase": "current-both",
+        "disposition": "safe playback level, route or playback fixture oracle unavailable"
+      },
+      {
+        "case": "I-56",
+        "subcase": "speakers",
+        "disposition": "safe playback level, route or playback fixture oracle unavailable"
+      },
+      {
+        "case": "I-56",
+        "subcase": "microphone",
+        "disposition": "safe playback level, route or playback fixture oracle unavailable"
+      },
+      {
+        "case": "I-56",
+        "subcase": "both",
+        "disposition": "safe playback level, route or playback fixture oracle unavailable"
+      },
+      {
+        "case": "I-57",
+        "subcase": "explicit-speakers",
+        "disposition": "safe playback level, route or playback fixture oracle unavailable"
+      },
+      {
+        "case": "I-57",
+        "subcase": "explicit-microphone",
+        "disposition": "safe playback level, route or playback fixture oracle unavailable"
+      },
+      {
+        "case": "I-57",
+        "subcase": "explicit-both",
+        "disposition": "safe playback level, route or playback fixture oracle unavailable"
+      },
+      {
+        "case": "I-57",
+        "subcase": "current-speakers",
+        "disposition": "safe playback level, route or playback fixture oracle unavailable"
+      },
+      {
+        "case": "I-57",
+        "subcase": "current-microphone",
+        "disposition": "safe playback level, route or playback fixture oracle unavailable"
+      },
+      {
+        "case": "I-57",
+        "subcase": "current-both",
+        "disposition": "safe playback level, route or playback fixture oracle unavailable"
+      },
+      {
+        "case": "I-58",
+        "subcase": "trial-status",
+        "disposition": "previous_read_only_pass"
+      }
+    ],
+    "quarantine": "Read-only assertion or recognized unknown value, complete evidence, then an independent audit",
+    "dependent_cases": {
+      "I-37/maximum": [
+        "I-40/campaign-mute-round-trip"
+      ],
+      "I-38/unmuted-baseline": [
+        "I-40/campaign-mute-round-trip"
+      ]
+    }
+  }
+}

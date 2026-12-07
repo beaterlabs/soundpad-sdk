@@ -1,0 +1,12 @@
+# Steam paid comprehensive campaign attempt
+
+The session ran on Windows against Steam app 629520, build 25351065, product 4.0.35 and RC 1.1.2. The [approved scope](approved.json) binds SDK revision `95f1d8ce91b569d78d3879f74ccc92f41aa9daa3`, both pinned toolchains and their test executables, the running process, and the generated three-clip fixture. The [preceding continuation](../m8-continuation-e1d911a/README.md) passed all 14 read-only invocations after the operator manually restored the volume to 100. This is separate from the earlier M4.3 and M8.2 records.
+
+Of 20 planned invocations, 14 passed, two failed, one was quarantined and three were unattempted. One additional recovery audit passed. Both toolchains verified the scratch baseline, total count, idle status shape, maximum volume, unmuted state, and idle playback position and duration. The [summary](summary.json) lists actual execution order. The [coverage register](coverage.json) lists the disposition of every selected and excluded subcase across all 58 Steam paid forms.
+
+- I-26 failed because the decoded list title did not contain the required `m8-fixture` marker. The title itself was excluded from the retained record. Native settlement and the independent fixture audit passed, so the corresponding toolchain case was quarantined and unrelated read-only work continued. [First failure](first-failure.json) · [Audit](audit-03.json)
+- I-40 stopped the campaign. The first SDK toggle acknowledged before the assertion mismatch, and native settlement and generated WAV integrity were confirmed. The retained diagnostics cannot identify which readback failed, whether a restoration toggle was sent, or the final speaker mute and volume. Restoration remains unverified. The campaign issued no replay. The remaining mute invocation and both final audits were unattempted. [Mutation receipt](attempt-17.json)
+
+I-31 and I-39 remain held under their original evidence. No playback or recording was attempted. Cases that need an independently verified library destination, safe route and level, bounded capture, or reliable restoration remain open. Independent review verified the campaign policy before the live attempt. Both pinned toolchains passed synthetic qualification. [Campaign review and outstanding safeguards](../../../M8_CAMPAIGN_QUALIFICATION.md)
+
+[SHA256SUMS](SHA256SUMS) covers the retained copies with CRLF normalized to LF. The archive excludes raw child output, personal paths, and audio files.

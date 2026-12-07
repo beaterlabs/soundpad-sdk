@@ -22,6 +22,8 @@ The approved campaign passed eleven exact Rust 1.100.1 read-only invocations, in
 
 The maintainer reported manually restoring the Soundpad UI volume to 100%. I-39 remains failed with automatic restoration unverified. The read-only continuation requires a fresh volume check and excludes both held mutations. [Manual report](reviews/evidence/m8/m8-i39-restoration.json) · [Investigation and continuation](reviews/M8_CAMPAIGN_QUALIFICATION.md#i-39-investigation-and-continued-scope)
 
+The read-only continuation passed all 14 slots. The subsequent comprehensive campaign recorded outcomes or outstanding prerequisites for all 117 cataloged Steam paid subcases. Retained harness receipts now contain a passing observation for at least one subcase of 14 of the 58 Steam paid forms. I-26's failed title assertion was quarantined after a successful recovery audit. I-40 failed effect verification and stopped the campaign with restoration unverified. [Continuation evidence](reviews/evidence/m8/m8-continuation-e1d911a/README.md) · [Comprehensive attempt](reviews/evidence/m8/m8-qualification-95f1d8c/README.md)
+
 ## Wire forms
 
 | ID | Min RC | Wire form and types | Purpose | Client method and success | Reply and errors | State/retry | Trial | Upstream | Tests | Integration scenario |

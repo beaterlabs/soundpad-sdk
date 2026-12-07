@@ -1,0 +1,127 @@
+{
+  "scope_sha256": "78f0cc169e5fe7b50bf2e5b8beb37d537eb04b10ca402ea73a473c9ffa85d2da",
+  "reason": "unresolved_first_failure",
+  "results": [
+    {
+      "ordinal": 1,
+      "case": "I-37",
+      "subcase": "campaign-audit",
+      "toolchain": "1.100.1",
+      "outcome": "passed"
+    },
+    {
+      "ordinal": 2,
+      "case": "I-18",
+      "subcase": "all-count",
+      "toolchain": "1.100.1",
+      "outcome": "passed"
+    },
+    {
+      "ordinal": 3,
+      "case": "I-26",
+      "subcase": "fixture-title",
+      "toolchain": "1.100.1",
+      "outcome": "failed",
+      "after_failure_audit": "passed"
+    },
+    {
+      "ordinal": 4,
+      "case": "I-27",
+      "subcase": "idle",
+      "toolchain": "1.100.1",
+      "outcome": "passed"
+    },
+    {
+      "ordinal": 5,
+      "case": "I-37",
+      "subcase": "maximum",
+      "toolchain": "1.100.1",
+      "outcome": "passed"
+    },
+    {
+      "ordinal": 6,
+      "case": "I-38",
+      "subcase": "unmuted-baseline",
+      "toolchain": "1.100.1",
+      "outcome": "passed"
+    },
+    {
+      "ordinal": 7,
+      "case": "I-19",
+      "subcase": "idle",
+      "toolchain": "1.100.1",
+      "outcome": "passed"
+    },
+    {
+      "ordinal": 8,
+      "case": "I-20",
+      "subcase": "idle",
+      "toolchain": "1.100.1",
+      "outcome": "passed"
+    },
+    {
+      "ordinal": 9,
+      "case": "I-37",
+      "subcase": "campaign-audit",
+      "toolchain": "1.88.0",
+      "outcome": "passed"
+    },
+    {
+      "ordinal": 10,
+      "case": "I-18",
+      "subcase": "all-count",
+      "toolchain": "1.88.0",
+      "outcome": "passed"
+    },
+    {
+      "ordinal": 11,
+      "case": "I-26",
+      "subcase": "fixture-title",
+      "toolchain": "1.88.0",
+      "outcome": "quarantined"
+    },
+    {
+      "ordinal": 12,
+      "case": "I-27",
+      "subcase": "idle",
+      "toolchain": "1.88.0",
+      "outcome": "passed"
+    },
+    {
+      "ordinal": 13,
+      "case": "I-37",
+      "subcase": "maximum",
+      "toolchain": "1.88.0",
+      "outcome": "passed"
+    },
+    {
+      "ordinal": 14,
+      "case": "I-38",
+      "subcase": "unmuted-baseline",
+      "toolchain": "1.88.0",
+      "outcome": "passed"
+    },
+    {
+      "ordinal": 15,
+      "case": "I-19",
+      "subcase": "idle",
+      "toolchain": "1.88.0",
+      "outcome": "passed"
+    },
+    {
+      "ordinal": 16,
+      "case": "I-20",
+      "subcase": "idle",
+      "toolchain": "1.88.0",
+      "outcome": "passed"
+    },
+    {
+      "ordinal": 17,
+      "case": "I-40",
+      "subcase": "campaign-mute-round-trip",
+      "toolchain": "1.100.1",
+      "outcome": "failed"
+    }
+  ],
+  "planned": 20
+}
