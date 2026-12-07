@@ -286,6 +286,10 @@ def inspect(result, selection, selector):
         if len(typed) == 1:
             kind, command = typed[0]
             record["read_protocol_failure"] = {"kind": kind, "command": command}
+        application = re.findall(r"(?m)^M8_READ_APPLICATION (\d{1,5})\|([A-Za-z]{1,32})\r?$", output)
+        if len(application) == 1:
+            code, command = application[0]
+            record["read_application_failure"] = {"code": int(code), "command": command}
     if selection == ("I-31", "unicode-path") and complete and selected and result.grant_delivered:
         typed = re.findall(
             r"(?m)^M8_APPEND_ERROR (baseline-read|append|post-append-read)\|([A-Za-z]{1,30})\|"

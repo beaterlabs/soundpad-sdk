@@ -168,6 +168,40 @@ class QualificationTests(unittest.TestCase):
         invalid_xml["read_protocol_failure"]["command"] = "GetSoundlist"
         self.assertFalse(qualification.recoverable(tree, invalid_xml))
 
+    def test_sparse_category_inventory_and_rejection_are_isolated(self):
+        rows = qualification.observation_inventory(sparse=True)
+        self.assertEqual(len(rows), 12)
+        for toolchain in live.TOOLCHAINS:
+            selected = [qualification.key(row) for row in rows if row["toolchain"] == toolchain]
+            self.assertEqual(selected, [qualification.AUDIT, *qualification.SPARSE_READS, qualification.AUDIT])
+        self.assertTrue(all(row["effect"] == "read-only" and row["selector"] == "live_fixture_query" for row in rows))
+        rejection = {**self.failure(), "child_failure_stage": "query",
+                     "read_application_failure": {"code": 404, "command": "GetCategory"}}
+        self.assertTrue(qualification.recoverable(rows[1], rejection))
+        self.assertFalse(qualification.recoverable(rows[1], {**rejection, "settlement": "unconfirmed"}))
+        self.assertFalse(qualification.recoverable(rows[1], {**rejection, "read_application_failure": {
+            "code": 404, "command": "GetSoundlist"}}))
+        named = qualification.row(live.TOOLCHAINS[0], ("I-54", "campaign-category-metadata"))
+        self.assertFalse(qualification.recoverable(named, rejection))
+
+    def test_sparse_reference_requires_archived_and_scratch_evidence_to_match(self):
+        with tempfile.TemporaryDirectory() as temp:
+            original = Path(temp) / "campaign"
+            source = original.with_name(original.name + "-qualification-post-i40-observations")
+            archive = qualification.OBSERVATIONS
+            for name in ("approved.json", "summary.json", "attempt-08.json", "attempt-21.json", "audit-09.json"):
+                path = source / name
+                if name.startswith(("attempt-", "audit-")):
+                    path = source / name.removesuffix(".json") / "case/result.json"
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes((archive / name).read_bytes())
+            plan = json.loads((source / "approved.json").read_bytes())
+            reference = qualification.sparse_reference(plan, original)
+            self.assertEqual(reference["observations_scope_sha256"], qualification.OBSERVATION_SCOPE)
+            (source / "attempt-21/case/result.json").write_bytes(b"{}")
+            with self.assertRaisesRegex(live.Denied, "prior_observation_receipt_changed"):
+                qualification.sparse_reference(plan, original)
+
     def test_missing_fixture_category_quarantines_family_after_recovery_audit(self):
         for audit_pass in (True, False):
             with self.subTest(audit_pass=audit_pass), tempfile.TemporaryDirectory() as temp:

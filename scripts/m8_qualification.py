@@ -19,6 +19,8 @@ MUTE_SCOPE = "78f0cc169e5fe7b50bf2e5b8beb37d537eb04b10ca402ea73a473c9ffa85d2da"
 MUTE_CONFIRMATION = BASE.with_name("m8-i40-operator-confirmation.json")
 RESTORED = BASE.with_name("m8-post-i40-ccdcf0b")
 RESTORED_SCOPE = "22afd8ee85a2612fa4b7e48f2ec09250e1e0e32e9116431e590ca9c193f5bb93"
+OBSERVATIONS = BASE.with_name("m8-observations-0e01bc0")
+OBSERVATION_SCOPE = "cf506644ddb4881a29772d04f914ccda3d2a0dba5c8ca011f94c47c228f7b738"
 AUDIT = ("I-37", "campaign-audit")
 MUTE = ("I-40", "campaign-mute-round-trip")
 READS = (("I-18", "all-count"), ("I-26", "fixture-title"), ("I-27", "idle"),
@@ -40,6 +42,8 @@ OBSERVATION_METRICS = {
 }
 CATEGORY_METRICS = {"category_count", "category_sound_entries", "category_icon_fields"}
 NO_CATEGORY_DEPENDENTS = {selection for selection in FIXTURE_READS if selection[0] == "I-54"}
+SPARSE_READS = {("I-54", f"campaign-sparse-{variant}"): ("InvalidXml", {"GetCategories", "GetCategory"})
+                for variant in ("metadata", "sounds", "icons", "both")}
 
 
 def key(row):
@@ -72,11 +76,50 @@ def post_mute_inventory():
             for index, item in enumerate(final_audits, 1)]
 
 
-def observation_inventory():
+def observation_inventory(sparse=False):
+    cases = SPARSE_READS if sparse else FIXTURE_READS
     rows = [row(toolchain, selection) for toolchain in live.TOOLCHAINS
-            for selection in (AUDIT, *FIXTURE_READS, AUDIT)]
+            for selection in (AUDIT, *cases, AUDIT)]
     live.require(all(item["effect"] == "read-only" for item in rows), "observation_inventory_not_read_only")
     return [{**item, "ordinal": index} for index, item in enumerate(rows, 1)]
+
+
+def sparse_reference(document, original):
+    source = original.with_name(original.name + "-qualification-post-i40-observations")
+    live.require(not any((source / name).exists() for name in (".active-invocation", "STOP"))
+                 and not any(source.glob("*/.active-invocation")), "prior_observation_held")
+    checksums = (OBSERVATIONS / "SHA256SUMS").read_text(encoding="ascii").splitlines()
+    anchors = {}
+    records = {}
+    for name in ("approved.json", "summary.json", "attempt-08.json", "attempt-21.json", "audit-09.json"):
+        raw = (OBSERVATIONS / name).read_bytes().replace(b"\r\n", b"\n")
+        relative = name if not name.startswith(("attempt-", "audit-")) else name[:-5] + "/case/result.json"
+        anchors[name] = hashlib.sha256(raw).hexdigest()
+        live.require(f"{anchors[name]}  {name}" in checksums
+                     and (source / relative).read_bytes().replace(b"\r\n", b"\n") == raw,
+                     "prior_observation_receipt_changed")
+        records[name] = json.loads(raw)
+    previous = records["approved.json"]
+    live.require(previous.pop("scope_sha256") == OBSERVATION_SCOPE == campaign.scope_digest(previous)
+                 and previous["cases"] == observation_inventory()
+                 and previous["fixture"] == document["fixture"] and previous["profile"] == document["profile"]
+                 and previous["restored_fixture"] == document["restored_fixture"], "prior_observation_identity_changed")
+    summary = records["summary.json"]
+    live.require(summary["scope_sha256"] == OBSERVATION_SCOPE and summary["reason"] == "completed_with_quarantine"
+                 and [row["ordinal"] for row in summary["results"]] == list(range(1, 27))
+                 and summary["results"][8]["outcome"] == "blocked", "prior_observation_incomplete")
+    for name, toolchain in zip(("attempt-08.json", "attempt-21.json"), live.TOOLCHAINS, strict=True):
+        receipt = records[name]
+        live.require(key(receipt) == ("I-53", "campaign-category-both") and receipt["toolchain"] == toolchain
+                     and receipt["campaign_scope_sha256"] == OBSERVATION_SCOPE
+                     and receipt["outcome"] == "passed" and receipt["settlement"] == "confirmed"
+                     and receipt["measurements"] == {"category_count": 1, "category_sound_entries": 0,
+                                                     "category_icon_fields": 1}, "sparse_category_reference_missing")
+    audit = records["audit-09.json"]
+    live.require(key(audit) == AUDIT and audit["outcome"] == "passed" and audit["settlement"] == "confirmed"
+                 and audit["campaign_scope_sha256"] == OBSERVATION_SCOPE
+                 and audit["measurements"]["volume_before"] == 100, "sparse_category_recovery_unverified")
+    return {"observations_scope_sha256": OBSERVATION_SCOPE, "receipt_lf_sha256": anchors}
 
 
 def restored_evidence(document, original):
@@ -189,9 +232,9 @@ def preflight(document, fixture):
     return {name: digest for name, (_, digest) in archived.items()}
 
 
-def coverage(observe=False):
+def coverage(observe=False, sparse=False):
     catalog = live.scenario_catalog()
-    selected = {key(item) for item in (observation_inventory() if observe else inventory())}
+    selected = {key(item) for item in (observation_inventory(sparse) if observe else inventory())}
     covered = {key(item) for item in campaign.continuation_inventory()}
     blockers = {
         31: "Unicode append outcome unresolved", 32: "depends on unresolved Unicode insertion",
@@ -208,6 +251,9 @@ def coverage(observe=False):
         covered.update((set(READS) - {("I-26", "fixture-title")}) | IDLE.keys())
         quarantine[("I-26", "fixture-title")] = "named fixture title assertion failed; renamed library unavailable"
         blockers[40] = "mute mutation and original automatic restoration unresolved"
+    if sparse:
+        covered.update(set(FIXTURE_READS) - NO_CATEGORY_DEPENDENTS)
+        quarantine.update(dict.fromkeys(NO_CATEGORY_DEPENDENTS, "populated category prerequisite absent"))
     report = []
     for selection, entry in catalog.items():
         form = int(selection[0][2:])
@@ -231,7 +277,7 @@ def coverage(observe=False):
     return report
 
 
-def plan(fixture, binaries, post_mute=False, observe=False):
+def plan(fixture, binaries, post_mute=False, observe=False, sparse=False):
     document, process = campaign.plan(fixture, binaries, continuation=True)
     document["qualification"] = {"continuation_receipts_sha256": preflight(document, fixture),
                                  "audit_by_toolchain": [row(t, AUDIT) for t in live.TOOLCHAINS],
@@ -242,19 +288,19 @@ def plan(fixture, binaries, post_mute=False, observe=False):
     document["cases"] = inventory()
     document["mutation"] = "Two reversible mute trials only. No audio playback or recording."
     document["limits"]["maximum_recovery_audits"] = len(READS) + len(IDLE)
-    if post_mute or observe:
+    if post_mute or observe or sparse:
         original = campaign.original_root(fixture, document["fixture"]["id"])
         document["post_mute"] = post_mute_evidence(document, original)
         document["cases"] = post_mute_inventory()
         document["mutation"] = "None. Only settle the two pending read-only baseline audits."
         document["limits"]["maximum_recovery_audits"] = 0
         document["qualification"].pop("candidate_catalog")
-    if observe:
+    if observe or sparse:
         document["restored_fixture"] = restored_evidence(document, original)
-        document["cases"] = observation_inventory()
+        document["cases"] = observation_inventory(sparse)
         document["mutation"] = "None. Only read-only observations against the existing generated-clip library."
         document["limits"]["maximum_recovery_audits"] = len(FIXTURE_READS)
-        document["qualification"]["candidate_catalog"] = coverage(observe=True)
+        document["qualification"]["candidate_catalog"] = coverage(observe=True, sparse=sparse)
         document["qualification"]["quarantine"] = (
             "Complete settled read-only assertion mismatches, case-matched protocol errors, or missing "
             "fixture category require a passing independent fixture audit before continuation."
@@ -262,6 +308,14 @@ def plan(fixture, binaries, post_mute=False, observe=False):
         document["qualification"]["dependent_cases"] = {
             "no_fixture_category": sorted("/".join(selection) for selection in NO_CATEGORY_DEPENDENTS)
         }
+    if sparse:
+        document["sparse_category"] = sparse_reference(document, original)
+        document["limits"]["maximum_recovery_audits"] = len(SPARSE_READS)
+        document["qualification"]["quarantine"] = (
+            "Settled read-only assertion mismatches, matched XML rejection or GetCategory application rejection "
+            "require a passing independent fixture audit."
+        )
+        document["qualification"]["dependent_cases"] = {}
     return document, process
 
 
@@ -276,7 +330,7 @@ class Permit(campaign.Permit):
         if selection == AUDIT:
             live.require(record.get("measurements", {}).get("volume_before") == 100,
                          "qualification_baseline_unverified")
-        if selection in FIXTURE_READS:
+        if selection in FIXTURE_READS or selection in SPARSE_READS:
             measurements = record.get("measurements", {})
             expected = OBSERVATION_METRICS.get(selection[1], CATEGORY_METRICS)
             live.require(set(measurements) == expected and all(type(v) is int and v >= 0 for v in measurements.values())
@@ -306,10 +360,15 @@ def recoverable(item, result):
     if result.get("child_failure_stage") == "observation_mismatch":
         return True
     selection = key(item)
-    if selection in FIXTURE_READS:
-        if item["case"] == "I-54" and result.get("child_failure_stage") == "no_fixture_category":
+    reads = FIXTURE_READS | SPARSE_READS
+    if selection in reads:
+        if selection in NO_CATEGORY_DEPENDENTS and result.get("child_failure_stage") == "no_fixture_category":
             return True
-        kind, commands = FIXTURE_READS[selection]
+        if selection in SPARSE_READS and result.get("child_failure_stage") == "query":
+            application = result.get("read_application_failure", {})
+            if application.get("command") == "GetCategory" and type(application.get("code")) is int:
+                return True
+        kind, commands = reads[selection]
         typed = result.get("read_protocol_failure", {})
         return (result.get("child_failure_stage") == "query" and typed.get("kind") == kind
                 and typed.get("command") in commands)
@@ -322,9 +381,10 @@ def run(document, process, fixture, binaries, approval):
     scope = campaign.scope_digest(document)
     post_mute = "post_mute" in document
     observe = "restored_fixture" in document
-    expected_cases = observation_inventory() if observe else post_mute_inventory() if post_mute else inventory()
+    sparse = "sparse_category" in document
+    expected_cases = observation_inventory(sparse) if observe else post_mute_inventory() if post_mute else inventory()
     live.require(approval == scope, "qualification_scope_mismatch")
-    live.require(document["cases"] == expected_cases and (not observe or post_mute)
+    live.require(document["cases"] == expected_cases and (not observe or post_mute) and (not sparse or observe)
                  and document["qualification"]["audit_by_toolchain"] == [row(t, AUDIT) for t in live.TOOLCHAINS]
                  and document["fixture"]["namespace_sha256"] == campaign.fixture_namespace(fixture),
                  "qualification_plan_changed")
@@ -340,6 +400,9 @@ def run(document, process, fixture, binaries, approval):
         live.require(document["restored_fixture"] == restored_evidence(document, original),
                      "restored_qualification_evidence_changed")
         suffix += "-observations"
+    if sparse:
+        live.require(document["sparse_category"] == sparse_reference(document, original), "sparse_reference_changed")
+        suffix += "-sparse"
     directory = original.with_name(original.name + suffix)
     try:
         directory.mkdir()
@@ -430,11 +493,14 @@ def main():
                        help="only reconcile the operator-confirmed baseline on both toolchains")
     modes.add_argument("--observe-restored-fixture", action="store_true",
                        help="observe the restored fixture without state-changing operations")
+    modes.add_argument("--observe-sparse-category", action="store_true",
+                       help="inspect the single empty category observed in both tree projections")
     args = parser.parse_args()
     try:
         fixture = args.fixture_root.resolve(strict=True)
         binaries = tuple(path.resolve(strict=True) for path in (args.rust_1_100_1_exe, args.rust_1_88_0_exe))
-        document, process = plan(fixture, binaries, post_mute=args.continue_after_i40, observe=args.observe_restored_fixture)
+        document, process = plan(fixture, binaries, post_mute=args.continue_after_i40,
+                                 observe=args.observe_restored_fixture, sparse=args.observe_sparse_category)
         if args.approve is None:
             print(json.dumps({"scope_sha256": campaign.scope_digest(document), **document}, indent=2))
             return 0

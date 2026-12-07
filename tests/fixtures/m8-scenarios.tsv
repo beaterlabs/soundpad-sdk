@@ -111,6 +111,10 @@ I-54	campaign-category-metadata	read-only	fixture	P10 compare a category contain
 I-54	campaign-category-sounds	read-only	fixture	P10 compare category metadata and generated-media order against the tree
 I-54	campaign-category-icons	read-only	fixture	P10 compare category metadata and icon presence against the tree
 I-54	campaign-category-both	read-only	fixture	P10 compare category metadata and optional fields against the tree
+I-54	campaign-sparse-metadata	read-only	fixture	P10 observe the single empty category against a matching tree projection
+I-54	campaign-sparse-sounds	read-only	fixture	P10 compare sound-field presence on the single empty category
+I-54	campaign-sparse-icons	read-only	fixture	P10 compare icon presence on the single empty category
+I-54	campaign-sparse-both	read-only	fixture	P10 compare optional fields on the single empty category
 I-55	explicit-speakers	mutation	fixture	P10/P12 play position 2 by explicit category and sentinel -1; observe speakers distinctly
 I-55	explicit-microphone	mutation	fixture	P10/P12 play position 2 by explicit category and sentinel -1; observe microphone distinctly
 I-55	explicit-both	mutation	fixture	P10/P12 play position 2 by explicit category and sentinel -1; observe both distinctly

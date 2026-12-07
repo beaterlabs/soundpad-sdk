@@ -328,6 +328,37 @@ async fn inspect_category_projection(c: &Client, s: Scenario<'_>, f: &Fixture) -
     Ok(())
 }
 
+async fn inspect_sparse_category(c: &Client, subcase: &str, f: &Fixture) -> Result<()> {
+    let variant = subcase
+        .strip_prefix("campaign-sparse-")
+        .ok_or(Failed::Precondition)?;
+    let requested = fields(variant);
+    let baseline = c.categories(CategoryFields::new(true, true)).await?;
+    let mut roots = baseline.categories();
+    let known = roots.next().ok_or(Failed::Precondition)?;
+    if roots.len() != 0 || projection_counts(known, f)? != (1, 0, 1) {
+        return Err(Failed::Precondition);
+    }
+    let projected = c.categories(requested).await?;
+    let mut roots = projected.categories();
+    let expected = roots.next().ok_or(Failed::Observation)?;
+    require(roots.len() == 0 && same_category_outline(known, expected))?;
+    let counts = projection_counts(expected, f)?;
+    require(counts == (1, 0, usize::from(requested.with_icons())))?;
+    let reply = c.category(expected.index(), requested).await?;
+    let actual = reply.as_view();
+    require(
+        same_category_outline(actual, expected)
+            && actual.sounds().present() == expected.sounds().present()
+            && actual.icon_text().present() == expected.icon_text().present(),
+    )?;
+    let (categories, sounds, icons) = projection_counts(actual, f)?;
+    println!("M8_MEASURE category_count {categories}");
+    println!("M8_MEASURE category_sound_entries {sounds}");
+    println!("M8_MEASURE category_icon_fields {icons}");
+    Ok(())
+}
+
 trait FixtureVolume {
     async fn read_play_status(&self) -> Result<PlayStatus>;
     async fn write_volume(&self, value: Volume) -> Result<()>;
@@ -487,6 +518,9 @@ async fn run(
     let v = s.subcase;
     if matches!(s.number, 53 | 54) && v.starts_with("campaign-category-") {
         return inspect_category_projection(c, s, f).await;
+    }
+    if s.number == 54 && v.starts_with("campaign-sparse-") {
+        return inspect_sparse_category(c, v, f).await;
     }
     if matches!(s.number, 46 | 49 | 52 | 54 | 55 | 57) || (s.number == 45 && v == "child") {
         let target = c.category(category, CategoryFields::METADATA_ONLY).await?;
@@ -1098,6 +1132,12 @@ fn report_case_error(result: &Result<()>, mutation: bool) {
             println!(
                 "M8_READ_PROTOCOL {:?}|{}",
                 kind,
+                error.command().unwrap_or("none")
+            );
+        }
+        if !mutation && let Some(code) = error.application_code() {
+            println!(
+                "M8_READ_APPLICATION {code}|{}",
                 error.command().unwrap_or("none")
             );
         }
