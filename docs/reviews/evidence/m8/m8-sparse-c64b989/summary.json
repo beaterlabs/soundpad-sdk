@@ -1,0 +1,91 @@
+{
+  "scope_sha256": "98b527039a8c49894ea0d1dd887b56681b3e60cbd7c93449a4502a385f7b38dd",
+  "reason": "completed",
+  "results": [
+    {
+      "ordinal": 1,
+      "case": "I-37",
+      "subcase": "campaign-audit",
+      "toolchain": "1.100.1",
+      "outcome": "passed"
+    },
+    {
+      "ordinal": 2,
+      "case": "I-54",
+      "subcase": "campaign-sparse-metadata",
+      "toolchain": "1.100.1",
+      "outcome": "passed"
+    },
+    {
+      "ordinal": 3,
+      "case": "I-54",
+      "subcase": "campaign-sparse-sounds",
+      "toolchain": "1.100.1",
+      "outcome": "passed"
+    },
+    {
+      "ordinal": 4,
+      "case": "I-54",
+      "subcase": "campaign-sparse-icons",
+      "toolchain": "1.100.1",
+      "outcome": "passed"
+    },
+    {
+      "ordinal": 5,
+      "case": "I-54",
+      "subcase": "campaign-sparse-both",
+      "toolchain": "1.100.1",
+      "outcome": "passed"
+    },
+    {
+      "ordinal": 6,
+      "case": "I-37",
+      "subcase": "campaign-audit",
+      "toolchain": "1.100.1",
+      "outcome": "passed"
+    },
+    {
+      "ordinal": 7,
+      "case": "I-37",
+      "subcase": "campaign-audit",
+      "toolchain": "1.88.0",
+      "outcome": "passed"
+    },
+    {
+      "ordinal": 8,
+      "case": "I-54",
+      "subcase": "campaign-sparse-metadata",
+      "toolchain": "1.88.0",
+      "outcome": "passed"
+    },
+    {
+      "ordinal": 9,
+      "case": "I-54",
+      "subcase": "campaign-sparse-sounds",
+      "toolchain": "1.88.0",
+      "outcome": "passed"
+    },
+    {
+      "ordinal": 10,
+      "case": "I-54",
+      "subcase": "campaign-sparse-icons",
+      "toolchain": "1.88.0",
+      "outcome": "passed"
+    },
+    {
+      "ordinal": 11,
+      "case": "I-54",
+      "subcase": "campaign-sparse-both",
+      "toolchain": "1.88.0",
+      "outcome": "passed"
+    },
+    {
+      "ordinal": 12,
+      "case": "I-37",
+      "subcase": "campaign-audit",
+      "toolchain": "1.88.0",
+      "outcome": "passed"
+    }
+  ],
+  "planned": 12
+}

@@ -1,0 +1,7 @@
+# Steam paid I-54 sparse category observations
+
+The read-only scope ran on Steam paid build 25351065, product 4.0.35, RC 1.1.2 and SDK revision `c64b98926720464ec3a13065c574646a82b8aa89`. It bound the earlier one-node tree observations, the recovery audit, the same running process and the generated three-clip fixture. [Preceding observations](../m8-observations-0e01bc0/README.md) · [Plan](approved.json)
+
+All 12 slots passed, including the four `GetCategory` flag combinations on each pinned Rust toolchain and the opening and closing fixture audits. The individual responses agreed with the tree on metadata and optional fields. They returned one node and zero sound entries. The two icon-enabled calls exposed one icon field, matching the corresponding tree projection. Icon decoding, nested trees, populated sound fields and large payloads remain open. All children confirmed native settlement, and the generated media hashes still matched after the scope. The catalog combines these observations and the earlier populated I-54 prerequisite block. [Summary](summary.json) · [132-subcase register](catalog-disposition.json)
+
+Independent review verified request selection and the concrete category reference, read-only authorization, evidence bindings, and the absence of retained names, paths and icon bytes. Both toolchains passed locked offline check, Clippy, Rustdoc, 249 library tests, nine integration tests, three doctests, 35 launcher checks and package verification with a 77-entry inventory. [Checksums](SHA256SUMS)

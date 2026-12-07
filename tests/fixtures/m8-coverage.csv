@@ -59,10 +59,10 @@ I-19,standalone-trial,read-only,1.0.0,unknown,,blocked-profile,blocked-profile,
 I-20,steam-paid,read-only,1.0.0,not-applicable,idle,fixture-case,pending,idle:passed:95f1d8c
 I-20,standalone-paid,read-only,1.0.0,not-applicable,,blocked-profile,blocked-profile,
 I-20,standalone-trial,read-only,1.0.0,unknown,,blocked-profile,blocked-profile,
-I-21,steam-paid,read-only,1.0.0,not-applicable,idle,fixture-case,pending,
+I-21,steam-paid,read-only,1.0.0,not-applicable,idle,fixture-case,pending,campaign-position-observation:passed:0e01bc0
 I-21,standalone-paid,read-only,1.0.0,not-applicable,,blocked-profile,blocked-profile,
 I-21,standalone-trial,read-only,1.0.0,unknown,,blocked-profile,blocked-profile,
-I-22,steam-paid,read-only,1.0.0,not-applicable,idle,fixture-case,pending,
+I-22,steam-paid,read-only,1.0.0,not-applicable,idle,fixture-case,pending,campaign-peak-observation:passed:0e01bc0
 I-22,standalone-paid,read-only,1.0.0,not-applicable,,blocked-profile,blocked-profile,
 I-22,standalone-trial,read-only,1.0.0,unknown,,blocked-profile,blocked-profile,
 I-23,steam-paid,read-only,1.0.0,not-applicable,empty,fixture-case,pending,campaign-baseline:passed:7405403 / normal:passed:7405403
@@ -74,7 +74,7 @@ I-24,standalone-trial,read-only,1.0.0,unknown,,blocked-profile,blocked-profile,
 I-25,steam-paid,read-only,1.0.0,not-applicable,two-through-three,fixture-case,pending,two-through-three:passed:7405403 / singleton:passed:7405403
 I-25,standalone-paid,read-only,1.0.0,not-applicable,,blocked-profile,blocked-profile,
 I-25,standalone-trial,read-only,1.0.0,unknown,,blocked-profile,blocked-profile,
-I-26,steam-paid,read-only,1.0.0,not-applicable,fixture-title,fixture-case,pending,fixture-title:failed:95f1d8c
+I-26,steam-paid,read-only,1.0.0,not-applicable,fixture-title,fixture-case,pending,fixture-title:failed:95f1d8c / campaign-title-observation:passed:0e01bc0
 I-26,standalone-paid,read-only,1.0.0,not-applicable,,blocked-profile,blocked-profile,
 I-26,standalone-trial,read-only,1.0.0,unknown,,blocked-profile,blocked-profile,
 I-27,steam-paid,read-only,1.0.0,not-applicable,idle,fixture-case,pending,idle:passed:95f1d8c
@@ -155,10 +155,10 @@ I-51,standalone-trial,mutation,1.1.0,unknown,,blocked-profile,blocked-profile,
 I-52,steam-paid,mutation,1.1.0,not-applicable,remove-category,fixture-case,pending,
 I-52,standalone-paid,mutation,1.1.0,not-applicable,,blocked-profile,blocked-profile,
 I-52,standalone-trial,mutation,1.1.0,unknown,,blocked-profile,blocked-profile,
-I-53,steam-paid,read-only,1.1.0,not-applicable,metadata,fixture-case,pending,
+I-53,steam-paid,read-only,1.1.0,not-applicable,metadata,fixture-case,pending,campaign-category-metadata:passed:0e01bc0 / campaign-category-sounds:passed:0e01bc0 / campaign-category-icons:passed:0e01bc0 / campaign-category-both:passed:0e01bc0
 I-53,standalone-paid,read-only,1.1.0,not-applicable,,blocked-profile,blocked-profile,
 I-53,standalone-trial,read-only,1.1.0,unknown,,blocked-profile,blocked-profile,
-I-54,steam-paid,read-only,1.1.0,not-applicable,metadata,fixture-case,pending,
+I-54,steam-paid,read-only,1.1.0,not-applicable,metadata,fixture-case,pending,campaign-category-metadata:blocked:0e01bc0 / campaign-sparse-metadata:passed:c64b989 / campaign-sparse-sounds:passed:c64b989 / campaign-sparse-icons:passed:c64b989 / campaign-sparse-both:passed:c64b989
 I-54,standalone-paid,read-only,1.1.0,not-applicable,,blocked-profile,blocked-profile,
 I-54,standalone-trial,read-only,1.1.0,unknown,,blocked-profile,blocked-profile,
 I-55,steam-paid,mutation,1.1.1,not-applicable,explicit-speakers,fixture-case,pending,

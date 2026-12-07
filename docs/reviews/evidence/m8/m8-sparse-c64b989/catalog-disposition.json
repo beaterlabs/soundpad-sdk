@@ -1,0 +1,1095 @@
+[
+  {
+    "case": "I-01",
+    "subcase": "index",
+    "disposition": "safe playback level, route or playback fixture oracle unavailable",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-02",
+    "subcase": "speakers",
+    "disposition": "safe playback level, route or playback fixture oracle unavailable",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-02",
+    "subcase": "microphone",
+    "disposition": "safe playback level, route or playback fixture oracle unavailable",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-02",
+    "subcase": "both",
+    "disposition": "safe playback level, route or playback fixture oracle unavailable",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-03",
+    "subcase": "previous",
+    "disposition": "requires-verified-fixture-playback-history",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-04",
+    "subcase": "next",
+    "disposition": "requires-verified-fixture-playback-history",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-05",
+    "subcase": "stop",
+    "disposition": "safe playback level, route or playback fixture oracle unavailable",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-06",
+    "subcase": "pause",
+    "disposition": "safe playback level, route or playback fixture oracle unavailable",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-06",
+    "subcase": "resume",
+    "disposition": "safe playback level, route or playback fixture oracle unavailable",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-07",
+    "subcase": "forward",
+    "disposition": "safe playback level, route or playback fixture oracle unavailable",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-07",
+    "subcase": "backward",
+    "disposition": "safe playback level, route or playback fixture oracle unavailable",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-08",
+    "subcase": "zero",
+    "disposition": "safe playback level, route or playback fixture oracle unavailable",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-08",
+    "subcase": "offset",
+    "disposition": "safe playback level, route or playback fixture oracle unavailable",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-09",
+    "subcase": "bounded-default",
+    "disposition": "bounded capture termination and output restoration are unverified",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-10",
+    "subcase": "bounded-stop",
+    "disposition": "requires an independently bounded active capture",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-11",
+    "subcase": "unicode",
+    "disposition": "required app state, independent effect oracle or restoration unavailable",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-11",
+    "subcase": "comma",
+    "disposition": "required app state, independent effect oracle or restoration unavailable",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-11",
+    "subcase": "parentheses",
+    "disposition": "required app state, independent effect oracle or restoration unavailable",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-11",
+    "subcase": "spaces",
+    "disposition": "required app state, independent effect oracle or restoration unavailable",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-11",
+    "subcase": "backslash",
+    "disposition": "required app state, independent effect oracle or restoration unavailable",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-12",
+    "subcase": "reset",
+    "disposition": "required app state, independent effect oracle or restoration unavailable",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-13",
+    "subcase": "previous-hit-wrap",
+    "disposition": "required app state, independent effect oracle or restoration unavailable",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-14",
+    "subcase": "next-hit-wrap",
+    "disposition": "required app state, independent effect oracle or restoration unavailable",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-15",
+    "subcase": "row",
+    "disposition": "required app state, independent effect oracle or restoration unavailable",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-16",
+    "subcase": "up",
+    "disposition": "required app state, independent effect oracle or restoration unavailable",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-16",
+    "subcase": "down",
+    "disposition": "required app state, independent effect oracle or restoration unavailable",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-17",
+    "subcase": "first",
+    "disposition": "required app state, independent effect oracle or restoration unavailable",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-17",
+    "subcase": "invalid",
+    "disposition": "required app state, independent effect oracle or restoration unavailable",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-18",
+    "subcase": "all-count",
+    "disposition": "previous_read_only_pass",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-19",
+    "subcase": "idle",
+    "disposition": "previous_read_only_pass",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-19",
+    "subcase": "paused",
+    "disposition": "required app state, independent effect oracle or restoration unavailable",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-20",
+    "subcase": "idle",
+    "disposition": "previous_read_only_pass",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-20",
+    "subcase": "active",
+    "disposition": "required app state, independent effect oracle or restoration unavailable",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-21",
+    "subcase": "idle",
+    "disposition": "recording state is not independently established",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-21",
+    "subcase": "campaign-position-observation",
+    "disposition": "previous_read_only_pass",
+    "restored_fixture_observations": [
+      {
+        "toolchain": "1.100.1",
+        "outcome": "passed"
+      },
+      {
+        "toolchain": "1.88.0",
+        "outcome": "passed"
+      }
+    ],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-21",
+    "subcase": "capture",
+    "disposition": "recording state is not independently established",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-22",
+    "subcase": "idle",
+    "disposition": "recording state is not independently established",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-22",
+    "subcase": "campaign-peak-observation",
+    "disposition": "previous_read_only_pass",
+    "restored_fixture_observations": [
+      {
+        "toolchain": "1.100.1",
+        "outcome": "passed"
+      },
+      {
+        "toolchain": "1.88.0",
+        "outcome": "passed"
+      }
+    ],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-22",
+    "subcase": "silence",
+    "disposition": "recording state is not independently established",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-22",
+    "subcase": "signal",
+    "disposition": "recording state is not independently established",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-23",
+    "subcase": "empty",
+    "disposition": "required app state, independent effect oracle or restoration unavailable",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-23",
+    "subcase": "singleton",
+    "disposition": "required app state, independent effect oracle or restoration unavailable",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-23",
+    "subcase": "normal",
+    "disposition": "previous_read_only_pass",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-23",
+    "subcase": "large",
+    "disposition": "required app state, independent effect oracle or restoration unavailable",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-23",
+    "subcase": "campaign-baseline",
+    "disposition": "previous_read_only_pass",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-24",
+    "subcase": "from-two",
+    "disposition": "previous_read_only_pass",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-25",
+    "subcase": "two-through-three",
+    "disposition": "previous_read_only_pass",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-25",
+    "subcase": "singleton",
+    "disposition": "previous_read_only_pass",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-26",
+    "subcase": "fixture-title",
+    "disposition": "named fixture title assertion failed; renamed library unavailable",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-26",
+    "subcase": "campaign-title-observation",
+    "disposition": "previous_read_only_pass",
+    "restored_fixture_observations": [
+      {
+        "toolchain": "1.100.1",
+        "outcome": "passed"
+      },
+      {
+        "toolchain": "1.88.0",
+        "outcome": "passed"
+      }
+    ],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-27",
+    "subcase": "idle",
+    "disposition": "previous_read_only_pass",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-27",
+    "subcase": "active",
+    "disposition": "required app state, independent effect oracle or restoration unavailable",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-28",
+    "subcase": "stopped",
+    "disposition": "previous_read_only_pass",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-28",
+    "subcase": "playing",
+    "disposition": "required app state, independent effect oracle or restoration unavailable",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-28",
+    "subcase": "paused",
+    "disposition": "required app state, independent effect oracle or restoration unavailable",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-28",
+    "subcase": "seeking",
+    "disposition": "required app state, independent effect oracle or restoration unavailable",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-29",
+    "subcase": "product-version",
+    "disposition": "previous_read_only_pass",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-30",
+    "subcase": "remote-control-version",
+    "disposition": "previous_read_only_pass",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-31",
+    "subcase": "unicode-path",
+    "disposition": "Unicode append outcome unresolved",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-32",
+    "subcase": "insert",
+    "disposition": "depends on unresolved Unicode insertion",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-33",
+    "subcase": "list-only",
+    "disposition": "required app state, independent effect oracle or restoration unavailable",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-33",
+    "subcase": "disk-confirmation",
+    "disposition": "requires-independently-verified-deletion-targets",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-34",
+    "subcase": "undo",
+    "disposition": "requires-verified-fixture-history",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-35",
+    "subcase": "redo",
+    "disposition": "requires-verified-fixture-history",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-36",
+    "subcase": "saved",
+    "disposition": "requires-verified-active-save-target",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-36",
+    "subcase": "unsaved",
+    "disposition": "requires-verified-active-save-target",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-37",
+    "subcase": "zero",
+    "disposition": "required app state, independent effect oracle or restoration unavailable",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-37",
+    "subcase": "mid",
+    "disposition": "required app state, independent effect oracle or restoration unavailable",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-37",
+    "subcase": "maximum",
+    "disposition": "previous_read_only_pass",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-37",
+    "subcase": "campaign-volume-baseline",
+    "disposition": "previous_read_only_pass",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-37",
+    "subcase": "campaign-audit",
+    "disposition": "planned",
+    "restored_fixture_observations": [
+      {
+        "toolchain": "1.100.1",
+        "outcome": "passed"
+      },
+      {
+        "toolchain": "1.100.1",
+        "outcome": "passed"
+      },
+      {
+        "toolchain": "1.88.0",
+        "outcome": "passed"
+      },
+      {
+        "toolchain": "1.88.0",
+        "outcome": "passed"
+      }
+    ],
+    "sparse_category_observations": [
+      {
+        "toolchain": "1.100.1",
+        "outcome": "passed"
+      },
+      {
+        "toolchain": "1.100.1",
+        "outcome": "passed"
+      },
+      {
+        "toolchain": "1.88.0",
+        "outcome": "passed"
+      },
+      {
+        "toolchain": "1.88.0",
+        "outcome": "passed"
+      }
+    ]
+  },
+  {
+    "case": "I-38",
+    "subcase": "explicit",
+    "disposition": "required app state, independent effect oracle or restoration unavailable",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-38",
+    "subcase": "zero",
+    "disposition": "required app state, independent effect oracle or restoration unavailable",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-38",
+    "subcase": "unmuted-baseline",
+    "disposition": "previous_read_only_pass",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-39",
+    "subcase": "zero",
+    "disposition": "volume mutation outcome unresolved",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-39",
+    "subcase": "mid",
+    "disposition": "volume mutation outcome unresolved",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-39",
+    "subcase": "maximum",
+    "disposition": "volume mutation outcome unresolved",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-39",
+    "subcase": "campaign-restore-mid",
+    "disposition": "volume mutation outcome unresolved",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-40",
+    "subcase": "mute",
+    "disposition": "mute mutation and original automatic restoration unresolved",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-40",
+    "subcase": "unmute",
+    "disposition": "mute mutation and original automatic restoration unresolved",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-40",
+    "subcase": "campaign-mute-round-trip",
+    "disposition": "mute mutation and original automatic restoration unresolved",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-41",
+    "subcase": "responsive",
+    "disposition": "previous_read_only_pass",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-41",
+    "subcase": "absent",
+    "disposition": "requires-stopped-app",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-42",
+    "subcase": "selected",
+    "disposition": "safe playback level, route or playback fixture oracle unavailable",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-43",
+    "subcase": "current",
+    "disposition": "requires-verified-fixture-playback-history",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-44",
+    "subcase": "previously-played",
+    "disposition": "requires-verified-fixture-playback-history",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-45",
+    "subcase": "root",
+    "disposition": "independently identified category fixture and restoration unavailable",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-45",
+    "subcase": "child",
+    "disposition": "independently identified category fixture and restoration unavailable",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-46",
+    "subcase": "category-position",
+    "disposition": "depends on Unicode insertion and verified category fixture",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-47",
+    "subcase": "bounded-speakers",
+    "disposition": "bounded capture termination and output restoration are unverified",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-48",
+    "subcase": "bounded-microphone",
+    "disposition": "bounded capture termination and output restoration are unverified",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-49",
+    "subcase": "explicit",
+    "disposition": "independently identified category fixture and restoration unavailable",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-50",
+    "subcase": "previous-category",
+    "disposition": "independently identified category fixture and restoration unavailable",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-51",
+    "subcase": "next-category",
+    "disposition": "independently identified category fixture and restoration unavailable",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-52",
+    "subcase": "remove-category",
+    "disposition": "independently identified category fixture and restoration unavailable",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-53",
+    "subcase": "metadata",
+    "disposition": "independently identified category fixture and restoration unavailable",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-53",
+    "subcase": "sounds",
+    "disposition": "independently identified category fixture and restoration unavailable",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-53",
+    "subcase": "icons",
+    "disposition": "independently identified category fixture and restoration unavailable",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-53",
+    "subcase": "both",
+    "disposition": "independently identified category fixture and restoration unavailable",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-53",
+    "subcase": "large-icons",
+    "disposition": "independently identified category fixture and restoration unavailable",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-53",
+    "subcase": "campaign-category-metadata",
+    "disposition": "previous_read_only_pass",
+    "restored_fixture_observations": [
+      {
+        "toolchain": "1.100.1",
+        "outcome": "passed"
+      },
+      {
+        "toolchain": "1.88.0",
+        "outcome": "passed"
+      }
+    ],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-53",
+    "subcase": "campaign-category-sounds",
+    "disposition": "previous_read_only_pass",
+    "restored_fixture_observations": [
+      {
+        "toolchain": "1.100.1",
+        "outcome": "passed"
+      },
+      {
+        "toolchain": "1.88.0",
+        "outcome": "passed"
+      }
+    ],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-53",
+    "subcase": "campaign-category-icons",
+    "disposition": "previous_read_only_pass",
+    "restored_fixture_observations": [
+      {
+        "toolchain": "1.100.1",
+        "outcome": "passed"
+      },
+      {
+        "toolchain": "1.88.0",
+        "outcome": "passed"
+      }
+    ],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-53",
+    "subcase": "campaign-category-both",
+    "disposition": "previous_read_only_pass",
+    "restored_fixture_observations": [
+      {
+        "toolchain": "1.100.1",
+        "outcome": "passed"
+      },
+      {
+        "toolchain": "1.88.0",
+        "outcome": "passed"
+      }
+    ],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-54",
+    "subcase": "metadata",
+    "disposition": "independently identified category fixture and restoration unavailable",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-54",
+    "subcase": "sounds",
+    "disposition": "independently identified category fixture and restoration unavailable",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-54",
+    "subcase": "icons",
+    "disposition": "independently identified category fixture and restoration unavailable",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-54",
+    "subcase": "both",
+    "disposition": "independently identified category fixture and restoration unavailable",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-54",
+    "subcase": "campaign-category-metadata",
+    "disposition": "populated category prerequisite absent",
+    "restored_fixture_observations": [
+      {
+        "toolchain": "1.100.1",
+        "outcome": "blocked"
+      },
+      {
+        "toolchain": "1.88.0",
+        "outcome": "quarantined"
+      }
+    ],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-54",
+    "subcase": "campaign-category-sounds",
+    "disposition": "populated category prerequisite absent",
+    "restored_fixture_observations": [
+      {
+        "toolchain": "1.100.1",
+        "outcome": "quarantined"
+      },
+      {
+        "toolchain": "1.88.0",
+        "outcome": "quarantined"
+      }
+    ],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-54",
+    "subcase": "campaign-category-icons",
+    "disposition": "populated category prerequisite absent",
+    "restored_fixture_observations": [
+      {
+        "toolchain": "1.100.1",
+        "outcome": "quarantined"
+      },
+      {
+        "toolchain": "1.88.0",
+        "outcome": "quarantined"
+      }
+    ],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-54",
+    "subcase": "campaign-category-both",
+    "disposition": "populated category prerequisite absent",
+    "restored_fixture_observations": [
+      {
+        "toolchain": "1.100.1",
+        "outcome": "quarantined"
+      },
+      {
+        "toolchain": "1.88.0",
+        "outcome": "quarantined"
+      }
+    ],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-54",
+    "subcase": "campaign-sparse-metadata",
+    "disposition": "planned",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": [
+      {
+        "toolchain": "1.100.1",
+        "outcome": "passed"
+      },
+      {
+        "toolchain": "1.88.0",
+        "outcome": "passed"
+      }
+    ]
+  },
+  {
+    "case": "I-54",
+    "subcase": "campaign-sparse-sounds",
+    "disposition": "planned",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": [
+      {
+        "toolchain": "1.100.1",
+        "outcome": "passed"
+      },
+      {
+        "toolchain": "1.88.0",
+        "outcome": "passed"
+      }
+    ]
+  },
+  {
+    "case": "I-54",
+    "subcase": "campaign-sparse-icons",
+    "disposition": "planned",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": [
+      {
+        "toolchain": "1.100.1",
+        "outcome": "passed"
+      },
+      {
+        "toolchain": "1.88.0",
+        "outcome": "passed"
+      }
+    ]
+  },
+  {
+    "case": "I-54",
+    "subcase": "campaign-sparse-both",
+    "disposition": "planned",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": [
+      {
+        "toolchain": "1.100.1",
+        "outcome": "passed"
+      },
+      {
+        "toolchain": "1.88.0",
+        "outcome": "passed"
+      }
+    ]
+  },
+  {
+    "case": "I-55",
+    "subcase": "explicit-speakers",
+    "disposition": "safe playback level, route or playback fixture oracle unavailable",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-55",
+    "subcase": "explicit-microphone",
+    "disposition": "safe playback level, route or playback fixture oracle unavailable",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-55",
+    "subcase": "explicit-both",
+    "disposition": "safe playback level, route or playback fixture oracle unavailable",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-55",
+    "subcase": "current-speakers",
+    "disposition": "safe playback level, route or playback fixture oracle unavailable",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-55",
+    "subcase": "current-microphone",
+    "disposition": "safe playback level, route or playback fixture oracle unavailable",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-55",
+    "subcase": "current-both",
+    "disposition": "safe playback level, route or playback fixture oracle unavailable",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-56",
+    "subcase": "speakers",
+    "disposition": "safe playback level, route or playback fixture oracle unavailable",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-56",
+    "subcase": "microphone",
+    "disposition": "safe playback level, route or playback fixture oracle unavailable",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-56",
+    "subcase": "both",
+    "disposition": "safe playback level, route or playback fixture oracle unavailable",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-57",
+    "subcase": "explicit-speakers",
+    "disposition": "safe playback level, route or playback fixture oracle unavailable",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-57",
+    "subcase": "explicit-microphone",
+    "disposition": "safe playback level, route or playback fixture oracle unavailable",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-57",
+    "subcase": "explicit-both",
+    "disposition": "safe playback level, route or playback fixture oracle unavailable",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-57",
+    "subcase": "current-speakers",
+    "disposition": "safe playback level, route or playback fixture oracle unavailable",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-57",
+    "subcase": "current-microphone",
+    "disposition": "safe playback level, route or playback fixture oracle unavailable",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-57",
+    "subcase": "current-both",
+    "disposition": "safe playback level, route or playback fixture oracle unavailable",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  },
+  {
+    "case": "I-58",
+    "subcase": "trial-status",
+    "disposition": "previous_read_only_pass",
+    "restored_fixture_observations": [],
+    "sparse_category_observations": []
+  }
+]
