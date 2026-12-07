@@ -171,6 +171,21 @@ class SupervisorTests(unittest.TestCase):
         self.assertEqual(record["outcome"], "failed")
         self.assertNotIn("private fixture data", json.dumps(record))
 
+    def test_volume_mismatch_retains_acknowledgment_without_crediting_restoration(self):
+        output = (
+            b"running 1 test\ntest live_fixture_mutation ... M8_CONNECT\n"
+            b"M8_VOLUME_ACK set\nM8_MEASURE volume_after_set 42\n"
+            b"M8_SETTLEMENT confirmed\nM8_DELIVERY possibly-executed\n"
+            b"M8_CASE_FAILED observation_mismatch\n"
+        )
+        result = live.ChildResult(101, False, True, True, True, 0, 0.01, output)
+        record = live.inspect(result, ("I-39", "campaign-restore-mid"), "live_fixture_mutation")
+        self.assertEqual(record["volume_acknowledged_writes"], ["set"])
+        self.assertEqual(record["measurements"], {"volume_after_set": 42})
+        self.assertEqual(record["outcome"], "failed")
+        self.assertEqual(record["delivery"], "possibly-executed")
+        self.assertNotIn("restoration", record)
+
     def test_append_failure_retains_typed_per_request_error_and_separate_case_delivery(self):
         output = (
             b"running 1 test\ntest live_fixture_mutation ... M8_CONNECT\n"

@@ -297,8 +297,15 @@ def inspect(result, selection, selector):
     elif selector == "live_fixture_mutation":
         record["delivery"] = "possibly-executed" if result.grant_delivered else "unconfirmed"
     if selector in ("live_fixture_query", "live_fixture_mutation") and complete and selected:
+        names = "position_ms|duration_ms|capture_ms|capture_peak|sound_count|title_length|status_length|category_count|volume_before"
+        volume_case = selection == ("I-39", "campaign-restore-mid") and result.grant_delivered
+        if volume_case:
+            names += "|volume_after_set|volume_after_restore|muted_after_set|muted_after_restore|stopped_after_restore|library_after_restore"
+            steps = re.findall(r"(?m)^M8_VOLUME_ACK (set|restore)\r?$", output)
+            if steps in (["set"], ["set", "restore"]):
+                record["volume_acknowledged_writes"] = steps
         measurements = re.findall(
-            r"(?m)^M8_MEASURE (position_ms|duration_ms|capture_ms|capture_peak|sound_count|title_length|status_length|category_count|volume_before) (-?\d{1,20})\r?$",
+            rf"(?m)^M8_MEASURE ({names}) (-?\d{{1,20}})\r?$",
             output,
         )
         if measurements and len(dict(measurements)) == len(measurements):

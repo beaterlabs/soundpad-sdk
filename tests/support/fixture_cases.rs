@@ -245,6 +245,20 @@ async fn set_fixture_volume(client: &impl FixtureVolume, target: u8) -> Result<(
     require(client.read_volume().await? == volume)
 }
 
+async fn verify_volume_after_ack(
+    client: &impl FixtureVolume,
+    expected: Volume,
+    step: &'static str,
+) -> Result<()> {
+    println!("M8_VOLUME_ACK {step}");
+    let volume = client.read_volume().await?;
+    println!("M8_MEASURE volume_after_{step} {}", volume.get());
+    require(volume == expected)?;
+    let muted = client.muted().await?;
+    println!("M8_MEASURE muted_after_{step} {}", u8::from(muted));
+    require(!muted)
+}
+
 async fn reversible_volume(client: &impl FixtureVolume, expected: Volume) -> Result<()> {
     let before = client.read_volume().await?;
     let target = Volume::try_new(37)?;
@@ -257,10 +271,12 @@ async fn reversible_volume(client: &impl FixtureVolume, expected: Volume) -> Res
         return Err(Failed::Precondition);
     }
     client.write_volume(target).await?;
-    require(client.read_volume().await? == target && !client.muted().await?)?;
+    verify_volume_after_ack(client, target, "set").await?;
     client.write_volume(before).await?;
-    require(client.read_volume().await? == before && !client.muted().await?)?;
-    require(client.read_play_status().await? == PlayStatus::Stopped)?;
+    verify_volume_after_ack(client, before, "restore").await?;
+    let stopped = client.read_play_status().await? == PlayStatus::Stopped;
+    println!("M8_MEASURE stopped_after_restore {}", u8::from(stopped));
+    require(stopped)?;
     Ok(())
 }
 
@@ -550,7 +566,12 @@ async fn run(
         39 if v == "campaign-restore-mid" => {
             let expected = campaign_volume.ok_or(Failed::Precondition)?;
             reversible_volume(c, expected).await?;
-            require(f.names(&c.sound_list().await?)? == BASELINE)?;
+            let baseline_matches = f.names(&c.sound_list().await?)? == BASELINE;
+            println!(
+                "M8_MEASURE library_after_restore {}",
+                u8::from(baseline_matches)
+            );
+            require(baseline_matches)?;
             println!("M8_RESTORATION volume");
         }
         39 => {
