@@ -113,7 +113,7 @@ I-37,standalone-trial,read-only,1.0.0,unknown,,blocked-profile,blocked-profile,
 I-38,steam-paid,read-only,1.0.0,not-applicable,explicit,fixture-case,pending,
 I-38,standalone-paid,read-only,1.0.0,not-applicable,,blocked-profile,blocked-profile,
 I-38,standalone-trial,read-only,1.0.0,unknown,,blocked-profile,blocked-profile,
-I-39,steam-paid,mutation,1.0.0,not-applicable,zero,fixture-case,pending,campaign-restore-mid:failed:7405403
+I-39,steam-paid,mutation,1.0.0,not-applicable,zero,fixture-case,pending,campaign-restore-mid:failed:7405403 / manual-restoration-100:maintainer-reported
 I-39,standalone-paid,mutation,1.0.0,not-applicable,,blocked-profile,blocked-profile,
 I-39,standalone-trial,mutation,1.0.0,unknown,,blocked-profile,blocked-profile,
 I-40,steam-paid,mutation,1.0.0,not-applicable,mute,fixture-case,pending,

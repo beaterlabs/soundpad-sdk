@@ -1,0 +1,9 @@
+{
+  "first_failure_sha256": "235dfcf06e4ebfaa8e11cb2cccdfbe6eec51b6acf89d1e5fd7b21aa1639cd6d9",
+  "source": "maintainer-ui-report",
+  "manual_steps_percent": [
+    37,
+    100
+  ],
+  "current_volume_percent": 100
+}

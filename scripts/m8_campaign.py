@@ -17,6 +17,9 @@ import m8_live as live
 LIMIT = 25 * 60
 PRIOR = live.ROOT / "docs/reviews/evidence/m8/m8-retry-e59c9f2"
 DISPOSITION = live.ROOT / "docs/reviews/evidence/m8/m8-i31-disposition.json"
+I39_CAMPAIGN = live.ROOT / "docs/reviews/evidence/m8/m8-campaign-7405403"
+I39_RESTORATION = live.ROOT / "docs/reviews/evidence/m8/m8-i39-restoration.json"
+I39_SCOPE = "839bae8c7767f8d405801144acfcbe75a6d8bc37e7bd338a0e941f1c5f9432ce"
 CASE_ORDER = (
     ("I-23", "campaign-baseline"),
     ("I-29", "product-version"),
@@ -86,7 +89,64 @@ def inventory():
     return rows
 
 
-def plan(fixture, binaries):
+def original_root(fixture, fixture_id):
+    return fixture.parent / f"m8-automated-{fixture_id}"
+
+
+def continuation_evidence(fixture, fixture_id, manifest):
+    source = original_root(fixture, fixture_id)
+    live.require(not (source / ".active-invocation").exists(), "prior_campaign_still_active")
+    live.require(not (source / "STOP").exists(), "prior_campaign_stop_requested")
+    manifest_lines = (I39_CAMPAIGN / "SHA256SUMS").read_text(encoding="ascii").splitlines()
+    anchors = {}
+    records = {}
+    for name in ("approved.json", "summary.json", "first-failure.json"):
+        archived = (I39_CAMPAIGN / name).read_bytes().replace(b"\r\n", b"\n")
+        live.require((source / name).read_bytes().replace(b"\r\n", b"\n") == archived,
+                     "prior_campaign_record_changed")
+        anchors[name] = hashlib.sha256(archived).hexdigest()
+        live.require(f"{anchors[name]}  {name}" in manifest_lines, "prior_campaign_archive_digest_mismatch")
+        records[name] = json.loads(archived)
+    original = records["approved.json"]
+    prior_scope = original.pop("scope_sha256")
+    live.require(prior_scope == I39_SCOPE == scope_digest(original)
+                 and original["cases"] == inventory()
+                 and original["fixture"]["id"] == fixture_id
+                 and original["fixture"]["manifest_sha256"] == manifest
+                 and original["fixture"]["namespace_sha256"] == fixture_namespace(fixture),
+                 "prior_campaign_scope_mismatch")
+    live.require(records["summary.json"] ==
+                 {"scope_sha256": I39_SCOPE, "completed": 11, "planned": 26, "reason": "case_failed"},
+                 "prior_campaign_summary_mismatch")
+    failure = records["first-failure.json"]
+    live.require((failure["campaign_scope_sha256"], failure["case"], failure["subcase"],
+                  failure["outcome"], failure["restoration"], failure["previous_volume"]) ==
+                 (I39_SCOPE, "I-39", "campaign-restore-mid", "failed", "unverified", 100),
+                 "prior_volume_failure_mismatch")
+    raw = I39_RESTORATION.read_bytes().replace(b"\r\n", b"\n")
+    manual = json.loads(raw)
+    live.require(manual == {"first_failure_sha256": anchors["first-failure.json"],
+                            "source": "maintainer-ui-report", "manual_steps_percent": [37, 100],
+                            "current_volume_percent": 100},
+                 "manual_restoration_record_mismatch")
+    return {
+        "previous_scope_sha256": I39_SCOPE,
+        "previous_records_sha256": anchors,
+        "manual_restoration_sha256": hashlib.sha256(raw).hexdigest(),
+        "reported_volume_percent": 100,
+        "disposition": "Manual restoration reported. SDK restoration is unverified. I-31 and I-39 remain on hold.",
+    }
+
+
+def continuation_inventory():
+    original = inventory()
+    preflight = {**original[10], "prior_ordinal": None, "purpose": "reconcile the reported volume"}
+    remaining = [{**row, "prior_ordinal": row["ordinal"]}
+                 for row in original[12:] if row["effect"] == "read-only"]
+    return [{**row, "ordinal": index} for index, row in enumerate([preflight, *remaining], 1)]
+
+
+def plan(fixture, binaries, continuation=False):
     live.require(sys.platform == "win32" and sys.getwindowsversion().build >= 22000,
                  "windows_11_required")
     live.require(not any(name in os.environ for name in live.CI_NAMES), "ci_denied")
@@ -122,6 +182,11 @@ def plan(fixture, binaries):
                           "Soundpad is stopped and initial volume is unmuted, nonzero and different from 37"],
         "stop": "STOP file prevents new cases. Ctrl+C stops and holds the current attempt.",
     }
+    if continuation:
+        document["continuation"] = continuation_evidence(fixture, fixture_id, manifest)
+        document["cases"] = continuation_inventory()
+        document["mutation"] = "none"
+        document["preconditions"][1] = "Read-only preflight verifies stopped, unmuted Soundpad volume 100"
     return document, process
 
 
@@ -181,6 +246,9 @@ class Permit:
             prior = record.get("measurements", {}).get("volume_before")
             live.require(type(prior) is int and 1 <= prior <= 100 and prior != 37,
                          "campaign_volume_baseline_unavailable")
+            if "continuation" in self.document:
+                live.require(prior == self.document["continuation"]["reported_volume_percent"],
+                             "campaign_manual_restoration_mismatch")
         if record["effect"] == "mutation":
             output = result.output.decode("ascii", errors="replace")
             live.require(len(re.findall(r"(?m)^M8_RESTORATION volume\r?$", output)) == 1,
@@ -195,7 +263,14 @@ def run(document, process, fixture, binaries, approval):
     live.require(approval == scope, "campaign_approval_scope_mismatch")
     live.require(document["fixture"]["namespace_sha256"] == fixture_namespace(fixture),
                  "campaign_evidence_namespace_changed")
-    directory = fixture.parent / f"m8-automated-{document['fixture']['id']}"
+    fixture_id = document["fixture"]["id"]
+    directory = original_root(fixture, fixture_id)
+    if "continuation" in document:
+        live.require(document["cases"] == continuation_inventory(), "continuation_inventory_changed")
+        live.require(document["continuation"] ==
+                     continuation_evidence(fixture, fixture_id, document["fixture"]["manifest_sha256"]),
+                     "continuation_evidence_changed")
+        directory = directory.with_name(directory.name + "-post-i39")
     try:
         directory.mkdir()
     except FileExistsError as error:
@@ -234,12 +309,14 @@ def main():
     parser.add_argument("--fixture-root", type=Path, required=True)
     parser.add_argument("--rust-1-100-1-exe", type=Path, required=True)
     parser.add_argument("--rust-1-88-0-exe", type=Path, required=True)
+    parser.add_argument("--continue-after-i39", action="store_true",
+                        help="Plan only the remaining read-only cases after manual volume reconciliation.")
     parser.add_argument("--approve", help="SHA-256 of the explicitly approved plan. Omit to print the plan only.")
     args = parser.parse_args()
     try:
         fixture = args.fixture_root.resolve(strict=True)
         binaries = tuple(path.resolve(strict=True) for path in (args.rust_1_100_1_exe, args.rust_1_88_0_exe))
-        document, process = plan(fixture, binaries)
+        document, process = plan(fixture, binaries, continuation=args.continue_after_i39)
         if args.approve is None:
             print(json.dumps({"scope_sha256": scope_digest(document), **document}, indent=2))
             return 0

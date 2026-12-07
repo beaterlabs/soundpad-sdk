@@ -369,6 +369,30 @@ fn u29_u30_versions_and_u37_u38_u58_volume_and_flags() {
 }
 
 #[test]
+fn speaker_volume_replies_preserve_adjacent_integers_without_rounding() {
+    let limits = ProtocolLimits::default_provisional();
+    assert_eq!(
+        parse_response(CommandId::Rc39, b"R-200", &limits),
+        Ok(ParsedResponse::Ack)
+    );
+    for value in [36, 37, 38] {
+        assert_eq!(
+            parse_response(CommandId::Rc37, value.to_string().as_bytes(), &limits),
+            Ok(ParsedResponse::Volume(Volume::new(value).unwrap()))
+        );
+    }
+    for fractional in [b"36.999".as_slice(), b"37.0", b"37.001"] {
+        assert_eq!(
+            parse_response(CommandId::Rc37, fractional, &limits),
+            Err(ProtocolError::MalformedResponse {
+                command: "GetVolume",
+                kind: MalformedKind::InvalidInteger,
+            })
+        );
+    }
+}
+
+#[test]
 fn response_encoding_and_size_cap_boundaries() {
     let mut limits = ProtocolLimits::default_provisional();
     limits.max_response_bytes = 16;

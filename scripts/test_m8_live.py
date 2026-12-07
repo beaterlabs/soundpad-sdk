@@ -111,6 +111,59 @@ class CampaignTests(unittest.TestCase):
                 live.launch(args)
             child.assert_not_called()
 
+    def test_continuation_covers_only_the_eligible_tail_and_a_new_volume_preflight(self):
+        cases = campaign.continuation_inventory()
+        self.assertEqual([row["ordinal"] for row in cases], list(range(1, 15)))
+        self.assertEqual([row["prior_ordinal"] for row in cases], [None, *range(13, 25), 26])
+        self.assertTrue(all(row["effect"] == "read-only" for row in cases))
+        self.assertEqual(cases[0]["subcase"], "campaign-volume-baseline")
+        self.assertEqual(cases[1]["toolchain"], "1.100.1")
+        self.assertEqual({row["toolchain"] for row in cases[2:]}, {"1.88.0"})
+        self.assertFalse({"I-31", "I-39"} & {row["case"] for row in cases})
+
+    def test_continuation_rejects_changed_prior_evidence_and_preserves_the_failure(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            fixture = Path(temporary) / "fixture"
+            archived = json.loads((campaign.I39_CAMPAIGN / "approved.json").read_bytes())
+            identity = archived["fixture"]
+            original = campaign.original_root(fixture, identity["id"])
+            original.mkdir()
+            for name in ("approved.json", "summary.json", "first-failure.json"):
+                (original / name).write_bytes((campaign.I39_CAMPAIGN / name).read_bytes())
+            with patch.object(campaign, "fixture_namespace", return_value=identity["namespace_sha256"]):
+                disposition = campaign.continuation_evidence(fixture, identity["id"], identity["manifest_sha256"])
+                self.assertEqual(disposition["reported_volume_percent"], 100)
+                document = {"fixture": identity, "cases": campaign.continuation_inventory(),
+                            "artifacts": {v: {"test_sha256": v} for v in live.TOOLCHAINS},
+                            "continuation": disposition}
+                wrong = {**document, "cases": campaign.inventory()}
+                with patch.object(live, "launch", side_effect=[True, False]) as launch:
+                    with self.assertRaisesRegex(live.Denied, "campaign_approval_scope_mismatch"):
+                        campaign.run(document, {}, fixture, live.TOOLCHAINS, campaign.I39_SCOPE)
+                    with self.assertRaisesRegex(live.Denied, "continuation_inventory_changed"):
+                        campaign.run(wrong, {}, fixture, live.TOOLCHAINS, campaign.scope_digest(wrong))
+                    self.assertFalse(campaign.run(document, {}, fixture, live.TOOLCHAINS,
+                                                  campaign.scope_digest(document)))
+                    self.assertEqual(launch.call_count, 2)
+                kept = original / "first-failure.json"
+                self.assertEqual(kept.read_bytes(), (campaign.I39_CAMPAIGN / kept.name).read_bytes())
+                kept.write_text("{}")
+                with self.assertRaisesRegex(live.Denied, "prior_campaign_record_changed"):
+                    campaign.continuation_evidence(fixture, identity["id"], identity["manifest_sha256"])
+
+    def test_continuation_preflight_requires_exact_reported_volume(self):
+        document = {"continuation": {"reported_volume_percent": 100}}
+        permit = campaign.Permit(document, "scope", {}, None, time.monotonic() + 200)
+        record = {"case": "I-37", "subcase": "campaign-volume-baseline", "effect": "read-only",
+                  "measurements": {"volume_before": 99}}
+        with self.assertRaisesRegex(live.Denied, "campaign_manual_restoration_mismatch"):
+            permit.complete(record, None)
+        self.assertNotIn("effect_evidence", record)
+        record["measurements"]["volume_before"] = 100
+        permit.complete(record, None)
+        self.assertEqual(record["effect_evidence"], "sdk-assertions-verified")
+        self.assertNotIn("restoration", record)
+
 
 class SupervisorTests(unittest.TestCase):
     def test_redirected_grant_eof_and_output_limit(self):
