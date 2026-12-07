@@ -412,3 +412,7 @@ The maintainer accepted the separate version-only preflight and eight exact live
 ## M8.3 local harness implementation
 
 The integration target adds four gated read-only Steam cases and accounts for all 174 form/profile entries. The shared gate covers the four legacy probes. The interactive launcher and test-only synthetic interlock provide exact selection, bounded supervision, and sanitized first-result recording. Local qualification and independent review are recorded separately from the M8.2 live evidence. Hosted qualification and any live execution on the harness revision require maintainer authorization. [M8.3 local review](docs/reviews/M8_LIVE_HARNESS_REVIEW.md)
+
+## Consolidated M8 harness and fixture qualification
+
+The test-only catalog expands to all 58 forms and the ledger preserves the original 174 entries while adding the distinct Steam demo profile. Live fixture results, case-specific safety holds, and synthetic engineering results are accounted for independently. [Consolidated M8 record](docs/reviews/M8_CONSOLIDATED_QUALIFICATION.md)
