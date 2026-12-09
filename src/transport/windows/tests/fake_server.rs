@@ -308,8 +308,9 @@ pub(crate) fn spawn_disconnect_during_second_ping_fake_server(
     })
 }
 
-/// Spawns a fake server that accepts, notifies when a single request arrives
-/// (`ReadFile` pending on the client), and withholds the reply until stopped or released.
+/// Spawns a fake server that accepts, notifies when a single request arrives,
+/// and withholds the reply until stopped. The notification
+/// establishes peer receipt. Use an owner hook to observe pending client I/O.
 pub(crate) fn spawn_pending_read_fake_server(
     tag: &str,
 ) -> Result<(FakeServerHandle, mpsc::Receiver<Vec<u8>>), u32> {

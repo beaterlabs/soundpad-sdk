@@ -58,6 +58,7 @@ pub(crate) struct TestOwnerHooks {
     pub(crate) force_wait_failed: bool,
     pub(crate) write_call_counter: Option<Arc<AtomicUsize>>,
     pub(crate) on_more_data_chunk: Option<TestChunkHook>,
+    pub(crate) on_read_pending: Option<SyncSender<()>>,
     pub(crate) on_cancel_before_drain: Option<TestPauseHook>,
     pub(crate) on_after_prepare_before_write: Option<TestBoundaryHook>,
     pub(crate) on_before_native_submission: Option<TestBoundaryHook>,
@@ -1779,6 +1780,10 @@ fn run_single_exchange(
                 });
             }
             ReadStep::Pending => {
+                #[cfg(test)]
+                if let Some(tx) = &hooks.on_read_pending {
+                    let _ = tx.try_send(());
+                }
                 #[cfg(test)]
                 if hooks.panic_when_read_pending {
                     panic!("intentional owner panic while Win32 ReadFile IRP is pending");
