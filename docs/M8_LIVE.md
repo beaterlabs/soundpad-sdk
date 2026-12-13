@@ -1,14 +1,14 @@
 # M8 populated Steam qualification
 
-**Current retained state** on Steam paid 4.0.35 is [`latin-alternate`](#wrong-file-insertion), 1,202 entries including one unexpected synthetic file. Preserve the pair, controls, original corpus and journals. The earlier `member` and `nested` layouts are historical. The stopped search case still has no verified effect.
+**Current retained state** on Steam paid 4.0.35 is [`latin-alternate`](#wrong-file-insertion), 1,202 entries including one unexpected synthetic file. The [P02 replacement session](#closed-endpoint-and-restart) retained this layout. Preserve the pair, controls, original corpus and journals. The earlier `member` and `nested` layouts are historical. The stopped search case still has no verified effect.
 
 **Partial, 2026-12-13.** The operator identified this dedicated Steam paid 4.0.35 installation and visibly empty All sounds view before inspection. The [grant](M8_LAB.md#current-authorization) permits synthetic list edits, category creation and disposable UI changes. No backup drill is needed on this profile. No playback, recording, device, volume, license, registry, personal file or physical deletion changes were made. Both the [ping restart](#operator-recovery-windows) and the [later restoration](#operator-list-window) were separately authorized. The [single empty category removal](#scratch-category-and-stale-index) had separate approval, now spent. Keep the corpus, both controls and receipts in place. **Do not run `cargo clean` on their containing directory** while Soundpad references the media.
 
 | Profile | Queries attempted | Mutations attempted | Qualification |
 | --- | ---: | ---: | --- |
 | Steam paid 4.0.35, RC 1.1.2 | 19/19 | 18/39 | 37/58 forms have observations. Several failed or have incomplete effects. |
-| Standalone paid | 0/19 | 0/39 | Separate provisioned session required |
-| Standalone trial | 0/19 | 0/39 | Separate provisioned session required. Retain all four SDK trial denials. |
+| Standalone paid | 0/19 | 0/39 | Unavailable in this lab. Separate provisioned session required. |
+| Standalone trial | 0/19 | 0/39 | Unavailable in this lab. Retain all four SDK trial denials. |
 
 The [empty checkpoint](M8_COMPATIBILITY.md#live-form-coverage) records the 19 queries. The mutation IDs attempted here were I-11–17, I-31–35, I-45, I-46 and I-49–52. The remaining 21 are I-01–10, I-36, I-39–40, I-42–44, I-47–48 and I-55–57. Preserve every untested variant in the [register](M8_MUTATIONS.md), including the original Unicode and icon scenarios. No release or merge approval follows from this coverage.
 
@@ -474,8 +474,66 @@ Both [100,000-input campaigns and all five profiles](TESTING.md#bounded-syntheti
 
 [CI on d866a06](https://github.com/beaterlabs/soundpad-sdk/actions/runs/49161333162) used test merge `cd4bd82aaa0702eebc47d3f0175c751f7a005035` with accepted main. All 59 paths and tree `3275584ffc233be4b3e0f0b4208a60c9062057b5` matched. Windows passed 266 library and 55 lifecycle tests per compiler, Ubuntu 204 and 40. Both passed 12 integration checks and three doctests per compiler. Policy passed. [macOS 15 ARM64](https://github.com/beaterlabs/soundpad-sdk/actions/runs/49161333162/job/151230691360) ended unassigned at 20:57:46 UTC with zero steps. Overall failure. No retry.
 
+## Closed endpoint and restart
+
+P02, Windows x64, 2026-12-13 UTC. The operator authorized one normal exit and one restart of the dedicated Steam paid 4.0.35 installation. This grant is spent. The SDK issued no application command during the closed interval. Both Rust toolchains used clean revision [960674252f200e882ff289a80171f65d34206c0d](https://github.com/beaterlabs/soundpad-sdk/commit/960674252f200e882ff289a80171f65d34206c0d), tree `d86c8beda09d8cbfcc6cd7baaa23235fe247737a`, with the live test binaries under `target/debug`. No production behavior changed. The tests made no changes to settings, playback, recording or library entries. We did not remeasure volume or mute after restart.
+
+### Displayed volume
+
+Before the exit the operator independently reported 100 in Soundpad. Windows UI Automation found no slider control in the main window's descendants. With no independent mute observation or confirmed audio isolation, no level or mute change was attempted.
+
+At 21:42:01.523–01.916 the [independent reader](#independent-reader-and-first-failure) used one connection and 16 getters. The private PowerShell helper SHA-256 was `6d95b1e00a704902b322bc92fba34e56b33a079dd49808ad741034fa3dc5373a`. The six opening and closing checks covered RC 1.1.2, product 4.0.35, non-trial, stopped, zero recording position and count 1,202. The full list and `GetCategories(true, false)` matched the expected paths, indexes, titles, tree and membership. Between inventory and closing checks, `IsMuted()` returned raw `0` and `GetVolume()` returned `100`. Only the latter had an independent UI comparison. This adds a wire observation to I-37 and I-38. It leaves typed SDK behavior at 100 and all I-39 and I-40 transitions open.
+
+Before connecting, five synthetic pairs checked the helper's exact getter order and stop behavior. With the display expectation fixed at 100, `(0,100)` and `(1,100)` passed. `(2,100)` stopped at the mute flag. `(1,29)` and `(0,100x)` stopped at the level. Independent review confirmed the distinction between observed flag and verified display.
+
+### Absent endpoint
+
+In PowerShell with `RUSTFLAGS` and `RUSTDOCFLAGS` set to `-D warnings`, use `$rust` equal to `1.100.1` then `1.88.0`. Each exact classification test passed once. With no M8 settings, both `--list` commands selected exactly one ignored test each. They did not execute it.
+
+```powershell
+$case = 'transport::windows::tests::m8::unavailable_open_only'
+cargo "+$rust" test --locked --offline --lib transport::windows::tests::m8::unavailable_classification_requires_an_exact_open_failure -- --exact --test-threads=1
+cargo "+$rust" test --locked --offline --lib $case -- --exact --ignored --list
+cargo "+$rust" test --locked --offline --test soundpad_live steam::control_inventory -- --exact --ignored --list
+```
+
+Before exit we checked the original session, enabled window, spent P03 receipt and verified corpus. `Get-Process -Name Soundpad` and exact-name enumeration of `sp_remote_control` under `\\.\pipe\` each found one match. After the operator confirmed exit, both counts were zero at 21:44:51.369 and immediately before and after each invocation below. No discovery result supplied the expected connection outcome. The only `SOUNDPAD_M8_` settings were `PROFILE=steam-paid`, `BUILD=4.0.35`, `SCOPE=identity` and `P02=absent`.
+
+```powershell
+cargo "+$rust" test --locked --offline --lib $case -- --exact --ignored --nocapture --test-threads=1
+```
+
+| Rust | UTC absence checks | Open time | One exact test per pin |
+| --- | --- | ---: | --- |
+| 1.100.1 | 21:44:54.379–54.541 | 975 µs | Passed, Connect, Absent, Win32 2, NotSent |
+| 1.88.0 | 21:44:54.544–54.699 | 555 µs | Passed, Connect, Absent, Win32 2, NotSent |
+
+These are single open durations. Neither case attempted a write. The endpoint was already absent. No inference about busy or denied access, the startup or shutdown transition, identity of a peer, or P09 interrupted reads follows.
+
+### Replacement inventory
+
+The operator confirmed one restart of the same disposable installation and an idle window. A different PID started after the last absence check. The original executable digest, path digest and versions matched. The single responsive, enabled window, replacement start time and single endpoint passed independent checks. Before and after restart, the local working list contained all 1,199 expected distinct manifest paths, the repeated path twice, the ASCII control and the alternate file. The requested long file's path was absent. These bounded UTF-8 string searches only corroborate presence. The separate saved backup was untouched.
+
+At 21:45:30.053–30.440 the independent reader repeated the six preconditions, full list and sound-bearing tree checks, then all six closing checks. Helper SHA-256 `5eb9553a82a6ac1ed91c15f7a3a23ed1182865aac1212e2f27e7509b9e6b1ee6`. Both readers ran via `pwsh -NoProfile -File $f` with a one-second open limit, five-second I/O cancellation per getter, 4 MiB reply cap, strict UTF-8 and DTDs prohibited. Both sessions returned 257,383 list bytes in 63 reads and 260,606 tree bytes in 64 reads. Ten roots and two children matched. The P03 alternate file remained at 1,202.
+
+In a fresh shell with only the [five retained inventory settings](#read-only-confirmation) and `LAYOUT=latin-alternate`, each pin ran one fresh SDK client. The read-only command was `cargo "+$rust" test --locked --offline --test soundpad_live steam::control_inventory -- --exact --ignored --nocapture --test-threads=1`. Rust 1.100.1 passed at 21:45:48.774–49.744 and 1.88.0 at 21:45:49.745–50.729. Both matched all 1,202 entries, metadata, ranges, membership and the nested parent under all four flag pairs. `python -I scripts/m8-fixtures.py --verify-latin-pair m8-clips-gwh2_2ve` verified all 1,204 files before exit and in the replacement session before and after the inventory. No retries.
+
+The new server had 697 → 699 handles around the independent read and 692 → 695 → 698 around the SDK checks. This cannot explain the earlier P08 growth. Persistence across processes leaves [live P09 recovery](#operator-list-window) open.
+
+### P02 evidence checks
+
+Independent review compared the two reader sources, saved results, live selectors, absence samples and replacement inventory. It confirmed the scope of both observations. The review clarified the build directories and the limits of the settings observation. The first local document inventory looked only in the populated report for all probe IDs. The [P01 framing evidence](M8_COMPATIBILITY.md#message-boundaries-opening-and-recovery) remains in the earlier qualification record.
+
+This documentation update leaves the SDK, tests, package inputs and workflows at the observed revision. With `CARGO_TARGET_DIR=target/m7-verified-$rust`, both pins passed the [Windows checks](M8_COMPATIBILITY.md#synthetic-and-engineering-checks), including 267 library, 12 integration and three doc tests, all 16 filters, 100 L48, 20 lifecycle and ten isolated t17 runs per pin. The classification test above and `cargo "+$rust" test --locked --offline --test soundpad_live --quiet` passed again offline. Pinned formatting and Clippy, both warning-denied Rustdoc builds, [Apple Silicon cross-checks](M8_COMPATIBILITY.md#synthetic-and-packaging-evidence), Actionlint 1.7.12, cargo-deny 0.22.3 at RustSec `9af89d8dc6de67777f9d58b78106c8add835ea2b`, both fixture sets and the two script self-tests passed.
+
+Both `cargo "+$rust" package --locked --allow-dirty --list` and `cargo "+$rust" package --locked --allow-dirty --offline` matched all 86 expected entries and 79 Rust source hashes. Cargo reported the expected exclusion of the checkout-only integration test. Extracted offline metadata and all-target checks confirmed only library and benchmark targets. The earlier [performance](reviews/evidence/m8/P10.md) and [historical Windows findings](#windows-first-failures-at-5e16d73) remain open.
+
+### Hosted retained-inventory checkpoint
+
+[CI on 9606742](https://github.com/beaterlabs/soundpad-sdk/actions/runs/49165257587) tested merge `7fdba68b5308d2eac5ef2a4b826959fe2b458188` with the same tree. All 64 paths matched the accepted-main comparison. Windows passed 267 library and 55 lifecycle tests per compiler, Ubuntu 205 and 40. Both passed 12 integration checks and three doctests per compiler. Policy passed. GitHub reported capacity constraints for [macOS ARM64](https://github.com/beaterlabs/soundpad-sdk/actions/runs/49165257587/job/151243185478). It cancelled the unassigned job at 21:34:23 UTC after 15 minutes with zero steps. The workflow failed. No retry.
+
 ## Remaining work
 
-Carry forward the [earlier probe findings](M8_COMPATIBILITY.md#probe-evidence-and-limits). P02 live unavailable windows, P03 request encoding, P04 icons, P05/P06 search and other grammar variants, P07 active states, P08 retention and attribution, P09 live recovery, P10 stale selectors and origins, P11 audio and modal effects, P12 standalone editions, P13 older-build context and P14 registration provenance are incomplete. Production registry sources remain disabled. Native macOS, final-revision testing, Unix nightly fuzzing, sustained resource and comparative performance obligations remain open.
+Carry forward the [earlier probe findings](M8_COMPATIBILITY.md#probe-evidence-and-limits). P02 busy, denied and transition windows, P03 request encoding, P04 icons, P05/P06 search and other grammar variants, P07 active states, P08 retention and attribution, P09 live recovery, P10 stale selectors and origins, P11 audio and modal effects, P12 standalone editions, P13 older-build context and P14 registration provenance are incomplete. Production registry sources remain disabled. Native macOS, final-revision testing, Unix nightly fuzzing, sustained resource and comparative performance obligations remain open.
 
-All three P09 grants are spent. No further stop or restart is authorized. Preserve the current session and fixtures. Any distinct experiment needs independent synthetic checks, a separately reviewed procedure and explicit approval for one operator exit and restart. Do not retry the failed procedure or infer recovery from a complete response.
+All three P09 grants and the P02 grant are spent. No further stop or restart is authorized. Preserve the current session and fixtures. Any distinct restart experiment needs independent synthetic checks, a separately reviewed procedure and explicit approval for one operator exit and restart. Do not retry the failed procedure or infer recovery from a complete response.

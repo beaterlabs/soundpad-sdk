@@ -462,6 +462,8 @@ The regular merge `096dbd7ca2ec3b923a5cff7090f7718f52e325a7` retained the accept
 
 ## M8 compatibility work in progress
 
+The [P02 closed-endpoint check](docs/M8_LIVE.md#closed-endpoint-and-restart) passed on both compilers at `960674252f200e882ff289a80171f65d34206c0d`. The operator exited and restarted the dedicated Steam installation once. Fresh readers confirmed the retained 1,202 entries including the P03 failure. That grant is spent. Preserve P09 interruption, P02 transition, busy and denied gaps, the separate [read-only volume observation](docs/M8_LIVE.md#displayed-volume) and the audio restrictions. Only Steam paid is available in this lab.
+
 The [read-only P04/P10 extension](docs/M8_LIVE.md#retained-range-and-subtree-checks) verified range boundaries and a wrapped nested parent on the retained 1,202-entry Steam library. Preserve the first observer's failed bare-root comparison, the prior wrong-file insertion and every spent receipt. No new mutation form was attempted. Native macOS remains mandatory.
 
 The latest [P03 qualification](docs/M8_LIVE.md#wrong-file-insertion) identified a wrong-file insertion after acknowledgement and retained all 1,202 entries. The [client policy](docs/PROTOCOL.md#p03-file-insertion-policy) now rejects non-ASCII audio paths by default. Retain 37/58 Steam attempts, both untested standalone profiles, previous failures, blocked variants and all release gates. Draft #12 remains open.
