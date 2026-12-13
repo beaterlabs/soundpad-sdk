@@ -2,5 +2,5 @@
 
 mod benchmark;
 pub(crate) mod m8;
-mod m8_tests;
+pub(crate) mod m8_tests;
 pub(crate) mod watchdog;

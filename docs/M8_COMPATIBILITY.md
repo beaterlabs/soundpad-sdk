@@ -1,6 +1,6 @@
 # M8 compatibility qualification
 
-**In progress, 2026-12-13.** No build is fully qualified for release. The accepted baseline is [M7 main](https://github.com/beaterlabs/soundpad-sdk/commit/096dbd7ca2ec3b923a5cff7090f7718f52e325a7) at `096dbd7ca2ec3b923a5cff7090f7718f52e325a7`. The local test code is identified below. Final-revision qualification remains open.
+**In progress, 2026-12-13.** No build is fully qualified for release. The accepted baseline is [M7 main](https://github.com/beaterlabs/soundpad-sdk/commit/096dbd7ca2ec3b923a5cff7090f7718f52e325a7) at `096dbd7ca2ec3b923a5cff7090f7718f52e325a7`. The [checkpoint](https://github.com/beaterlabs/soundpad-sdk/pull/12) and later evidence are identified by revision below. Final-revision qualification remains open.
 
 The operator identified Steam paid and authorized read-only library and UI queries on a disposable list. One running instance had file and product version 4.0.35. The client reported product 4.0.35, RC 1.1.2 and non-trial on Windows 11 Pro 10.0.26300 x64, ordinary user context. The endpoint and trial flag cannot authenticate the peer or establish distribution. An initial count query supplied the zero-count expectation, so the list checks establish consistency only. No private text, paths, icon data or raw frames are retained here.
 
@@ -74,7 +74,7 @@ Logical views may alias. One installation cannot identify the writer or establis
 
 ## Reproduction and local results
 
-The Windows target was `x86_64-pc-windows-msvc`. Cargo.lock, dependencies and production SDK files stayed at the accepted baseline. The local source snapshot has Git tree `0f6fb475e696c6ed5a5ba8baf8ce87bb849fb67f`. To reproduce that identifier in a temporary Git index, read the accepted merge with `git read-tree 096dbd7`, add only the following seven paths and run `git write-tree`. This excludes later evidence edits, the optional clip generator and the diagnostic copy. It is a tree identifier, separate from a commit or CI result.
+The Windows target was `x86_64-pc-windows-msvc`. Cargo.lock, dependencies and production SDK files stayed at the accepted baseline. The initial local source snapshot had Git tree `0f6fb475e696c6ed5a5ba8baf8ce87bb849fb67f`. To reproduce that identifier in a temporary Git index, read the accepted merge with `git read-tree 096dbd7`, add only the following seven paths and run `git write-tree`. This excludes later evidence edits, the optional clip generator and the diagnostic copy. It is a tree identifier, separate from a commit or CI result.
 
 ```text
 src/test_support/m8.rs
@@ -152,7 +152,7 @@ With `$env:CARGO_TARGET_DIR` pointing to `target/m8-shapes-build` and `$env:M8_S
 
 ## Remaining decision
 
-Keep M8 open. The Steam subset supplies no basis for changing production framing, status classification, discovery enablement, trial policy or claimed platform support. Keep [ADR 0002](adr/0002-response-framing.md) provisional. Obtain explicit approval before live state changes or a subsequent merge. Repeat qualification on a final candidate and retain all [M7 historical findings and release obligations](ROADMAP.md#m7-staged-engineering-scope-and-remaining-release-work), including monitoring ownership, L48/L49/t17 attribution, unresolved XML performance, the greater-than-15% p95 review threshold, fuzzing and profiling. This local branch has no M8 hosted or independent release qualification.
+Keep M8 open. The Steam subset supplies no basis for changing production framing, status classification, discovery enablement, trial policy or claimed platform support. Keep [ADR 0002](adr/0002-response-framing.md) provisional. Obtain explicit approval before live state changes or a subsequent merge. Repeat qualification on a final candidate and retain all [M7 historical findings and release obligations](ROADMAP.md#m7-staged-engineering-scope-and-remaining-release-work), including monitoring ownership, L48/L49/t17 attribution, unresolved XML performance, the greater-than-15% p95 review threshold, fuzzing and profiling. Draft CI and test review leave independent release qualification open.
 
 ## Independent checkpoint review
 
@@ -180,3 +180,84 @@ The [opt-in procedure](#opt-in-live-commands) passed on the same running process
 | --- | --- | --- | ---: | ---: | --- |
 | 1.100.1 | 1768/353999/358943 | 1289/37022/242687 | 2998 | 3894187 | 74 → 78 → 74 |
 | 1.88.0 | 3825/351277/360062 | 1168/37053/240724 | 283 | 3875032 | 74 → 78 → 74 |
+
+## Draft and additional compatibility work
+
+[Draft #12](https://github.com/beaterlabs/soundpad-sdk/pull/12) opened at `ee0cb621c22973455c93a6b810bed1f1f6696912`. [Run 49123062499](https://github.com/beaterlabs/soundpad-sdk/actions/runs/49123062499) passed all four jobs on attempt one. Each job log showed `8b5084f2bcac27e8935cf05230302009bc70e286`, with parents accepted main and that checkpoint, and the same tree `9e5358bd85846786e6fed3b118329e91975f9f51`. Per pinned compiler, Windows passed 249 library tests with seven ignored and 55 lifecycle with one ignored. Ubuntu and macOS each passed 195 library tests with one ignored and 40 lifecycle. All platforms additionally passed two integration checks with one ignored and three doctests. All dependency checks passed.
+
+```powershell
+gh run watch 49123062499 --repo beaterlabs/soundpad-sdk --exit-status --interval 20 --compact
+gh run view 49123062499 --repo beaterlabs/soundpad-sdk --log
+git fetch --no-tags origin refs/pull/12/merge
+git show -s --format='%H %P %T' FETCH_HEAD
+git diff --exit-code ee0cb62 FETCH_HEAD
+```
+
+### Source binding and review
+
+The subsequent local code uses the checkpoint as its base. To reconstruct the tested tree, run the commands below in a temporary index from the follow-up checkout. The register is an integration test input. Evidence-only prose, the comparison script and CSV are separate.
+
+```powershell
+New-Item -ItemType Directory -Path target -Force -ErrorAction Stop
+$env:GIT_INDEX_FILE = Join-Path (Resolve-Path target).Path ('m8-index-' + [guid]::NewGuid().ToString('N'))
+git read-tree ee0cb621c22973455c93a6b810bed1f1f6696912
+git add -- src/test_support/mod.rs scripts/m8-fixtures.py src/discovery/tests.rs src/test_support/m8.rs src/test_support/m8_tests.rs src/test_support/m8_tests/recovery.rs src/transport/windows/tests/m8.rs tests/soundpad_live.rs tests/lab/authorization.rs docs/M8_MUTATIONS.md
+git write-tree
+$env:GIT_INDEX_FILE = $null
+```
+
+The independent reviewer approved the ten-path increment at tree `82849a4862314232871081d49fc1a02941a58590` and reviewed the [lab guide](M8_LAB.md). All findings were addressed before the follow-up push.
+
+| Finding | Change and verification |
+| --- | --- |
+| High, the scripted P09 result could not occur on the native read path | Require read-stage pipe termination, uncertain delivery and revocation before any restart window. Test native-shaped errors, unrelated failure, preflight loss, replacement drift and the actual error from a disconnecting Windows fake pipe. No production change. |
+| Medium, the same grant could supply a different journal | Bind each grant to a fixed location before preflight. All 39 offline cases test alternate-directory and same-directory reuse. |
+| Medium, matching counts could still conceal the wrong library | Check full manifest identities before UI reads. A duplicate-path mismatch sends exactly the identity prelude, RC-18 and RC-23. |
+| Low, malformed P14 and P08 variables could reach diagnostics | Reject using static messages. Require an alphanumeric character in the switch token. The guide distinguishes singleton layout and the automatic post-window getter. |
+
+### Local engineering and probe results
+
+On Windows 11 Pro 10.0.26300 x64, repeat the [synthetic commands](#synthetic-and-engineering-checks) with the same flags and per-toolchain target directories. Both 1.100.1 and 1.88.0 passed metadata, checks, documentation, all-target builds and tests (254 library passed, 11 ignored, five integration passed, one ignored), and three explicit doctests. Of the named filters, `transport` now passes 47, `discovery::tests::` 11 and `m8` 12, with six M8 opt-ins ignored. Other runnable counts are unchanged. Both history runs passed 100 L48, 20 lifecycle and 10 isolated t17 repetitions. Each benchmark passed 25 rows with handles 79 → 87 → 79. Pinned fmt and Clippy, Actionlint and all four dependency checks passed, with the same advisory revision.
+
+The [archive checks](#corrected-checkpoint-results) passed for 80 entries including 73 Rust files. The added in-source recovery test is included. Neither `tests/soundpad_live.rs` nor `tests/lab/authorization.rs` is present. The extracted library and benchmark checked offline with no other targets. Cargo still reports the intentional integration exclusion. No public API, production source, FFI, lockfile, workflow, license or publication setting changed.
+
+The [39-case register](M8_MUTATIONS.md) has 10 UI, eight editing, one save, two level, 14 playback and four capture cases. Run `cargo "+$rust" test --locked --test soundpad_live --quiet` for the ordinary checks. The ledger rehearses rejected, uncertain, unobserved-effect and restoration failures. It has no live dispatcher. The shared program exercises singleton, three and 1,200-entry XML and wrong path, hierarchy and direct-category controls through a scripted client. No populated result or restoration claim is live.
+
+`python -I scripts/m8-fixtures.py --verify m8-clips-gwh2_2ve`, the same command for `m8-clips-lk3xklrv`, and a fresh `python -I scripts/m8-fixtures.py` passed with the pinned manifest. A deliberately invalid basename `../m8-clips-gwh2_2ve` failed before selecting a fixture. Directory names here identify generated local copies only. Use a fresh verified directory in a different checkout.
+
+### Extended read-only measurements
+
+The initial extended series used temporary tree `0a64518aa9690f2fe66a690f26d70da951886db8` before the final review corrections, with the same profile and build. These observations cover only P08 and P14. P09 was never invoked live. Check one unchanged process and product and file versions before and after each exact selection. Use the [same shell and build flags](#reproduction-and-local-results), Steam paid profile, build 4.0.35, count and corpus unset. Run the offline M8 and integration filters before proceeding.
+
+```powershell
+$env:SOUNDPAD_M8_SCOPE = 'identity'
+$env:SOUNDPAD_M8_P14 = 'compare-only'
+$env:SOUNDPAD_M8_IMAGE = (Get-Process -Name Soundpad).MainModule.FileName
+$case = 'discovery::tests::m8::steam_registration_comparison'
+cargo "+$rust" test --locked --lib $case -- --exact --ignored --nocapture --test-threads=1
+$env:SOUNDPAD_M8_P14 = $null
+$env:SOUNDPAD_M8_IMAGE = $null
+$env:SOUNDPAD_M8_SCOPE = 'sustained'
+$env:SOUNDPAD_M8_SERIES = '10x1000'
+$case = 'transport::windows::tests::m8::repeated_public_client_handles'
+cargo "+$rust" test --locked --lib $case -- --exact --ignored --nocapture --test-threads=1
+```
+
+The bounded registry comparison independently confirmed a quoted matching executable, a switch and a quoted `%1` token in 156-byte HKCU REG_SZ values in both logical views. HKLM was missing in both. The HKCR read-only .NET cross-check returned matching strings of 154 decoded bytes. Only the separately supplied running-image path was used for filesystem checks. Explicit discovery validated it, process evidence stayed unverified and all four association sources stayed disabled. Writer, override and alternate installation evidence is still missing.
+
+Each toolchain completed ten sessions with 1,000 calls per session, excluding identity. All 20 handle triples were 74 → 78 → 74. Session times ranged from 3,867,830 to 3,882,593 µs on 1.100.1 and 3,856,267 to 3,892,717 µs on 1.88.0. No observed loss or misattribution. These are bounded per-process observations, with no per-class CPU, allocation or long-term leak claim.
+
+### Repetition on the reviewed follow-up
+
+At tree `82849a4862314232871081d49fc1a02941a58590` the exact [checkpoint selections](#corrected-checkpoint-results) and [extended selections](#extended-read-only-measurements) passed again. The same independently identified Steam paid 4.0.35 instance remained running with RC 1.1.2. The 19 getter forms agreed with the empty profile, including two roots and the 52-byte list in 52/2/1 reads. The P14 observations repeated with stricter switch validation. There was no profile change, lost response or observed misattribution. All 22 client handle triples were 74 → 78 → 74. Times below are microseconds, in 0/1/10 ms gap order where applicable.
+
+| Rust | Shared 24 | Two pipes 24 | Second open | Single 1,000 | Ten additional sessions of 1,000, min–max |
+| --- | --- | --- | ---: | ---: | ---: |
+| 1.100.1 | 2005/349456/356799 | 1207/36403/241843 | 179 | 3892063 | 3861470–3881359 |
+| 1.88.0 | 1424/343967/358290 | 854/36009/237831 | 208 | 3880044 | 3861231–3884437 |
+
+The [controlled synthetic comparison](reviews/evidence/m8/README.md) used 16 treatment and 16 same-binary control pairs per case. Structured XML median paired p95 changed +0.82% against accepted main. Three individual XML pairs crossed +15%, as did two controls. Retain the entire comparison, all threshold reviews, and the separate inconclusive historical M7 XML finding.
+
+### Authorization boundary
+
+Live work remains read-only at the operator's direction. The [controlled procedure](M8_LAB.md) requires independent evidence of a restorable empty disposable copy before any import. There is no such verified restore point on record. The next request after that evidence is limited to one operator import of manifest row 1 into the isolated Steam paid 4.0.35 copy, read-only singleton checks and operator restoration of that copy. Exclude SDK mutations, other imports, playback, recording, restarts and changes to unrelated settings. A separately approved stop or restart would require its own scope. The [other cases](M8_MUTATIONS.md), standalone profiles, final-revision repeat and release obligations remain open.

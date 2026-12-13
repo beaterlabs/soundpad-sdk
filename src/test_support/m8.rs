@@ -16,12 +16,12 @@ pub(crate) enum Scope {
     Disposable { sounds: usize },
 }
 
-#[derive(Debug)]
 pub(crate) struct Plan {
     profile: &'static str,
     pub(crate) edition: SessionEdition,
     pub(crate) build: String,
     pub(crate) scope: Scope,
+    pub(crate) clips: Option<String>,
 }
 
 impl Plan {
@@ -34,7 +34,7 @@ impl Plan {
                 .ok_or("missing or invalid M8 lab setting")
         };
         let count = get("SOUNDPAD_M8_COUNT");
-        Self::parse(
+        let mut plan = Self::parse(
             &setting("SOUNDPAD_M8_PROFILE")?,
             &setting("SOUNDPAD_M8_BUILD")?,
             &setting("SOUNDPAD_M8_SCOPE")?,
@@ -42,7 +42,35 @@ impl Plan {
                 .as_deref()
                 .map(|v| v.to_str().ok_or("invalid M8 count"))
                 .transpose()?,
-        )
+        )?;
+        let clips = get("SOUNDPAD_M8_CLIPS");
+        match (&plan.scope, clips) {
+            (
+                Scope::Disposable {
+                    sounds: 1 | 3 | 1200,
+                },
+                Some(name),
+            ) => {
+                let name = name.into_string().map_err(|_| "invalid fixture name")?;
+                if !name.strip_prefix("m8-clips-").is_some_and(|tail| {
+                    tail.len() == 8
+                        && tail
+                            .bytes()
+                            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+                }) || (plan.scope == Scope::Disposable { sounds: 1200 }
+                    && plan.edition == SessionEdition::Trial)
+                {
+                    return Err("unsupported corpus or profile");
+                }
+                plan.clips = Some(name);
+            }
+            (Scope::Disposable { sounds: 0 }, None) => {}
+            (Scope::Disposable { .. }, _) | (_, Some(_)) => {
+                return Err("expected a verified M8 fixture for this count only");
+            }
+            _ => {}
+        }
+        Ok(plan)
     }
 
     pub(crate) fn parse(
@@ -90,6 +118,7 @@ impl Plan {
             edition,
             build: build.to_owned(),
             scope,
+            clips: None,
         })
     }
 }
@@ -139,7 +168,7 @@ pub(super) fn finish(
     result.and(cleanup.map_err(Failure::Query))
 }
 
-async fn verify(client: &Client, plan: &Plan) -> Result<(), Failure> {
+pub(super) async fn verify(client: &Client, plan: &Plan) -> Result<(), Failure> {
     let refresh = client
         .refresh_capabilities()
         .await
@@ -196,7 +225,7 @@ async fn verify(client: &Client, plan: &Plan) -> Result<(), Failure> {
         Scope::Identity => {}
         Scope::Pacing => pacing(client, &plan.build, rc).await?,
         Scope::Sustained => sustained(client, plan, rc).await?,
-        Scope::Disposable { sounds } => disposable(client, sounds).await?,
+        Scope::Disposable { sounds } => disposable(client, sounds, plan.clips.as_deref()).await?,
     }
     require(
         client.is_current_capability_snapshot(snapshot),
@@ -264,10 +293,23 @@ async fn sustained(client: &Client, plan: &Plan, rc: RemoteControlVersion) -> Re
     Ok(())
 }
 
-async fn disposable(client: &Client, expected: usize) -> Result<(), Failure> {
+async fn disposable(client: &Client, expected: usize, clips: Option<&str>) -> Result<(), Failure> {
     require(
         client.sound_file_count().await? == expected as u64,
         "I-18 fixture count",
+    )?;
+    let list = client.sound_list().await?;
+    let all = list.sounds();
+    if let Some(clips) = clips {
+        verify_manifest_order(all, clips, expected)?;
+    }
+    require(
+        all.len() == expected
+            && all
+                .iter()
+                .enumerate()
+                .all(|(i, s)| s.index().get() as usize == i + 1),
+        "I-23 list count or order",
     )?;
     let status = client.play_status().await?;
     let position = client.playback_position().await?;
@@ -286,16 +328,6 @@ async fn disposable(client: &Client, expected: usize) -> Result<(), Failure> {
         peak.raw(),
         volume.get()
     );
-    let list = client.sound_list().await?;
-    let all = list.sounds();
-    require(
-        all.len() == expected
-            && all
-                .iter()
-                .enumerate()
-                .all(|(i, s)| s.index().get() as usize == i + 1),
-        "I-23 list count or order",
-    )?;
     let two = SoundIndex::try_new(2)?;
     require(
         client.sound_list_from(two).await?.sounds() == all.get(1..).unwrap_or_default(),
@@ -309,7 +341,6 @@ async fn disposable(client: &Client, expected: usize) -> Result<(), Failure> {
             "I-25 inclusive range",
         )?;
     }
-    drop(list);
     let mut selected = None;
     for fields in [
         CategoryFields::METADATA_ONLY,
@@ -320,9 +351,13 @@ async fn disposable(client: &Client, expected: usize) -> Result<(), Failure> {
         let tree = client.categories(fields).await?;
         let mut roots = tree.categories();
         let count = roots.len();
-        let root = roots
-            .next()
-            .ok_or(Failure::Check("I-53 no category fixture"))?;
+        let root = if clips.is_some() && expected >= 3 {
+            nested_child(&tree, fields, all)?
+        } else {
+            roots
+                .next()
+                .ok_or(Failure::Check("I-53 no category fixture"))?
+        };
         let index = *selected.get_or_insert(root.index());
         require(root.index() == index, "I-53 unstable root")?;
         let single = client.category(index, fields).await?;
@@ -356,4 +391,88 @@ async fn disposable(client: &Client, expected: usize) -> Result<(), Failure> {
     }
     client.ping().await?;
     Ok(())
+}
+
+// Expected corpus values come from the independently verified generator, never
+// from an SDK response. Compare text literally without following returned paths.
+pub(crate) fn verify_manifest_order(
+    all: &[crate::Sound],
+    clips: &str,
+    count: usize,
+) -> Result<(), Failure> {
+    require(all.len() == count, "P04 manifest count")?;
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("target")
+        .join(clips);
+    for (offset, sound) in all.iter().enumerate() {
+        let i = offset + 1;
+        let path = match i {
+            1 => root.join("set 1").join("café 日本語 🎵.wav"),
+            2 | 3 => root.join(format!("set {i}")).join("duplicate.wav"),
+            _ => root.join("bulk").join(format!("clip-{i:04}.wav")),
+        };
+        let path_text = path
+            .to_str()
+            .ok_or(Failure::Check("P03 unrepresentable lab path"))?;
+        require(
+            sound.index().get() as usize == i
+                && sound.url_text() == Some(path_text)
+                && sound.title().is_some()
+                && sound.title() == path.file_stem().and_then(|v| v.to_str()),
+            "P03/P04 manifest path, title or order",
+        )?;
+    }
+    Ok(())
+}
+
+fn nested_child<'a>(
+    tree: &'a crate::CategoryTree,
+    fields: CategoryFields,
+    all: &[crate::Sound],
+) -> Result<crate::CategoryView<'a>, Failure> {
+    let mut parents = tree.categories().filter(|c| c.name() == Some("M8 café"));
+    let parent = parents.next().ok_or(Failure::Check("P10 missing parent"))?;
+    let mut children = parent.subcategories();
+    let empty = children
+        .next()
+        .ok_or(Failure::Check("P10 missing empty child"))?;
+    let child = children
+        .next()
+        .ok_or(Failure::Check("P10 missing populated child"))?;
+    require(
+        parents.next().is_none()
+            && children.next().is_none()
+            && empty.name() == Some("Empty")
+            && child.name() == Some("子 🎵")
+            && empty.index() != child.index()
+            && empty.index() != parent.index()
+            && child.index() != parent.index()
+            && empty.subcategories().len() == 0
+            && child.subcategories().len() == 0
+            && empty
+                .sounds()
+                .present()
+                .is_none_or(|sounds| sounds.is_empty()),
+        "P10 nested layout",
+    )?;
+    if fields.with_sounds() {
+        let sounds = child
+            .sounds()
+            .present()
+            .ok_or(Failure::Check("P10 missing child sounds"))?;
+        require(
+            sounds.len() == 2 && all.len() >= 3 && sounds[0] == all[2] && sounds[1] == all[0],
+            "P10 nested identity or order",
+        )?;
+    }
+    if fields.with_icons() {
+        require(
+            child
+                .icon_text()
+                .present()
+                .is_some_and(|icon| !icon.is_empty()),
+            "P10 missing configured icon",
+        )?;
+    }
+    Ok(child)
 }

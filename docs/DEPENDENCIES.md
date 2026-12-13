@@ -57,4 +57,4 @@ Enable `Win32_System_Registry` on the existing Windows-only `windows-sys` 0.101.
 
 ## M8 offline fixture tooling
 
-The optional [clip generator](../scripts/m8-fixtures.py) uses the Python standard library for PCM WAV writing, readback and SHA-256 manifests. This keeps audio file preparation outside the SDK and requires no third-party encoder or playback device. Verified locally on Python 3.14.11. Ordinary Cargo builds, CI and the read-only harness require no Python installation. The Rust dependency graph and lockfile are unchanged.
+The optional [clip generator](../scripts/m8-fixtures.py) uses the Python standard library for PCM WAV writing, readback and SHA-256 manifests. This keeps audio file preparation outside the SDK and requires no third-party encoder or playback device. The same script verifies an existing corpus with `--verify` and an exact basename. Verified locally on Python 3.14.11. The optional Windows comparison driver uses PowerShell and the pinned Cargo harness. Ordinary Cargo builds, CI and the read-only harness require no Python installation. The Rust dependency graph and lockfile are unchanged.

@@ -12,6 +12,8 @@ use crate::protocol::{
 };
 use crate::{Client, ClientConfig};
 
+pub(crate) mod recovery;
+
 #[test]
 fn shutdown_errors_fail_successful_runs_and_preserve_the_first_failure() {
     use super::m8::{Failure, finish};
@@ -26,6 +28,164 @@ fn shutdown_errors_fail_successful_runs_and_preserve_the_first_failure() {
     ));
 }
 
+fn corpus_plan(count: &str, name: Option<&str>, profile: &str) -> Result<Plan, &'static str> {
+    Plan::from_settings(|key| match key {
+        "SOUNDPAD_M8_PROFILE" => Some(profile.into()),
+        "SOUNDPAD_M8_BUILD" => Some("4.0.35".into()),
+        "SOUNDPAD_M8_SCOPE" => Some("disposable".into()),
+        "SOUNDPAD_M8_COUNT" => Some(count.into()),
+        "SOUNDPAD_M8_CLIPS" => name.map(Into::into),
+        _ => unreachable!(),
+    })
+}
+
+const CORPUS: &str = "m8-clips-abcdefgh";
+
+#[test]
+fn populated_preflight_requires_a_local_corpus_and_limits_trial() {
+    for name in [
+        None,
+        Some(""),
+        Some("m8-clips-abc/defg"),
+        Some("../clips"),
+        Some("m8-clips-123456789"),
+    ] {
+        assert!(corpus_plan("3", name, "steam-paid").is_err());
+    }
+    for count in ["0", "5", "1200"] {
+        assert!(corpus_plan(count, Some(CORPUS), "standalone-trial").is_err());
+    }
+    assert!(corpus_plan("3", Some(CORPUS), "standalone-trial").is_ok());
+}
+
+fn sound_xml(i: usize) -> String {
+    let (folder, title) = match i {
+        1 => ("set 1".to_owned(), "café 日本語 🎵".to_owned()),
+        2 | 3 => (format!("set {i}"), "duplicate".to_owned()),
+        _ => ("bulk".to_owned(), format!("clip-{i:04}")),
+    };
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("target")
+        .join(CORPUS)
+        .join(folder)
+        .join(format!("{title}.wav"));
+    let url = path
+        .to_str()
+        .unwrap()
+        .replace('&', "&amp;")
+        .replace('"', "&quot;")
+        .replace('<', "&lt;");
+    let duration = if i <= 3 { "0:08" } else { "0:00.250" };
+    format!(
+        r#"<Sound index="{i}" url="{url}" title="{title}" artist="" tag="x &amp; y" duration="{duration}" playCount="0"/>"#
+    )
+}
+
+fn populated(id: CommandId, wire: &[u8], count: usize, fault: Option<CommandId>) -> ParsedResponse {
+    use CommandId::*;
+    let xml = match id {
+        Rc23 | Rc24 | Rc25 => {
+            let (start, end) = match wire {
+                b"GetSoundlist()" => (1, count),
+                b"GetSoundlist(2)" => (2, count),
+                b"GetSoundlist(2,2)" => (2, count.min(2)),
+                b"GetSoundlist(2,3)" => (2, count.min(3)),
+                _ => unreachable!(),
+            };
+            let body = (start..=end).map(sound_xml).collect::<String>();
+            let mut xml = format!("<Soundlist>{body}</Soundlist>");
+            if id == Rc23 && count == 1200 {
+                assert!(xml.len() > 65_536);
+            }
+            if fault == Some(id) {
+                xml = xml.replace("set 2", "set 3");
+            }
+            xml
+        }
+        Rc53 | Rc54 if count >= 3 => {
+            let flags = std::str::from_utf8(wire).unwrap();
+            let sounds = if flags.contains("true, ") {
+                sound_xml(3) + &sound_xml(1)
+            } else {
+                String::new()
+            };
+            let icon = if flags.ends_with(", true)") {
+                r#" icon="YWJj""#
+            } else {
+                ""
+            };
+            let child = format!(r#"<Category index="9" name="子 🎵"{icon}>{sounds}</Category>"#);
+            if id == Rc53 {
+                let empty = if fault == Some(id) { "wrong" } else { "Empty" };
+                format!(
+                    r#"<Categories><Category index="1"/><Category index="7" name="M8 café"><Category index="8" name="{empty}"/>{child}</Category></Categories>"#
+                )
+            } else {
+                assert!(flags.starts_with("GetCategory(9, "));
+                let child = if fault == Some(id) {
+                    child.replace("子 🎵", "wrong")
+                } else {
+                    child
+                };
+                format!("<Categories>{child}</Categories>")
+            }
+        }
+        _ => return reply(id, wire, count),
+    };
+    parse_response(id, xml.as_bytes(), &ProtocolLimits::default_provisional()).unwrap()
+}
+
+#[test]
+fn populated_oracle_checks_paths_order_nested_fields_and_first_failure() {
+    use CommandId::*;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    for (count, fault) in [
+        (1, None),
+        (3, None),
+        (1200, None),
+        (3, Some(Rc23)),
+        (3, Some(Rc53)),
+        (3, Some(Rc54)),
+    ] {
+        let plan = corpus_plan(&count.to_string(), Some(CORPUS), "steam-paid").unwrap();
+        let backend = Arc::new(
+            MockTransport::new().with_responder(move |id, wire| populated(id, wire, count, fault)),
+        );
+        runtime.block_on(async {
+            let client = Client::connect_with_backend(ClientConfig::default(), backend.clone())
+                .await
+                .unwrap();
+            let result = run(client, &plan).await;
+            assert_eq!(result.is_err(), fault.is_some());
+            if let Err(error) = result {
+                assert!(!error.to_string().contains(CORPUS));
+            }
+        });
+        let state = backend.snapshot();
+        assert_eq!(state.live_or_retiring_sessions, 0);
+        assert_eq!(state.sent_commands.last().unwrap().0, fault.unwrap_or(Rc41));
+        if fault == Some(Rc23) {
+            assert_eq!(
+                state
+                    .sent_commands
+                    .iter()
+                    .map(|(id, _)| *id)
+                    .collect::<Vec<_>>(),
+                [Rc30, Rc29, Rc58, Rc41, Rc30, Rc29, Rc58, Rc18, Rc23]
+            );
+        }
+        assert!(
+            state
+                .sent_commands
+                .iter()
+                .all(|(id, _)| id.descriptor().side_effect == SideEffect::ReadOnly)
+        );
+    }
+}
+
 #[test]
 fn pacing_uses_one_session_and_preserves_reply_attribution() {
     use CommandId::{Rc29, Rc30};
@@ -36,7 +196,7 @@ fn pacing_uses_one_session_and_preserves_reply_attribution() {
                 "SOUNDPAD_M8_PROFILE" => "steam-paid",
                 "SOUNDPAD_M8_BUILD" => "4.0.35",
                 "SOUNDPAD_M8_SCOPE" => "pacing",
-                "SOUNDPAD_M8_COUNT" => return None,
+                "SOUNDPAD_M8_COUNT" | "SOUNDPAD_M8_CLIPS" => return None,
                 _ => panic!("unexpected setting"),
             }
             .into(),

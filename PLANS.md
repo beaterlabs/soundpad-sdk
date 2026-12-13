@@ -471,3 +471,9 @@ With an alternate index initialized by `git read-tree 096dbd7`, the 15 changed p
 ### M8 draft checkpoint
 
 The [independent review and corrected reruns](docs/M8_COMPATIBILITY.md#independent-checkpoint-review) close three findings on the original 15 files. The reviewer approved a draft. Both toolchains passed the corrected local suites, including 249 library and two integration passes each. The 79-member archive excludes the checkout-only integration test. Live observations remain limited to read-only checks on the identified Steam paid profile. No mutation authorization is implied.
+
+### M8 controlled lab and follow-up
+
+[Draft #12](https://github.com/beaterlabs/soundpad-sdk/pull/12) opened at `ee0cb621c22973455c93a6b810bed1f1f6696912`. Four jobs passed on the [first run](https://github.com/beaterlabs/soundpad-sdk/actions/runs/49123062499) with the same Git tree as the checkpoint. The [follow-up record](docs/M8_COMPATIBILITY.md#draft-and-additional-compatibility-work) binds local tests and review to `82849a4862314232871081d49fc1a02941a58590`. It covers the [lab procedure](docs/M8_LAB.md), [39 withheld mutation cases](docs/M8_MUTATIONS.md), replay protection in offline rehearsals, populated XML controls, native disconnect classification, extended read-only sessions and disabled-source comparisons. The [matched benchmark report](docs/reviews/evidence/m8/README.md) retains all p95 samples. Both pinned compilers passed 254 Windows library cases, five integration cases and three doctests. The archive has 80 entries, including 73 Rust sources and no checkout-only tests under `tests/`.
+
+Keep all live work read-only pending independent restoration evidence and explicit authorization. No imports, state changes, recording, playback, process control, registry enablement, M8 acceptance or release action occurred. The exact pushed revision and hosted results belong on the draft PR.

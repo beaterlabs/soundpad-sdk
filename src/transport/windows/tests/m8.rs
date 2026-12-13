@@ -122,8 +122,108 @@ fn empty_library_framing_and_second_open() {
 }
 
 #[test]
+fn native_read_disconnect_matches_recovery_precondition() {
+    use super::fake_server::{
+        TestPipeTransportBackend, spawn_disconnect_during_second_ping_fake_server,
+    };
+    use crate::transport::windows::retirement::RetirementCoordinator;
+    let server = spawn_disconnect_during_second_ping_fake_server("m8_read_loss").unwrap();
+    let backend = std::sync::Arc::new(TestPipeTransportBackend::new(
+        server.pipe_name(),
+        RetirementCoordinator::new(),
+    ));
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let client =
+                crate::Client::connect_with_backend(crate::ClientConfig::default(), backend)
+                    .await
+                    .unwrap();
+            client.ping().await.unwrap();
+            let loss = client.ping().await.unwrap_err();
+            assert!(
+                crate::test_support::m8_tests::recovery::read_disconnect(&loss),
+                "{loss:?}"
+            );
+            assert!(client.capability_snapshot().is_none());
+            client.shutdown().await.unwrap();
+        });
+    assert_eq!(
+        server.observation().received_messages,
+        [b"IsAlive()", b"IsAlive()"]
+    );
+    server.stop_and_join();
+}
+
+#[test]
+#[ignore = "requires an independently verified, populated disposable fixture"]
+fn populated_message_size_and_following_reply() {
+    use Command::*;
+    let plan = Plan::from_settings(|name| std::env::var_os(name)).unwrap();
+    let Scope::Disposable { sounds } = plan.scope else {
+        panic!("disposable fixture required")
+    };
+    let clips = plan.clips.as_deref().expect("populated fixture required");
+    let config = TransportConfig::default_provisional();
+    let mut pipe = PipeConnection::connect_default(config).unwrap();
+    let mut query = |cmd: Command<'_>| {
+        assert_eq!(cmd.descriptor().side_effect, SideEffect::ReadOnly);
+        let response = pipe.exchange(&cmd).unwrap();
+        let bytes = response.metrics.logical_response_len;
+        assert_eq!(response.pipe_info.pipe_flags & 4, 4);
+        assert_eq!(response.pipe_info.read_mode_flags & 2, 2);
+        assert_eq!(
+            response.pipe_info.read_chunks,
+            bytes.div_ceil(config.read_chunk_bytes)
+        );
+        println!(
+            "P04 {} bytes={bytes} reads={}",
+            cmd.descriptor().matrix_id,
+            response.pipe_info.read_chunks
+        );
+        (response.parsed, bytes)
+    };
+    assert!(
+        matches!(query(GetRemoteControlVersion).0, ParsedResponse::RemoteControlVersion(rc) if rc >= RemoteControlVersion::new(1,1,2))
+    );
+    assert!(
+        matches!(query(GetVersion).0, ParsedResponse::ProductVersion(v) if v.as_str() == plan.build)
+    );
+    assert!(
+        matches!(query(IsTrial).0, ParsedResponse::Flag(v) if v == (plan.edition == SessionEdition::Trial))
+    );
+    assert!(
+        matches!(query(GetSoundFileCount).0,ParsedResponse::UnsignedU64(n) if n == sounds as u64)
+    );
+    let (ParsedResponse::SoundList(list), bytes) = query(GetSoundlist) else {
+        panic!("missing list")
+    };
+    crate::test_support::m8::verify_manifest_order(list.sounds(), clips, sounds).unwrap();
+    if sounds == 1200 {
+        assert!(bytes > 65_536);
+    }
+    assert!(
+        matches!(query(GetVersion).0, ParsedResponse::ProductVersion(v) if v.as_str() == plan.build)
+    );
+    pipe.shutdown().unwrap();
+}
+
+#[test]
 #[ignore = "requires an identified Windows lab profile and isolated handle measurement"]
 fn sustained_public_client_handles() {
+    measure_sessions(1);
+}
+
+#[test]
+#[ignore = "requires permission for ten sustained read-only sessions"]
+fn repeated_public_client_handles() {
+    assert!(std::env::var("SOUNDPAD_M8_SERIES").as_deref() == Ok("10x1000"));
+    measure_sessions(10);
+}
+
+fn measure_sessions(count: usize) {
     use super::fake_server::{process_handle_count, wait_handle_baseline};
     let plan = Plan::from_settings(|name| std::env::var_os(name)).unwrap();
     assert_eq!(plan.scope, Scope::Sustained);
@@ -133,12 +233,14 @@ fn sustained_public_client_handles() {
         .unwrap()
         .block_on(async {
             let baseline = process_handle_count().unwrap();
-            let client = crate::Client::connect().await.unwrap();
-            let connected = process_handle_count().unwrap();
-            crate::test_support::m8::run(client, &plan).await.unwrap();
-            wait_handle_baseline(baseline);
-            let settled = process_handle_count().unwrap();
-            println!("P08 process_handles={baseline}/{connected}/{settled}");
-            assert_eq!(settled, baseline);
+            for epoch in 1..=count {
+                let client = crate::Client::connect().await.unwrap();
+                let connected = process_handle_count().unwrap();
+                crate::test_support::m8::run(client, &plan).await.unwrap();
+                wait_handle_baseline(baseline);
+                let settled = process_handle_count().unwrap();
+                println!("P08 epoch={epoch} process_handles={baseline}/{connected}/{settled}");
+                assert_eq!(settled, baseline);
+            }
         });
 }

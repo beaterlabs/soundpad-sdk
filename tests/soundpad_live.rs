@@ -3,6 +3,9 @@
 
 use soundpad_sdk::*;
 
+#[path = "lab/authorization.rs"]
+mod authorization;
+
 #[path = "../src/test_support/m8.rs"]
 mod m8;
 

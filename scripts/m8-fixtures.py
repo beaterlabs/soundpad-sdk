@@ -1,12 +1,17 @@
 """Create an offline M8 audio corpus. No Soundpad, device or settings access."""
 
 import hashlib
+import re
+import stat
+import sys
 import tempfile
 import wave
 from pathlib import Path
 
 RATE = 16_000
 COUNT = 1_200
+MANIFEST_SIZE = 111_738
+MANIFEST = "93e992a077d5a8b25c7ea9d3b3c82f7eba186014272edc14024d07ad21f3930b"
 
 
 def clip_path(index):
@@ -41,9 +46,64 @@ def make_clip(path, index):
     return frames, hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def check_entry(path, *, directory=False, size=None):
+    info = path.lstat()
+    if getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+        raise ValueError("reparse point")
+    if directory:
+        if not stat.S_ISDIR(info.st_mode):
+            raise ValueError("expected directory")
+    elif not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size != size:
+        raise ValueError("unexpected file identity or size")
+
+
+def verify(root):
+    # Only inspect generated names in an operator-controlled, quiescent directory.
+    check_entry(root, directory=True)
+    manifest = root / "manifest.tsv"
+    check_entry(manifest, size=MANIFEST_SIZE)
+    contents = manifest.read_bytes()
+    if hashlib.sha256(contents).hexdigest() != MANIFEST:
+        raise ValueError("manifest identity")
+    lines = contents.decode("utf-8").splitlines()
+    if len(lines) != COUNT + 1 or lines[0] != "index\tfile\tframes\tsha256":
+        raise ValueError("unexpected manifest schema")
+    groups = {"set 1", "set 2", "set 3", "bulk"}
+    expected = {group: set() for group in groups}
+    for group in groups:
+        check_entry(root / group, directory=True)
+    for index, line in enumerate(lines[1:], 1):
+        relative = clip_path(index)
+        frames = RATE * 8 if index <= 3 else RATE // 4
+        path = root / relative
+        check_entry(path, size=44 + 2 * frames)
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        if line != f"{index}\t{relative}\t{frames}\t{digest}":
+            raise ValueError("entry mismatch")
+        expected[path.parent.name].add(path.name)
+    for directory, names in [(root, groups | {"manifest.tsv"})] + [
+        (root / group, files) for group, files in expected.items()
+    ]:
+        for item in directory.iterdir():
+            if item.name not in names:
+                raise ValueError("unowned entry")
+            names.remove(item.name)
+        if names:
+            raise ValueError("incomplete inventory")
+    print(f"{root.name} verified={COUNT} manifest_sha256={MANIFEST}")
+
+
 def main():
     target = Path(__file__).resolve().parents[1] / "target"
+    if len(sys.argv) != 1:
+        if (len(sys.argv) != 3 or sys.argv[1] != "--verify"
+                or not re.fullmatch(r"m8-clips-[a-z0-9_]{8}", sys.argv[2])):
+            raise ValueError("invalid fixture selection")
+        check_entry(target, directory=True)
+        verify(target / sys.argv[2])
+        return
     target.mkdir(exist_ok=True)
+    check_entry(target, directory=True)
     root = Path(tempfile.mkdtemp(prefix="m8-clips-", dir=target))
     rows = ["index\tfile\tframes\tsha256\n"]
     hashes = set()
@@ -59,8 +119,11 @@ def main():
     manifest = "".join(rows).encode("utf-8")
     with (root / "manifest.tsv").open("xb") as output:
         output.write(manifest)
-    print(f"{root.name} clips={COUNT} manifest_sha256={hashlib.sha256(manifest).hexdigest()}")
+    verify(root)
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (OSError, ValueError, wave.Error) as error:
+        sys.exit(f"M8 fixture check failed ({type(error).__name__}). Stop and inspect locally.")
