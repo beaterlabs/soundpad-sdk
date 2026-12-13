@@ -435,7 +435,15 @@ fn l63_native_lifecycle_reply_wake_admits_new_epoch_before_reconnect() {
 
 #[test]
 fn m5_native_multi_chunk_sound_list_preserves_structured_fields() {
-    const ENTRIES: u32 = 96;
+    check_multi_chunk_list::<96>();
+}
+
+#[test]
+fn m8_native_large_sound_list_preserves_structured_fields() {
+    check_multi_chunk_list::<1200>();
+}
+
+fn check_multi_chunk_list<const ENTRIES: u32>() {
     let mut xml = String::from("<Soundlist>");
     for index in 1..=ENTRIES {
         write!(
@@ -447,6 +455,9 @@ fn m5_native_multi_chunk_sound_list_preserves_structured_fields() {
     xml.push_str("</Soundlist>");
     assert_eq!(DEFAULT_READ_CHUNK_BYTES, 4096);
     assert!(xml.len() > DEFAULT_READ_CHUNK_BYTES);
+    if ENTRIES == 1200 {
+        assert!(xml.len() > 65_536);
+    }
     let expected_continuations = (xml.len() - 1) / DEFAULT_READ_CHUNK_BYTES;
     let (chunk_seen, chunks) = mpsc::sync_channel(expected_continuations + 1);
     let (release, continue_reading) = mpsc::channel::<()>();
@@ -472,7 +483,7 @@ fn m5_native_multi_chunk_sound_list_preserves_structured_fields() {
                 record_request(pipe, cancel, observations),
                 b"GetSoundFileCount()"
             );
-            pipe.write_single_message(cancel, b"96", WATCHDOG_MS)
+            pipe.write_single_message(cancel, ENTRIES.to_string().as_bytes(), WATCHDOG_MS)
                 .unwrap();
             let _ = cancel.wait_bounded(WATCHDOG_MS);
         },

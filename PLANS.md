@@ -440,3 +440,34 @@ Windows 11 Pro 10.0.26300, `x86_64-pc-windows-msvc`. For each version (`$rust = 
 | `cargo package --locked --list --allow-dirty`, `cargo package --locked --allow-dirty --offline`, `git diff --check a4ca805`, `git diff --stat a4ca805`, `git diff --no-ext-diff a4ca805` | Pinned package build and archive inventory passed with 76 members including 69 Rust files. The complete diff covers only this record, `docs/TESTING.md`, the test hook in `engine.rs`, the fixture comment in `fake_server.rs` and the two tests in `m7_prolonged.rs`. Whitespace check passed. |
 
 These synthetic checks establish the fixture race and correction within the tested schedules. Historical CI attribution remains open. A long scheduling delay can still exhaust the unchanged deadlines. Hosted results belong to the PR for the exact revision. Live Soundpad, broader M7 monitoring and release obligations remain separate.
+
+## M7 follow-up acceptance on 2026-12-13
+
+[PR #11](https://github.com/beaterlabs/soundpad-sdk/pull/11) was rechecked against the accepted main `a4ca8056328bd850dac25a0a79a1d36fa823dcd4`. The head matched the approved `0831f91f5a2cab4b00204aa2190125b030cd487d`, mergeability was clean and the four [PR CI jobs](https://github.com/beaterlabs/soundpad-sdk/actions/runs/49116305171) passed on the prospective merge `580d3c814ca773aa8a7cda38d45ec2c0632bde09`. The separate reviewer had no unresolved findings on the five-file change. The local commands, reproduction and review are recorded immediately above.
+
+```powershell
+gh api --method PUT repos/beaterlabs/soundpad-sdk/pulls/11/merge -f sha=0831f91f5a2cab4b00204aa2190125b030cd487d -f merge_method=merge
+git fetch --no-tags origin main
+git switch main
+git merge --ff-only origin/main
+git show -s --format='%H %P %T' 096dbd7
+git diff --exit-code 0831f91 096dbd7
+gh run watch 49117097191 --repo beaterlabs/soundpad-sdk --exit-status --interval 15 --compact
+gh run view 49117097191 --repo beaterlabs/soundpad-sdk --log
+```
+
+The regular merge `096dbd7ca2ec3b923a5cff7090f7718f52e325a7` retained the accepted main and reviewed head as parents in that order. Local main fast-forwarded to the merge. The reviewed head, prospective merge and actual merge shared tree `e7103899c1c22f164c8e6161625aa197a40f1e2d`. The diff was empty.
+
+[Main CI 49117097191](https://github.com/beaterlabs/soundpad-sdk/actions/runs/49117097191) passed on attempt one. All four logs verified checkout of the actual merge. On each of Rust 1.100.1 and 1.88.0, [Windows](https://github.com/beaterlabs/soundpad-sdk/actions/runs/49117097191/job/151089757470) passed 242 tests with five ignored, including both corrected schedules and the idle control among the passes. The lifecycle filter passed 55 with one ignored. [macOS](https://github.com/beaterlabs/soundpad-sdk/actions/runs/49117097191/job/151089757508) and [Ubuntu](https://github.com/beaterlabs/soundpad-sdk/actions/runs/49117097191/job/151089757524) each passed 189 with one ignored and 40 lifecycle cases. All platforms passed three doctests per toolchain. [Dependency policy](https://github.com/beaterlabs/soundpad-sdk/actions/runs/49117097191/job/151089757125) passed all four categories. These results match the PR. This accepts the test correction only. All historical investigations, monitoring and release gates remain in force.
+
+## M8 compatibility work in progress
+
+After post-merge verification, `git switch --no-track -c feat/m8-compatibility 096dbd7ca2ec3b923a5cff7090f7718f52e325a7` established the local baseline. The [M8 qualification record](docs/M8_COMPATIBILITY.md) separates vendor contracts, synthetic fixtures, read-only observations, profile gaps and work requiring authorization. Keep production discovery and protocol behavior unchanged until the corresponding evidence and review exist. No subsequent merge, live state change or release action is covered by PR #11 approval.
+
+Local M8 evidence covers the seven test paths recorded in the qualification report, the offline clip generator and seven documentation files. On Windows x64 the final all-target rerun passed 248 library and two ordinary integration tests per toolchain, with eight opt-in cases ignored. Three doctests passed per toolchain. Manual opt-in runs covered the 19 queries on Steam paid 4.0.35 and the two M8 native probes. The report retains the package exclusion warning and the limitations of the temporary diagnostic copy.
+
+With an alternate index initialized by `git read-tree 096dbd7`, the 15 changed paths including new files passed `git diff --cached --check 096dbd7`, `git diff --cached --stat 096dbd7` and inspection of `git diff --cached --no-ext-diff 096dbd7`. The production SDK, FFI, dependencies and CI workflow match the merge. The profile table accounts for 58 distinct cases with the same Q/M partition as the API matrix. All P01–P14 identifiers and new local Markdown links were checked. The real index remains unchanged.
+
+### M8 draft checkpoint
+
+The [independent review and corrected reruns](docs/M8_COMPATIBILITY.md#independent-checkpoint-review) close three findings on the original 15 files. The reviewer approved a draft. Both toolchains passed the corrected local suites, including 249 library and two integration passes each. The 79-member archive excludes the checkout-only integration test. Live observations remain limited to read-only checks on the identified Steam paid profile. No mutation authorization is implied.

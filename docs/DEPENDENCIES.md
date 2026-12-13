@@ -54,3 +54,7 @@ M4 adds `tokio` `1.54.1` with minimal non-networking features (`rt`, `sync`, `ti
 ## M6 dependency record
 
 Enable `Win32_System_Registry` on the existing Windows-only `windows-sys` 0.101.0 dependency. It uses the existing `Win32_System` parent and adds no package. Existing `Win32_Storage_FileSystem` and `Win32_Foundation` features supply file, drive and error APIs. A new `winreg` dependency would add a package while leaving the SDK's WOW64, payload and handle contracts to review. The lockfile and portable dependency graph are unchanged. [Bindings project](https://github.com/microsoft/windows-rs) · [Registry FFI contract](adr/0003-unsafe-win32-boundary.md#m6-read-only-discovery-boundary)
+
+## M8 offline fixture tooling
+
+The optional [clip generator](../scripts/m8-fixtures.py) uses the Python standard library for PCM WAV writing, readback and SHA-256 manifests. This keeps audio file preparation outside the SDK and requires no third-party encoder or playback device. Verified locally on Python 3.14.11. Ordinary Cargo builds, CI and the read-only harness require no Python installation. The Rust dependency graph and lockfile are unchanged.

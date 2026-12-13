@@ -33,7 +33,16 @@ Run opt-in suites on Windows 11 x64 for current Steam paid, standalone paid, and
 3. Exercise Soundpad restart, a busy endpoint where available, lost replies, and recovery. Verify selected/output sound, timing, and capture with observable fixture behavior and test-run evidence. A command returning an acknowledgement alone is insufficient to assert its application side effect.
 4. Restore Soundpad settings and remove owned fixtures. Retain details such as real versions, results by case, duration, evidence type, and limitations in the qualification report. Mark any unavailable edition or audio route blocked with the missing prerequisite.
 
-Planned invocation after the suite exists is `cargo test --locked --test soundpad_live -- --ignored --test-threads=1`. Finer procedures and criteria are assigned in the [protocol probe register](PROTOCOL.md#open-questions-and-probes).
+The [integration target](../tests/soundpad_live.rs) has two ordinary checks and one ignored read-only program. Run `cargo test --locked --test soundpad_live` and `cargo test --locked --lib m8` first. Follow the [protocol probe register](PROTOCOL.md#open-questions-and-probes). Select one independently identified running profile. A false trial flag cannot distinguish Steam from standalone paid. Set these process-local variables in a dedicated shell and close it after the run.
+
+| Variable | Required value |
+| --- | --- |
+| `SOUNDPAD_M8_PROFILE` | `steam-paid`, `standalone-paid` or `standalone-trial` |
+| `SOUNDPAD_M8_BUILD` | Expected numeric product version `4.x.y` from the installation |
+| `SOUNDPAD_M8_SCOPE` | `identity` checks refresh, endpoint, versions and edition. `pacing` adds 72 serialized version queries. `sustained` adds 250 groups of four concurrent read-only callers. `disposable` adds library, category, UI and status checks and requires explicit permission to inspect disposable data. |
+| `SOUNDPAD_M8_COUNT` | Set only for `disposable`. Supply the expected total from the fixture, from 0 through 99,999. Protocol byte, element and memory limits still apply. |
+
+Run `cargo test --locked --test soundpad_live -- --ignored --test-threads=1` once per selected scope and check that exactly one case ran. Use `--nocapture` for sanitized evidence. Each run requires observed RC ≥ 1.1.2, product and trial evidence before proceeding. A count comparison checks consistency with the planned fixture. For populated runs also compare against an independently prepared list. The suite cannot establish provenance or verify an audio effect. It has no mutation entry point. The two ignored native M8 probes require separate exact selections, including an empty list for byte-at-a-time reads. See [commands and results](M8_COMPATIBILITY.md). Never run unfiltered ignored library tests against a live endpoint.
 
 ## Performance and resource measurements
 
@@ -71,7 +80,7 @@ Run `cargo test --locked --lib` with each filter. Confirm selection using `-- --
 | `m6_capabilities::` | Windows isolated fake pipes with native write counts, no mutation replay, replacement state, and runtime destruction in a subprocess. |
 | `lifecycle` | Existing lifecycle cases including L48 and augmented L57–L63. Verify before-reply revocation, retirement fencing and healthy frame reuse. |
 
-The four ignored live smoke tests preserve their exact opt-in invocations. The planned M8 integration target owns full real-Soundpad qualification. P12 and P14 require separate authorization. [Read-only procedures](PROTOCOL.md#m6-read-only-p12-and-p14-qualification)
+The four ignored live smoke tests preserve their exact opt-in invocations. The [M8 qualification record](M8_COMPATIBILITY.md) tracks the integration target and separate native and operator probes. P12 and P14 require authorization. [Read-only procedures](PROTOCOL.md#m6-read-only-p12-and-p14-qualification)
 
 ## M7 synthetic qualification
 
