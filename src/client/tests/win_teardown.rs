@@ -530,15 +530,19 @@ fn l49_async_connect_timeout_and_cancellation_return_before_native_settlement() 
     let connect_deadline = tokio::time::Instant::now() + Duration::from_millis(150);
     let started = Instant::now();
     let connect = runtime.spawn(async move {
+        let polled = started.elapsed();
         let config = TransportConfig::default_provisional();
-        connect_backend
+        let result = connect_backend
             .connect_with_deadline(&config, connect_deadline, &connect_cancel)
-            .await
+            .await;
+        (result, polled, started.elapsed())
     });
     entered_rx
         .recv_timeout(Duration::from_secs(2))
         .expect("owner reached startup barrier");
-    let connect_result = runtime.block_on(connect).expect("connect task completed");
+    let barrier_observed = started.elapsed();
+    let (connect_result, polled, returned) =
+        runtime.block_on(connect).expect("connect task completed");
     let timeout_error = match connect_result {
         Err(err) => err,
         Ok(_) => panic!("connection must time out while startup reply is held"),
@@ -550,7 +554,12 @@ fn l49_async_connect_timeout_and_cancellation_return_before_native_settlement() 
             certainty: DeliveryCertainty::NotSent,
         }
     ));
-    assert!(started.elapsed() < Duration::from_millis(225));
+    // Keep the original end-to-end bound, including scheduling and join.
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed < Duration::from_millis(225),
+        "L49 first_poll={polled:?} caller_saw_barrier={barrier_observed:?} task_return={returned:?} caller_elapsed={elapsed:?}"
+    );
     assert!(matches!(
         coordinator.snapshot().unwrap(),
         (None, Some(1), false)

@@ -96,3 +96,5 @@ The [initial M8 evidence](M8_COMPATIBILITY.md) and [populated Steam results](M8_
 Standalone paid and trial, remaining probes and variants, active audio, live recovery, final-revision qualification, controlled performance and resource investigations, Unix nightly fuzzing and native macOS remain due. ADR 0002 is provisional. No supported-build list has been approved.
 
 The [P09 ping windows](M8_LIVE.md#operator-recovery-windows) observed an unsent preflight loss. A [separate paused list](M8_LIVE.md#operator-list-window) completed after exit. Each restart preserved 1,201 entries. The [buffered reply regression](M8_LIVE.md#buffered-reply-regression) uses only synthetic peers. A [live client response limit](M8_LIVE.md#category-response-limit) triggered retirement and successful recovery on the same client. Recovery from a live process exit during a response remains unqualified.
+
+The [Windows investigation](M8_LIVE.md#windows-first-failures-at-5e16d73) retains a new L49 caller-bound failure and a native replacement ping failure. Keep attribution and the [supplemental MSRV p95 flags](reviews/evidence/m8/README.md#supplemental-msrv-investigation) open.

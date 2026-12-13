@@ -114,6 +114,14 @@ Run each non-empty platform filter with `cargo test --locked --lib <filter>`. Li
 
 The watchdog supervises direct synthetic children without descendants. It observes process status with a monotonic clock, with separate 75-second L48 and 180-second native budgets and five seconds to confirm reap. Its bounded trace keeps only 256 numeric events and no raw output, paths or panic payloads. Native settlement is verified by the coordinator and the live resource checks within successful children. Handle measurement before recovery also allows the worker to finish retirement and release its cancellation hook.
 
+### Windows failure diagnostics
+
+[Two hosted failures](M8_LIVE.md#windows-first-failures-at-5e16d73) require separate investigation. Preserve the first result and the exact compiler, executable, selector, scheduling conditions and trace before considering a fresh qualification.
+
+- L49 samples monotonic offsets from the original start. The first poll and task return bracket the connector work. The caller's barrier observation can lag the actual owner signal. The caller's final elapsed sample still includes the join and classification. The failure message reports all four. Keep the 150 ms deadline, strict <225 ms caller return, 250 ms retirement delay and cancellation arm intact.
+- For the native recovery cohorts, 51 and 52 retain the zero-based cycle before setup and before the mutation. A failed replacement ping adds events 100–105 only on error. In order they record elapsed microseconds, [stage and kind codes](../src/transport/windows/tests/recovery_trace.rs), definitely unsent (1 for yes), Win32 code (maximum u64 when absent) and cumulative native write calls in that cycle. Stage or kind zero means unclassified. A write call cannot establish receipt. Event 106 reports the peer stop flag on a read returning no message. It can follow teardown. Preserve all error, generation, count, transcript and quiescence assertions.
+- Run `cargo "+$rust" test --locked --lib transport::windows::tests::recovery_trace::distinguishes_unsent_connect_from_uncertain_io_without_payloads -- --exact --test-threads=1` on Windows. This compares a synthetic unsent connect timeout and uncertain I/O error. The existing watchdog still retains at most 256 numeric events. No additional locks or string payloads are needed.
+
 ### M7 manual reliability monitoring
 
 Run on a quiet isolated Windows runner weekly for four weeks and once per release candidate. Record the actual responsible Beaterlabs Windows qualification maintainer before activation. Pin the source SHA, build with Rust `1.100.1` and `1.88.0` in separate target directories, then run qualification without concurrent compilation. Keep ordinary lifecycle parallelism. For each toolchain and session:

@@ -13,3 +13,4 @@ mod m8;
 mod pipe_exchange;
 mod policy_audit;
 mod probes;
+mod recovery_trace;

@@ -58,10 +58,12 @@ async fn exercise(fault: Fault, cycle: usize) {
         ServerPipeSpec::default(),
         move |pipe, cancel, stop, obs| {
             let receive = |pipe: &mut super::ffi::TestPipeServer, expected: &[u8]| {
-                let got = pipe
-                    .read_single_message(cancel, 4_096, PIPE_WAIT)
-                    .unwrap()
-                    .unwrap();
+                let got = pipe.read_single_message(cancel, 4_096, PIPE_WAIT).unwrap();
+                if got.is_none() {
+                    // A cancelled read during unwind can be secondary to a client failure.
+                    event(106, u64::from(stop.load(Ordering::Acquire)));
+                }
+                let got = got.unwrap();
                 assert_eq!(got, expected);
                 obs.lock().unwrap().received_messages.push(got);
             };
@@ -160,7 +162,20 @@ async fn exercise(fault: Fault, cycle: usize) {
     ready_rx.recv_timeout(WAIT).unwrap();
     wait_quiescent_handle_baseline(baseline).await;
     replacement_tx.send(()).unwrap();
-    client.ping().await.unwrap();
+    let ping_started = Instant::now();
+    client
+        .ping()
+        .await
+        .inspect_err(|error| {
+            for (phase, value) in super::recovery_trace::ping_failure(
+                error,
+                ping_started.elapsed(),
+                writes.load(Ordering::Acquire),
+            ) {
+                event(phase, value);
+            }
+        })
+        .unwrap();
     assert!(coordinator.snapshot().unwrap().0.unwrap() > initial);
     let fresh = client.capability_snapshot().unwrap();
     assert_eq!(fresh.remote_control_version(), Evidence::Unknown);

@@ -43,3 +43,21 @@ Use the one-based invocation row from the fixed [64-row balanced schedule](../m7
 Individual flags occurred for XML, queue and native ping, with comparable excursions in controls. The differences between median run values were −0.10%, +1.55% and +4.24% respectively. The unchanged production implementation, identical benchmark code, overlapping control intervals and both orders below the threshold provide no evidence of a sustained >15% regression in this comparison. Retain the flags. Queue control dispersion reached +15.05% at the upper endpoint. Scalar quantization precludes a precision claim. External profiling, allocation evidence, historic XML attribution, monitoring ownership and release-candidate verification stay open.
 
 A separate reviewer reconciled all sample values, medians, intervals, order splits and threshold counts with the published schedule and dataset. The review identified an omitted directory prerequisite. The recipe now creates the candidate target from a clean checkout. The implementing agent checked the revised setup in an empty directory and reproduced the original CSV hash after reserialization. The reviewer checked PowerShell syntax and the dataset. The implementing agent ran the children and compared their logs.
+
+## Supplemental MSRV investigation
+
+On 2026-12-13 UTC, two ordinary Rust 1.88.0 runs of `pwsh -NoProfile -File scripts/m7-bench.ps1 -Toolchain 1.88.0` on the same Windows desktop flagged XML and the native fake pipe. The tested Rust paths correspond to [5e16d73](https://github.com/beaterlabs/soundpad-sdk/commit/5e16d7359578d6be1794fa808f90adbc84d5c49a), benchmark blob `5f688d44a0328bcfd9efbee54e16e6d028e3ed89`. These checks use the current harness and normal desktop scheduling. They are separate from the balanced main comparison above.
+
+B began at 19:36:57, built the optimized harness and finished at 19:37:32. C began at 19:40:39, reused the build and ended at 19:40:45. The investigation retained both. From 19:45:39 UTC, run the same script 16 more times (R01–R16), with `Start-Sleep -Milliseconds 250` before each call. Verify the SHA-256 of the executable selected by `cargo +1.88.0 test --locked --release --lib --no-run --message-format=json` before the series and after each call. It stayed `232197aab4a6c1c66f04b06b1cc957cb42b696a948d095d97dd858225d403316` with a modification time of 19:37:25.791 UTC. B and C did not individually hash the binary at invocation. Each of 18 processes reported 80 → 88 → 80 handles.
+
+The [90 rows](msrv-p95.csv) contain all 450 p95 samples in nanoseconds. Take the median of each five, compute the change as 100 × (C / B − 1) and count repeat medians strictly above 1.15 × B. The repeat midpoint is the mean of sorted positions eight and nine. An independent reviewer verified the numbers against all 18 session logs.
+
+| Case | B → C, ns | Change | Repeat median [min, max], ns | Repeats above B by >15% |
+| --- | ---: | ---: | ---: | ---: |
+| Scalar | 100 → 100 | 0.00% | 100 [100, 100] | 0 |
+| XML | 97,300 → 116,600 | +19.84% | 106,400 [89,000, 128,300] | 5 |
+| Cap-adjacent | 3,952,300 → 4,171,000 | +5.53% | 4,219,900 [3,964,600, 5,286,900] | 3 |
+| Queue | 21,500 → 18,400 | −14.42% | 22,000 [17,300, 30,600] | 3 |
+| Native fake pipe | 45,200 → 52,300 | +15.71% | 46,950 [42,200, 61,100] | 2 |
+
+XML and pipe repeat medians were 9.35% and 3.87% above B. Both original flags stand. The repeat series demonstrates variability with the same harness. It cannot establish or exclude a revision-specific regression. Keep the greater-than-15% investigation rule, historical XML finding, isolated measurement and release obligations open.
