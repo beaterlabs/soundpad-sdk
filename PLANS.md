@@ -485,3 +485,7 @@ At that checkpoint live work remained read-only pending restoration evidence and
 ### M8 dedicated Steam qualification
 
 The operator confirmed the development library and UI history are disposable. The [narrow grant and baseline](docs/M8_LAB.md) supersede the earlier saved-list and snapshot requirements on this profile. Keep generated media and one-use receipts intact. [Live evidence](docs/M8_LIVE.md) covers the synthetic controls, 17 attempted mutation forms, first failures, independent observations and exact revision bindings. No authorization for audio, restarts, disk deletion, merging or release. Keep [draft #12](https://github.com/beaterlabs/soundpad-sdk/pull/12) open.
+
+### M8 recovery follow-up
+
+At `2b9002b3e90a4056e31437be2edbd300ebeb0c62`, the first ping window elapsed without an exit. A new, separately authorized local window observed an operator restart and a preflight loss before the next ping. A fresh client verified all 1,201 entries. Both grants are spent. The [record](docs/M8_LIVE.md#operator-recovery-windows) retains both failures and separates the synthetic continuation test from live qualification. Keep process control external, use the [one-shot controller](docs/M8_LAB.md#partial-list-recovery) only after fresh approval and leave PR #12 as a draft.

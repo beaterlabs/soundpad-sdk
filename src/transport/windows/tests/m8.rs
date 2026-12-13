@@ -1,6 +1,8 @@
 //! Read-only message-boundary and second-open qualification on the fixed endpoint.
 #![forbid(unsafe_code)]
 
+mod interrupted_list;
+
 use std::time::{Duration, Instant};
 
 use crate::error::{AvailabilityKind, TransportError, TransportStage};

@@ -82,10 +82,10 @@ fn scripted_interruption_requires_read_loss_fresh_identity_and_one_reconnect() {
         win32_code: Some(code),
         certainty: DeliveryCertainty::MayHaveExecuted,
     };
-    let preflight = TransportError::Unavailable {
+    let preflight = |code| TransportError::Unavailable {
         stage: TransportStage::PreflightPeek,
         kind: AvailabilityKind::ServerClosed,
-        win32_code: Some(109),
+        win32_code: Some(code),
         certainty: DeliveryCertainty::NotSent,
     };
     for (failure, replacement, expected) in [
@@ -93,7 +93,10 @@ fn scripted_interruption_requires_read_loss_fresh_identity_and_one_reconnect() {
         (io(233), "4.0.35", Ok(())),
         (broken, "4.0.36", Err(9)),
         (io(5), "4.0.35", Err(8)),
-        (preflight, "4.0.35", Err(7)),
+        (preflight(109), "4.0.35", Err(7)),
+        // Steam paid 4.0.35 closed between pings. The same code at Read
+        // above is a different delivery outcome and opens the next window.
+        (preflight(233), "4.0.35", Err(7)),
     ] {
         let backend = Arc::new(MockTransport::new().with_responder(|id, wire| reply(id, wire, 0)));
         for _ in 0..7 {

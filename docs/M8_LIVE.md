@@ -1,6 +1,6 @@
 # M8 populated Steam qualification
 
-**Partial, 2026-12-13.** The operator identified this dedicated Steam paid 4.0.35 installation and visibly empty All sounds view before inspection. The [grant](M8_LAB.md#current-authorization) permits synthetic list edits, category creation and disposable UI changes. No backup drill is needed on this profile. No playback, recording, device, volume, license, process, registry, personal file or physical deletion changes were made. Keep the corpus, both controls and receipts in place. **Do not run `cargo clean` on their containing directory** while Soundpad references the media.
+**Partial, 2026-12-13.** The operator identified this dedicated Steam paid 4.0.35 installation and visibly empty All sounds view before inspection. The [grant](M8_LAB.md#current-authorization) permits synthetic list edits, category creation and disposable UI changes. No backup drill is needed on this profile. No playback, recording, device, volume, license, registry, personal file or physical deletion changes were made. The [later operator restart](#operator-recovery-windows) was separately authorized. Keep the corpus, both controls and receipts in place. **Do not run `cargo clean` on their containing directory** while Soundpad references the media.
 
 | Profile | Queries attempted | Mutations attempted | Qualification |
 | --- | ---: | ---: | --- |
@@ -130,10 +130,57 @@ With the same 1,201-entry session, the final input tree ran the [ten-session P08
 
 **Open P08 finding.** An independent check sampled `(Get-Process Soundpad).HandleCount` on the same PID with start time, image and version checks. It held at 1432 from 17:44:59 through four ten-second idle intervals. The separate .NET observer opened three new connections to the same named pipe in message mode with Anonymous QoS. It sent only `GetVersion()`, respectively 1, 20 and 1 times. Each response was the complete six-byte expected value. The observer disposed each connection before sampling two seconds later. Counts were 1435, 1438 and 1441. There were eight threads throughout those measurements. During the next six ten-second idle intervals, the count was 1445 with nine threads, so unrelated activity can affect the count. The control stopped at the scheduled limit, below its 1450-handle stop threshold.
 
-The similar increases across both SDK compilers and a separate client are associated with connection count on this build. The experiment does not establish object type, long-term retention, ownership or an application leak. Avoid repeated live opens to investigate this session. No restart was attempted. The separate synthetic t17 result concerns a different process.
+The similar increases across both SDK compilers and a separate client are associated with connection count on this build. The experiment does not establish object type, long-term retention, ownership or an application leak. Avoid repeated live opens to investigate this session. No restart occurred during that resource window. The separate synthetic t17 result concerns a different process.
+
+## Operator recovery windows
+
+Both separately authorized ping windows used [2b9002b](https://github.com/beaterlabs/soundpad-sdk/commit/2b9002b3e90a4056e31437be2edbd300ebeb0c62) on the same Windows host, PowerShell 7.7.1 and Rust 1.100.1. Both receipts are preserved, the authorizations are spent and the **live read-stage interruption remains open**. Only the operator controlled Soundpad. These cases were read-only from the SDK. Neither attempted playback, recording, routing, file deletion or library edits.
+
+The [member settings and checks](#commands-and-source-identity) confirmed the retained 1,201 entries before each case. For the ping probe use the original `PROFILE` and `BUILD`, `SCOPE=identity`, `P09=operator-stop-and-restart` with count, layout and clips absent. The actual launcher selected the single library test executable from `cargo +1.100.1 test --locked --lib --no-run --message-format=json` and invoked `& $exe test_support::m8_tests::recovery::operator_interruption --exact --ignored --nocapture --test-threads=1`. Both cases observed RC 1.1.2, 4.0.35 and non-trial.
+
+| UTC on 2026-12-13 | First outcome | Independent observations |
+| --- | --- | --- |
+| 17:57:44.463–17:58:04.420 | **Failed**, exit 101 after 20.02 s. No disconnect in the observation window. | Operator confirmed Soundpad was never closed. The same PID remained responsive without a prompt. No restart cue. No evidence for recovery. |
+| 18:02:56.550–18:03:01.743 | **Failed**, exit 101 after 5.30 s. The next `IsAlive` failed with `ServerClosed`, `PreflightPeek`, Win32 233 and `NotSent`. No read was outstanding. | The local console observed the original process exit. The separate restoration cue was issued at 18:03:02.039, after the probe ended. A new PID, later start, same image path, SHA-256 and product build were checked. A fresh client verified identity, all 1,201 entries and metadata by 18:03:13.156. The corpus and both control hashes matched. |
+
+The later operator-managed restart establishes persistence. It cannot demonstrate automatic recovery on the interrupted client. The planned 30-second reconnect path did not run. No failed ping was retried. Soundpad handles numbered 1,447 before the second preflight, then 697 and 699 around the new inventory check. Different processes cannot establish a leak or a fix. Process observations cannot authenticate a pipe peer. The independent reviewer checked the temporary console's one-shot behavior. The libtest child exited and none remained in the subsequent process check.
+
+| Private artifact | SHA-256 |
+| --- | --- |
+| First journal | `ca6842fa34eb34cf602298a0b5830dbd744c82a77c2d0973ccd2da99229ca5d8` |
+| Local console used in the second window | `2cf859a308738853666d4e00795d0297ca997c8cbbf689d0475d40a105fa93fa` |
+| Second journal | `ed71d1898c837f661c5569d4438fdee21573deda72e84d897d1d9ebd71afb466` |
+
+The previous [hosted run](https://github.com/beaterlabs/soundpad-sdk/actions/runs/49143171368) tested merge `89a27cb16ddae29cac9836d3e0a2024136a2191e` with accepted main and 2b9002b, tree `d4f68d4c4dfa8fa20afbbb939e8fb389929a4701`. Each compiler passed Windows 258 library and 55 lifecycle, Ubuntu 201 library and 40 lifecycle, plus eight integration and three doc tests per OS. Policy passed. [macOS job 151172574208](https://github.com/beaterlabs/soundpad-sdk/actions/runs/49143171368/job/151172574208) never acquired a hosted ARM64 runner. The run concluded failure. No retry requested.
+
+## Partial-list probe qualification
+
+The [new Windows test and controller](M8_LAB.md#partial-list-recovery) have only synthetic evidence. The scripted ping test injects Win32 233 at preflight (`NotSent`) and as a read-stage I/O error before any chunk (`MayHaveExecuted`). In the separate native fake experiment, one non-final list chunk settled and the peer disconnected before the next read. The SDK reported incomplete framing at Read with `MayHaveExecuted`. The native test accepts Win32 109, 230, 232 or 233. The retained test summary does not identify which code occurred. The client revoked stale capabilities and the owner settled before the first fresh getter. The exact command ledger showed 20 writes across both generations including only one list request. This tests an incomplete response between native reads, separate from the pending-I/O cancellation tests.
+
+The final code input tree is `536660a1f6dbc5df48c9d1a8999678c16af6bf56`, computed in a private temporary index from 2b9002b with just the five paths below. The two embedded matrix documents are unchanged from that commit.
+
+```text
+scripts/m8-recovery.ps1
+src/test_support/m8.rs
+src/test_support/m8_tests/recovery.rs
+src/transport/windows/tests/m8.rs
+src/transport/windows/tests/m8/interrupted_list.rs
+```
+
+- A first build reported E0603 for two shared test helpers. Only identity verification now requires crate-level visibility inside the test program. Review found that a negative experiment could mask a shutdown failure. Each scenario now checks both shutdown and final owner settlement even when the primary result is an expected error. A second finding concerned stale operator cues. Both prompts check child liveness and timestamp age before display. The independent reviewer approved the corrected code tree. No production logic, FFI, default timeouts, workflows or release gates changed.
+- Both compilers passed the [offline cases](M8_LAB.md#offline-checks), 50 native batches and four M7 recovery cases each. PowerShell 7.7.1 passed the controller self-test. For repetition, select the test executable as above for each compiler and run `& $exe transport::windows::tests::m8::interrupted_list::native_list_recovery_requires_a_partial_reply_and_new_generation --exact --test-threads=1` 50 times. Require exactly one pass per invocation. Each exercises interruption, successful buffered completion, missing stop, missing replacement, changed build and wrong initial count. Only the first scenario permits a recovery pass. The separate scripted test and `cargo "+$rust" test --locked --lib m7_recovery` also check recovery behavior.
+- The controller self-test covers ordered and invalid phase changes, changed process attributes, unsuccessful completion, expired and future cues, the one-second age boundary and an exited child. The full interactive controller is unqualified until a separately authorized run. No controller self-test opens Soundpad.
+
+### Local gates for the continuation probe
+
+Both pinned compilers passed the [Windows commands](M8_COMPATIBILITY.md#synthetic-and-engineering-checks) at the five-file input tree. Each passed 260 library cases (17 ignored), eight integration cases (three ignored), three doctests, all 16 named filters including 50 transport and 18 M8 tests, and 100 L48, 20 lifecycle and 10 t17 script repetitions. Pinned fmt and Clippy, metadata, warning-denied docs, Actionlint 1.7.12 and cargo-deny 0.22.3 passed with RustSec `9af89d8dc6de67777f9d58b78106c8add835ea2b`. Both [Apple Silicon cross-checks](M8_COMPATIBILITY.md#synthetic-and-packaging-evidence) passed. These cannot substitute for hosted native execution.
+
+The [archive commands](M8_COMPATIBILITY.md#synthetic-and-packaging-evidence) passed on both compilers. The allowlist now contains 82 files, including 75 Rust sources after adding one in-source test module. Every source hash matched. The unpacked metadata and offline all-target checks found only the library and benchmark. The warning for excluding the checkout-only integration target remains expected. Neither the controller nor any files under `tests/` or any lab artifacts were shipped.
+
+Both [bounded campaigns and sampled workloads](TESTING.md#bounded-synthetic-campaigns) passed per compiler, with 100,000 generated inputs per encoder and parser campaign, five profile rows and 25 benchmark rows. The benchmark rerun is a smoke check. Historical p95 and memory attribution obligations remain open.
 
 ## Remaining work
 
 Carry forward the [earlier probe findings](M8_COMPATIBILITY.md#probe-evidence-and-limits). P02 live unavailable windows, P03 request encoding, P04 icons, P05/P06 search and other grammar variants, P07 active states, P08 retention and attribution, P09 live recovery, P10 stale selectors and origins, P11 audio and modal effects, P12 standalone editions, P13 older-build context and P14 registration provenance are incomplete. Production registry sources remain disabled. Native macOS, final-revision testing, Unix nightly fuzzing, sustained resource and comparative performance obligations remain open.
 
-The next proposed P09 window needs separate permission for **one operator stop and one operator restart** of the dedicated client, with read-only identity, interruption and recovery observations per the [lab procedure](M8_LAB.md#other-probe-windows). Do not act before coordination. Preserve the fixture files, close no unrelated process, perform no automatic retry, and re-establish the baseline on the replacement session. No audio or disk action is part of that window.
+The next proposed P09 window needs separate permission for **one operator stop and one operator restart** of the dedicated client, with read-only identity, interruption and recovery observations per the [partial-list procedure](M8_LAB.md#partial-list-recovery). Do not act before coordination. Preserve the fixture files, close no unrelated process, perform no automatic retry, and re-establish the baseline on the replacement session. No audio or disk action is part of that window.

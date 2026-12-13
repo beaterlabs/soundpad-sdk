@@ -173,7 +173,7 @@ pub(super) fn finish(
     result.and(cleanup.map_err(Failure::Query))
 }
 
-pub(super) async fn verify(client: &Client, plan: &Plan) -> Result<(), Failure> {
+pub(crate) async fn verify(client: &Client, plan: &Plan) -> Result<(), Failure> {
     let refresh = client
         .refresh_capabilities()
         .await
