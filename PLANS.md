@@ -462,6 +462,8 @@ The regular merge `096dbd7ca2ec3b923a5cff7090f7718f52e325a7` retained the accept
 
 ## M8 compatibility work in progress
 
+The latest [P03 qualification](docs/M8_LIVE.md#wrong-file-insertion) identified a wrong-file insertion after acknowledgement and retained all 1,202 entries. The [client policy](docs/PROTOCOL.md#p03-file-insertion-policy) now rejects non-ASCII audio paths by default. Retain 37/58 Steam attempts, both untested standalone profiles, previous failures, blocked variants and all release gates. Draft #12 remains open.
+
 After post-merge verification, `git switch --no-track -c feat/m8-compatibility 096dbd7ca2ec3b923a5cff7090f7718f52e325a7` established the local baseline. The [M8 qualification record](docs/M8_COMPATIBILITY.md) separates vendor contracts, synthetic fixtures, read-only observations, profile gaps and work requiring authorization. Keep production discovery and protocol behavior unchanged until the corresponding evidence and review exist. No subsequent merge, live state change or release action is covered by PR #11 approval.
 
 Local M8 evidence covers the seven test paths recorded in the qualification report, the offline clip generator and seven documentation files. On Windows x64 the final all-target rerun passed 248 library and two ordinary integration tests per toolchain, with eight opt-in cases ignored. Three doctests passed per toolchain. Manual opt-in runs covered the 19 queries on Steam paid 4.0.35 and the two M8 native probes. The report retains the package exclusion warning and the limitations of the temporary diagnostic copy.

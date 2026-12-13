@@ -4,6 +4,8 @@ The [dedicated Steam grant](M8_LAB.md#current-authorization) covers synthetic ad
 
 ## Prerequisites, risk and reversibility
 
+The [P03 I-46 pair](M8_LIVE.md#wrong-file-insertion) failed on file identity after acknowledgement. Retain the 1,202-entry `latin-alternate` state and both files. The earlier 1,201-entry preconditions no longer hold. No retry, encoding substitution, undo or cleanup is part of this case. The live harness uses the default client. Non-ASCII I-31, I-32 and I-46 cases are blocked by default and remain qualification obligations. Never enable the exception to probe an unverified peer.
+
 I-52 had a separate one-use authorization. [Removal of one empty test root](M8_LIVE.md#scratch-category-and-stale-index) succeeded and the stale lookup returned R-204. The grant is spent. No populated category was removed. The [I-11 punctuation case](M8_LIVE.md#search-observation) stopped without independent confirmation. Keep I-11 length and accent variants and the corresponding I-12 reset blocked on this sequence.
 
 | Group | Required isolation and evidence | Risk and return to baseline |

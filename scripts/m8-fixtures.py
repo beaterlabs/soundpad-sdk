@@ -119,15 +119,47 @@ def controls(root, create):
     print("Control aliases verified against manifest row 1")
 
 
+def latin_pair(root, create):
+    # P03 uses two independently identifiable clips. Only the first path is sent.
+    controls(root, False)
+    folder = root.with_name(root.name + "-latin")
+    if not str(folder).isascii():
+        raise ValueError("expected ASCII parent")
+    if create:
+        folder.mkdir()
+    check_entry(folder, directory=True)
+    requested = "M8-é.wav"
+    alternate = requested.encode("utf-8").decode("cp1252")
+    names = {requested: 1, alternate: 4}
+    if alternate != "M8-\u00c3\u00a9.wav":
+        raise ValueError("unexpected character mapping")
+    for name, index in names.items():
+        path = folder / name
+        source = (root / clip_path(index)).read_bytes()
+        if create:
+            with path.open("xb") as output:
+                output.write(source)
+        check_entry(path, size=len(source))
+        if path.read_bytes() != source:
+            raise ValueError("unexpected P03 audio")
+    if sorted(item.name for item in folder.iterdir()) != sorted(names):
+        raise ValueError("unexpected P03 inventory")
+    print("P03 pair verified against manifest rows 1 and 4")
+
+
 def main():
     target = Path(__file__).resolve().parents[1] / "target"
     if len(sys.argv) != 1:
-        if (len(sys.argv) != 3 or sys.argv[1] not in ("--verify", "--make-controls", "--verify-controls")
+        choices = ("--verify", "--make-controls", "--verify-controls",
+                   "--make-latin-pair", "--verify-latin-pair")
+        if (len(sys.argv) != 3 or sys.argv[1] not in choices
                 or not re.fullmatch(r"m8-clips-[a-z0-9_]{8}", sys.argv[2])):
             raise ValueError("invalid fixture selection")
         check_entry(target, directory=True)
         if sys.argv[1] == "--verify":
             verify(target / sys.argv[2])
+        elif sys.argv[1] in ("--make-latin-pair", "--verify-latin-pair"):
+            latin_pair(target / sys.argv[2], sys.argv[1] == "--make-latin-pair")
         else:
             controls(target / sys.argv[2], sys.argv[1] == "--make-controls")
         return

@@ -13,7 +13,7 @@ use crate::client::state::{
     ClientShared, ExchangeObservation, ExternalGuard, LifecycleStatus, RequestSlot,
 };
 use crate::client::worker::WorkerTaskFuture;
-use crate::error::{DeliveryCertainty, Error, ErrorKind, ErrorStage, InputError};
+use crate::error::{DeliveryCertainty, Error, ErrorKind, ErrorStage, InputError, InputFailureKind};
 use crate::model::{ProductVersion, RemoteControlVersion};
 use crate::protocol::command::Command;
 use crate::protocol::encode::{encode_command, preflight_encoded_len};
@@ -388,6 +388,26 @@ impl Client {
         // 1. Zero-allocation input validation & exact wire length preflight.
         let preflight_len = preflight_encoded_len(&command, &transport_cfg.limits)
             .map_err(|err| Error::from_input(err, ErrorStage::Validation, Some(cmd_name)))?;
+
+        // P03: a peer acknowledged a UTF-8 request but listed a different file.
+        // Check the whole bounded path before reservation, including directories.
+        if !shared.config.allows_non_ascii_audio_paths()
+            && matches!(
+                &command,
+                Command::AddSound { path }
+                    | Command::AddSoundAt { path, .. }
+                    | Command::AddSoundInCategory { path, .. }
+                    if !path.as_os_str().is_ascii()
+            )
+        {
+            return Err(Error::new(
+                ErrorKind::InvalidInput(InputFailureKind::UnsupportedRepresentation),
+                DeliveryCertainty::NotSent,
+                ErrorStage::Validation,
+                Some(cmd_name),
+                None,
+            ));
+        }
 
         // 2. Capture single monotonic deadline from capacity reservation point.
         let deadline = match deadline {

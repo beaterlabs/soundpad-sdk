@@ -8,11 +8,14 @@ use std::path::{Path, PathBuf};
 use super::m8;
 use soundpad_sdk::*;
 
+#[path = "steam/latin.rs"]
+mod latin;
 #[path = "steam/scratch.rs"]
 mod scratch;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Step {
+    LatinPath,
     ScratchCreate,
     ScratchInspect,
     ScratchRemove,
@@ -65,6 +68,7 @@ impl Step {
 
     fn parse(name: &str) -> Option<Self> {
         Some(match name {
+            "latin-path" => Self::LatinPath,
             "create-index-check" => Self::ScratchCreate,
             "inspect-index-check" => Self::ScratchInspect,
             "remove-index-check" => Self::ScratchRemove,
@@ -109,6 +113,7 @@ impl Step {
 
     fn transition(self) -> (&'static [usize], &'static [usize]) {
         match self {
+            Self::LatinPath => (&EXTENDED[..1201], &latin::REQUESTED),
             Self::Text(_)
             | Self::Grammar(_)
             | Self::ScratchCreate
@@ -158,6 +163,9 @@ const EXTENDED: [usize; 1202] = {
 };
 
 fn file(root: &Path, row: usize) -> PathBuf {
+    if matches!(row, latin::LONG | latin::SHORT) {
+        return latin::file_name(root, row);
+    }
     if matches!(row, 1201 | 1202) {
         return root
             .with_file_name(format!(
@@ -308,11 +316,18 @@ async fn execute(client: &Client, step: Step, root: &Path, journal: &mut File) -
     )?;
     if !matches!(
         step,
-        Step::ScratchCreate | Step::ScratchInspect | Step::ScratchRemove | Step::Text(_)
+        Step::ScratchCreate
+            | Step::ScratchInspect
+            | Step::ScratchRemove
+            | Step::Text(_)
+            | Step::LatinPath
     ) {
         note(journal, "submitting once")?;
     }
     match step {
+        Step::LatinPath => {
+            return latin::insert(client, root, identity, &current, journal).await;
+        }
         Step::ScratchCreate | Step::ScratchInspect | Step::ScratchRemove => {
             return scratch::run(client, step, identity, root, &current, journal).await;
         }
@@ -509,10 +524,15 @@ async fn execute(client: &Client, step: Step, root: &Path, journal: &mut File) -
     )
 }
 
-fn verify_clips(clips: &str) -> Result<()> {
+fn verify_clips(clips: &str, pair: bool) -> Result<()> {
+    let mode = if pair {
+        "--verify-latin-pair"
+    } else {
+        "--verify-controls"
+    };
     ensure(
         std::process::Command::new("python")
-            .args(["-I", "scripts/m8-fixtures.py", "--verify-controls", clips])
+            .args(["-I", "scripts/m8-fixtures.py", mode, clips])
             .current_dir(env!("CARGO_MANIFEST_DIR"))
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
@@ -732,6 +752,14 @@ fn authorize(get: impl Fn(&str) -> Option<std::ffi::OsString>) -> Result<Authori
         "scope mismatch",
     )?;
     let step = Step::parse(&read("SOUNDPAD_M8_STEP")?).ok_or("unknown step")?;
+    if step == Step::LatinPath {
+        ensure(
+            read("SOUNDPAD_M8_P03")? == "verified-pair-subset-6-first-once",
+            "missing P03 preflight",
+        )?;
+    } else {
+        ensure(get("SOUNDPAD_M8_P03").is_none(), "stale P03 preflight")?;
+    }
     if let Step::Text(action) = step {
         ensure(
             read("SOUNDPAD_M8_SEARCH_VIEW")? == action.before(),
@@ -813,7 +841,7 @@ fn disposable_step() -> Result<()> {
         if step == Step::ScratchRemove {
             check_prior(Step::ScratchInspect)?;
         }
-        verify_clips(&clips)?;
+        verify_clips(&clips, step == Step::LatinPath)?;
         let first = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -827,7 +855,7 @@ fn disposable_step() -> Result<()> {
                 }
                 first.and(close)
             });
-        let verification = verify_clips(&clips);
+        let verification = verify_clips(&clips, step == Step::LatinPath);
         if verification.is_err() {
             eprintln!("post-run fixture verification failed");
         }
@@ -985,7 +1013,7 @@ async fn inspect(client: &Client, root: &Path, rows: &[usize], plan: &m8::Plan) 
                 && sound.color_text().is_none(),
             "metadata changed",
         )?;
-        if !(3..1200).contains(&i) {
+        if !(3..1200).contains(&i) && rows[i] != latin::SHORT {
             ensure(sound.duration_text() == Some("0:08"), "unexpected duration")?;
         } else {
             ensure(
@@ -1098,11 +1126,33 @@ fn control_inventory() -> Result<()> {
         "large" => &LARGE,
         "member" => &EXTENDED[..1201],
         "nested" => &EXTENDED,
+        "latin-requested" => &latin::REQUESTED,
+        "latin-alternate" => &latin::ALTERNATE,
         _ => return Err("unsupported layout".into()),
     };
     let clips = get("SOUNDPAD_M8_CLIPS")?;
     ensure(m8::valid_corpus(&clips), "invalid corpus")?;
-    verify_clips(&clips)?;
+    let pair = rows == latin::REQUESTED || rows == latin::ALTERNATE;
+    if pair {
+        for key in [
+            "STEP",
+            "APPROVAL",
+            "P03",
+            "P09",
+            "SEARCH_VIEW",
+            "SELECTION",
+            "SCRATCH",
+            "LIMIT",
+            "SESSION",
+            "COUNT",
+        ] {
+            ensure(
+                std::env::var_os(format!("SOUNDPAD_M8_{key}")).is_none(),
+                "mixed P03 settings",
+            )?;
+        }
+    }
+    verify_clips(&clips, pair)?;
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("target")
         .join(clips);
@@ -1219,6 +1269,7 @@ fn dedicated_approval_is_narrow_and_selection_is_single_purpose() {
         ("SESSION", "01"),
         ("SESSION", "+1"),
         ("LIMIT", "category-once"),
+        ("P03", "verified-pair-subset-6-first-once"),
         ("P09", "operator-stop-and-restart"),
         ("SEARCH_VIEW", "punctuation-exact"),
         ("SCRATCH", "remove-verified-empty-root-13-once"),

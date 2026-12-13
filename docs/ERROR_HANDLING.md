@@ -32,6 +32,10 @@ M2 implements the crate-private portable split in `src/error.rs` without externa
 
 Both types implement manual `Debug`, `Display`, and `std::error::Error` and store only static `&'static str` identifiers, numeric metadata, and typed reason enums so raw paths, titles, category names, search terms, raw frames, XML snippets, and icon payloads cannot appear in diagnostics.
 
+## File insertion
+
+For a syntactically valid, in-budget path containing non-ASCII characters, the default client returns `InvalidInput(UnsupportedRepresentation)` at `Validation`, with `NotSent` and command `DoAddSound`. No path is included. A request size or lexical error still takes precedence. Preserve actual R-204 responses and wrong-file acknowledgements as separate historical observations. [P03](PROTOCOL.md#p03-file-insertion-policy)
+
 ## M3 transport error implementation
 
 M3 extends `src/error.rs` (`#![forbid(unsafe_code)]`) with crate-private redacted transport outcome metadata (`DeliveryCertainty::{NotSent, MayHaveExecuted}`, `TransportStage`, `AvailabilityKind`, `FramingFailureKind`, `FrameDisposition::{CompleteFrame, InvalidateConnection}`, and `TransportError`). Errors expose only numeric Win32 codes (`Option<u32>`), stages, static failure kinds, and certainty without unredacted OS message localization, pipe paths, or wire bytes.

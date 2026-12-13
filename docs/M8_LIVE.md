@@ -1,5 +1,7 @@
 # M8 populated Steam qualification
 
+**Current retained state** on Steam paid 4.0.35 is [`latin-alternate`](#wrong-file-insertion), 1,202 entries including one unexpected synthetic file. Preserve the pair, controls, original corpus and journals. The earlier `member` and `nested` layouts are historical. The stopped search case still has no verified effect.
+
 **Partial, 2026-12-13.** The operator identified this dedicated Steam paid 4.0.35 installation and visibly empty All sounds view before inspection. The [grant](M8_LAB.md#current-authorization) permits synthetic list edits, category creation and disposable UI changes. No backup drill is needed on this profile. No playback, recording, device, volume, license, registry, personal file or physical deletion changes were made. Both the [ping restart](#operator-recovery-windows) and the [later restoration](#operator-list-window) were separately authorized. The [single empty category removal](#scratch-category-and-stale-index) had separate approval, now spent. Keep the corpus, both controls and receipts in place. **Do not run `cargo clean` on their containing directory** while Soundpad references the media.
 
 | Profile | Queries attempted | Mutations attempted | Qualification |
@@ -78,7 +80,7 @@ P04/P10 at 1,200 control entries established a 256,957-byte full list across 63 
 
 The independent comparison checked every control path, index, title, duration, tag, play count and corresponding default-category node. The SDK also checked empty artist and last-played fields, nonempty date added, no color, tag equal to title, play count zero and durations 0:08 for the long controls and 0:00 for short clips. Full, suffix and range models agreed. Each of the four sound/icon flag pairs was checked across tree and direct lookups for both baseline categories and, once populated, Subset. Configured icon contents remain open. Empty child presence is distinct from a reported empty sound collection.
 
-After removal and the grammar cases, independent XML found 1,201 entries, 10 roots, two nested categories, all nine specified root names and both expected child names. `GetSoundlist(1201)` and `GetSoundlist(1201,1201)` each returned the exact final entry in 280 bytes. `GetSoundlist(1202)` and `GetSoundlist(1202,1202)` each returned 52-byte empty lists. The next product reply was correct. This is the **retained synthetic baseline**. No exact application-history restoration is needed.
+After removal and the grammar cases, independent XML found 1,201 entries, 10 roots, two nested categories, all nine specified root names and both expected child names. `GetSoundlist(1201)` and `GetSoundlist(1201,1201)` each returned the exact final entry in 280 bytes. `GetSoundlist(1202)` and `GetSoundlist(1202,1202)` each returned 52-byte empty lists. The next product reply was correct. This was the retained synthetic baseline at that checkpoint. The [P03 result](#wrong-file-insertion) supersedes it. No exact application-history restoration is needed.
 
 The Windows system locale reported ANSI code page 1252. That setting and this single explicit encoding experiment cannot establish the application's request encoding across installations. Keep [P03 open](PROTOCOL.md#populated-steam-observations-on-2026-12-13), retain strict response decoding and avoid automatic fallback or a second delivery. The ASCII control passes do not qualify the Unicode singleton or the planned Unicode three-entry scenario.
 
@@ -330,6 +332,78 @@ cargo "+$rust" test --manifest-path "$dir/Cargo.toml" --locked --offline --lib -
 ```
 
 **Expected failures in both isolated copies.** Each exact selection exited 101 with zero passes and one failure. L49 reported task return and elapsed at the caller of 158.878 and 409.1783 ms on 1.100.1, then 156.2345 and 406.7465 ms on 1.88.0. Both recovery traces preserved `(100,0),(101,2),(102,1),(103,1),(104,18446744073709551615),(105,3)` before panic events. No cycle 1. The injected error produced the intended unsent connect timeout, three previous writes and no Win32 code. These controls establish diagnostic visibility and failure propagation only. They do not reproduce or explain the hosted causes. No live operations were used.
+
+## Wrong-file insertion
+
+P03, I-46, Windows x64, Steam paid 4.0.35, RC 1.1.2, UTC 2026-12-13. **Failed after acknowledgement.** The pre-guard SDK asked for an eight-second file. Soundpad listed a different existing quarter-second file. No playback, content read through Soundpad, cleanup, reset, undo or second attempt. The [I-11 correction](#search-observation) stands. This experiment addressed a specific category directly without using search, focus or selection.
+
+### Two independent file identities
+
+The reviewed live source was Git tree `db9f8131a3b73a18995b7c4cb3492092d720121a` on `dcca65beb404ff7b931fa08e18b0eb4a5a2ead3b`. Reconstruct in a separate Git index with `git read-tree dcca65beb404ff7b931fa08e18b0eb4a5a2ead3b`, stage just the five paths below from this checkpoint, then `git write-tree`. No client or production change in this projection.
+
+```text
+scripts/m8-fixtures.py
+src/protocol/tests/encoding.rs
+tests/lab/steam.rs
+tests/lab/steam/latin.rs
+tests/lab/steam/scratch.rs
+```
+
+The [original corpus and controls](#independent-baseline-and-methods) passed `python -I scripts/m8-fixtures.py --verify-controls m8-clips-gwh2_2ve`. Once only, `python -I scripts/m8-fixtures.py --make-latin-pair m8-clips-gwh2_2ve` created two files in an exclusive sibling directory with an ASCII prefix. `python -I scripts/m8-fixtures.py --verify-latin-pair m8-clips-gwh2_2ve` checked the entire set. Separately, PowerShell checked lengths, RIFF/WAVE fields, sample rate, data lengths, SHA-256 against the manifest and ordinal spelling. Decoding the UTF-8 bytes of the first path using .NET encoding 1252 yielded the second path.
+
+| File | Distinguishing scalars | Manifest row and mono PCM frames at 16 kHz | SHA-256 |
+| --- | --- | --- | --- |
+| Requested `M8-é.wav` | U+00E9 | 1, 128,000 | `308c8729016f5b148f5d559a6ddb840c8775ac238325b13f808e137eca36572e` |
+| Never submitted `M8-Ã©.wav` | U+00C3 U+00A9 | 4, 4,000 | `89e042eeb0e54e5a11ccfeb9a642393feb1d87d07a8f8efc4800a3cc0be40123` |
+
+Six offline negative controls passed. Using `python -I -`, load the generator with `runpy.run_path` and call `latin_pair(root, False)`. With `unittest.mock.patch.object` separately hide one entry or add an unexpected name in `Path.iterdir`, flip the last byte of each file via `Path.read_bytes`, or report two links or a reparse point on the requested path via `Path.lstat`. All six raised `ValueError`. Unpatched verification passed. No real files were altered. Before the live action each pin passed `cargo "+$rust" test --locked --test soundpad_live --quiet` (12 passed, three ignored) and `cargo "+$rust" test --locked --lib m8 --quiet` (21 passed, 13 ignored). The exact private UTF-8 encoding test checks the two distinct spellings. There was no live wire tap.
+
+### One spent insertion
+
+Same operator-restored process as the [list window](#operator-list-window), with verified image, start and visible enabled window. No other visible Soundpad window, stopped and zero recording position. At 20:16:17.463 the independent [bounded .NET observer](#independent-baseline-and-methods) matched all 1,201 prior indexes, paths, titles and the original normalized list and category digest including ten roots and two children. Default category order was global indexes 3, 1, 2, then 4 through 1200. Subset 6 held 1201. Direct Subset and tree agreed.
+
+Historical input only. Prefix settings with `SOUNDPAD_M8_`. Use `PROFILE=steam-paid`, `BUILD=4.0.35`, `CLIPS=m8-clips-gwh2_2ve`, `SCOPE=synthetic-list-only`, `APPROVAL=dedicated-steam-4.0.35-no-audio`, `SESSION` set privately to the verified UTC start ticks, `STEP=latin-path` and `P03=verified-pair-subset-6-first-once`. The exact command was `cargo +1.100.1 test --locked --test soundpad_live steam::disposable_step -- --exact --ignored --nocapture --test-threads=1`.
+
+20:16:17.488–18.457. One RC-46 at position 1 of category 6. Acknowledged. Count reached 1,202 on poll three after 56,347 µs. The requested identity assertion failed with `unexpected sound identity`, exit 101. The single-use LatinPath journal remains spent (SHA-256 `27a603be0df907380026a39f26eba9af831f9f3b685ac68ab9d246ebad78adf0`). Do not issue this command again.
+
+| Independent read | Before, bytes / reads | After, bytes / reads |
+| --- | ---: | ---: |
+| `GetSoundlist()` | 257173 / 63 | 257383 / 63 |
+| `GetCategories(true, true)` | 276296 / 68 | 276510 / 68 |
+| `GetCategory(6, true, true)` | 1787 / 1 | 1999 / 1 |
+| `GetSoundlist(1202)` and `GetSoundlist(1202,1202)` | Unissued | 274 / 1 each |
+
+At 20:16:24.127 the independent reader found the exact alternate URL and stem, duration `0:00`, global index 1202 and Subset order 1202, 1201. Both short list replies matched the new node and the direct category agreed with the tree. Excluding only the two new sound nodes in memory reproduced the prior normalized digest. The following version reply was correct. This establishes the listed identity on this installation. It cannot identify a unique character set or prove how every build handles requests. See the [client decision](PROTOCOL.md#p03-file-insertion-policy).
+
+### Read-only confirmation
+
+The independently reviewed correction and qualification input tree is `7aef8c0ad1e49684ae5cac358190b06dc1423c49`. Reconstruct over the same parent with the five paths above plus `src/client/config.rs`, `src/client/mod.rs`, `src/client/library.rs`, `src/error.rs`, `src/client/tests/m5_wrappers.rs`, `src/client/tests/capabilities.rs`, `docs/API_COVERAGE.md`, `docs/M8_MUTATIONS.md`, `README.md` and `CHANGELOG.md`. Other changes are engineering records. The production client now defaults to ASCII for all three insertion forms. Neither live probe enables the exception. No change to reply decoding, trial checks, transport, registry or timing limits.
+
+Use a fresh process environment, the verified pair, the exact same session and only these `SOUNDPAD_M8_` settings. Specify `PROFILE=steam-paid`, `BUILD=4.0.35`, `CLIPS=m8-clips-gwh2_2ve`, `SCOPE=control-inventory` and `LAYOUT=latin-alternate`. The separate `latin-requested` layout would require independent evidence of the long file. Neither layout is selected automatically.
+
+```powershell
+cargo "+$rust" test --locked --test soundpad_live steam::control_inventory -- --exact --ignored --nocapture --test-threads=1
+```
+
+Rust 1.100.1 passed at 20:22:24.361–25.145 and Rust 1.88.0 at 20:22:25.185–25.976 UTC. One case per selection. Both confirmed exact indexes, paths, titles, metadata, durations, suffix, ranges, category membership and direct lookups under all four field combinations. The observed state agrees with the independent reader. It still fails the original requested identity. Preserve all 1,202 entries. The two checks sampled 803 → 806 → 809 server handles around the calls. Retain [P08 attribution](M8_COMPATIBILITY.md#p08-attribution-and-bounded-resource-sample).
+
+For a passive follow-up, PowerShell sampled `Get-Process -Name Soundpad` 19 times with `Start-Sleep -Seconds 10` between samples, verifying the same responsive process throughout. No new pipe access by this observer. At 20:22:42.873 the server had 813 handles, nine threads, 66,564,096 private bytes and 91,168,768 working set bytes. The eleventh observation still had 813 handles and seven threads. The last eight, from 20:24:33.002 to 20:25:43.119, had 809 handles, six threads, 66,342,912 private bytes and 91,009,024 working set bytes. Total processor time increased by 1,843.75 ms during the 180-second window. Background variation on this shared desktop leaves the earlier per-connection increases unexplained.
+
+### P03 engineering gates
+
+The independent reviewer approved the five-path experiment before the write, the 15-path qualification input and the resulting 26-path checkpoint against its parent. They verified that the experiment paths were unchanged, matched the spent receipt digest and independently derived both WAV hashes from the PCM recipe. The review covered preflight ordering, configuration across reconnects, the retained W-32 assertions and trial denials. Clarified two historical 1,201-entry instructions following review. The later comparison adds only performance records.
+
+Windows 11 x64, PowerShell 7.7.1. Set `RUSTFLAGS` and `RUSTDOCFLAGS` to `-D warnings` and `CARGO_TARGET_DIR` to `target/m7-verified-$rust` per compiler. For each of Rust 1.100.1 and 1.88.0 on the [correction input](#read-only-confirmation), the following passed.
+
+- `cargo "+$rust" test --locked --lib --quiet -- audio_path borrowed_validation w32_insert_sound` selected four tests. The [full Windows commands](M8_COMPATIBILITY.md#synthetic-and-engineering-checks) passed 266 library (18 ignored), 12 repository integration (three ignored) and three doctests. All 16 library filters passed with 43, 53, 55, 64, 4, 11, 3, 22, 3, 2, 3, 5, 2, 4, 3 and 21 runnable cases respectively in the linked order. Pinned formatting, Clippy and both warning-denied doc builds passed.
+- Each [history and supplemental series](TESTING.md#m7-manual-reliability-monitoring) completed 100 L48, 20 lifecycle, ten t17 and 100 L49 runs plus two workload and four recovery tests. Also passed the [numeric diagnostic selector](TESTING.md#windows-failure-diagnostics), the [three native batches](#follow-up-verification) at 50 each with trace checks, `cargo "+$rust" test --locked --lib interrupted_list -- --test-threads=1` and the [scripted interruption](#partial-list-probe-qualification). The shared desktop cannot replace scheduled isolated runs.
+- Both [package and Apple Silicon cross-checks](M8_COMPATIBILITY.md#synthetic-and-packaging-evidence) passed. The archive and Cargo listing matched all 84 names. All 77 Rust hashes matched. Extracted metadata showed only the library and benchmark and offline all-target checks passed. Cargo warned that the repository integration target is excluded as intended. No tests directory, scripts, journal or media in the archive. Native macOS remains required.
+- Actionlint 1.7.12 and cargo-deny 0.22.3 passed with RustSec `9af89d8dc6de67777f9d58b78106c8add835ea2b`. Both [fixture corpora](M8_COMPATIBILITY.md#synthetic-and-packaging-evidence), controls and pair verified. PowerShell parsed all four M8 scripts. Both `pwsh -NoProfile -File scripts/m8-baseline.ps1 -SelfTest` and `pwsh -NoProfile -File scripts/m8-recovery.ps1 -SelfTest` passed.
+- Both [deterministic campaigns and five workloads](TESTING.md#bounded-synthetic-campaigns) completed on each pin, 100,000 inputs per campaign. Peak sampled private memory in the text workload was 34,566,144 and 34,635,776 bytes respectively. Pipe workloads sampled up to 81 handles and seven threads. Each benchmark completed 25 rows with process handles 80 → 88 → 80. See [the three p95 flags and paired comparison](reviews/evidence/m8/P03.md).
+
+### Hosted diagnostic checkpoint
+
+[CI for dcca65b](https://github.com/beaterlabs/soundpad-sdk/actions/runs/49156615011) tested merge `b0537e0d9390a674f747db29366417bc2c93a09d`, tree `f57b39e0a10e8ab40614c7eadb54cb7cc147fa71`. Windows passed 263 library and 55 lifecycle cases per pin. Ubuntu passed 201 and 40 respectively. Each passed 11 integration tests and three doctests per pin. Policy passed. [macOS 15 ARM64](https://github.com/beaterlabs/soundpad-sdk/actions/runs/49156615011/job/151215571251) ended unassigned at 20:14 UTC with zero steps. Overall failure, no rerun. The earlier Windows failures remain unexplained.
 
 ## Remaining work
 

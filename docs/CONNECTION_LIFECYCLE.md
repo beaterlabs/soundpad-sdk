@@ -14,6 +14,8 @@ Use one state owner to coordinate reconnect and queue invalidation. Advance the 
 
 ## Budgets
 
+For file insertion, check the [audio path policy](PUBLIC_API.md#audio-paths) on bounded input after exact encoded-length preflight and before deadline capture, reservation, encoding or dispatch. No I/O occurs at this step. The client configuration remains shared across clones and sessions.
+
 Initial lab targets are 32 queued or reserved requests plus one active exchange, 64 KiB per encoded request, 16 MiB per response, a 2-second connect budget, and a 5-second total request budget. Validate configuration and use checked arithmetic. Before allocation, validate and count encoded bytes with a bounded walk of the borrowed input. Take a non-waiting capacity reservation for the current generation, encode, and enqueue while holding it. Release it on cancellation, validation failure, or invalidation. The per-client retained encoded request payload at these defaults is at most 33 × 64 KiB, excluding transport-owned buffers, which have their own cap. Keep one bounded buffer set per active exchange and avoid retaining response buffers after delivery. Measure parser and model memory separately. These defaults depend on P04 and hardening evidence.
 
 Measure one monotonic request deadline from capacity reservation through response delivery, with stage information for queue, reconnect, write, read, and parsing. Reconnect uses the earlier of its own deadline and the request deadline. Use the remaining budget in each I/O wait. Check the deadline during bounded parsing and between stages. Caller configuration may allow extra time for commands involving UI, and a timed-out modal operation can still complete in Soundpad.

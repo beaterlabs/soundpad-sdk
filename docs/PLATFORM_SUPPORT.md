@@ -18,6 +18,8 @@ Record standalone and Steam as independently supplied distribution evidence. Pro
 
 ## Installation discovery and paths
 
+Installation discovery accepts its own platform paths. The [ASCII default for audio insertion](PROTOCOL.md#p03-file-insertion-policy) concerns only paths sent to Soundpad. It does not restrict discovery or the decoding of filenames in structured replies.
+
 The Windows scan reports explicit inputs in caller order, then four logical association observations. This order expresses no preference. Deduplicate only exact decoded path spellings and retain every observation. Different declared distributions on a single spelling conflict. Different association spellings remain distinct, including stale observations. A missing registration means its key or value was absent. An observed path with missing metadata is stale. Access-limited observations are distinct.
 
 | Slot | Logical scope and unnamed value | Evidence and status |

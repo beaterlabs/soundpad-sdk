@@ -42,7 +42,7 @@ fn empty_target(node: Node<'_>) -> bool {
         && node.children == 0
 }
 
-fn validate(tree: &CategoryTree, sounds: &[Sound], present: bool) -> Result<()> {
+pub(super) fn validate(tree: &CategoryTree, sounds: &[Sound], present: bool) -> Result<()> {
     verify_members(tree, sounds)?;
     ensure(
         tree.categories().len() == ROOTS.len() + usize::from(present),
@@ -92,7 +92,7 @@ fn unchanged(before: &CategoryTree, after: &CategoryTree) -> bool {
         })
 }
 
-async fn idle(client: &Client, identity: &CapabilitySnapshot) -> Result<()> {
+pub(super) async fn idle(client: &Client, identity: &CapabilitySnapshot) -> Result<()> {
     ensure(
         client.play_status().await.map_err(redacted)? == PlayStatus::Stopped
             && client

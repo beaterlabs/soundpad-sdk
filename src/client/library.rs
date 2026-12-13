@@ -69,7 +69,8 @@ impl Client {
     }
 
     /// Append a sound from a borrowed, lexically validated Windows path.
-    /// Steam 4.0.35 rejected a UTF-8 path with non-ASCII characters in testing.
+    /// The full path must be ASCII by default. Non-ASCII paths risk selecting
+    /// another file. See [`ClientConfig::with_verified_utf8_audio_paths`](crate::ClientConfig::with_verified_utf8_audio_paths).
     /// After acknowledgement the entry may take time to appear in the list.
     /// The vendor documents Remote Control sound insertion as unavailable in the trial edition.
     ///
@@ -85,7 +86,9 @@ impl Client {
 
     /// Ask Soundpad to insert a file at the supplied index. Check both list orders.
     /// On Steam 4.0.35, index one placed a file first in the category and last
-    /// in All sounds. A non-ASCII path was rejected. Other builds remain unverified.
+    /// in All sounds. Other builds remain unverified.
+    /// The full path must be ASCII by default. Non-ASCII paths risk selecting
+    /// another file. See [`ClientConfig::with_verified_utf8_audio_paths`](crate::ClientConfig::with_verified_utf8_audio_paths).
     /// The vendor documents Remote Control sound insertion as unavailable in the trial edition.
     ///
     /// Requires Remote Control 1.0.0 (RC-32).
@@ -149,7 +152,9 @@ impl Client {
 
     /// Insert a sound at a position inside one category. Insertion endpoints remain provisional.
     /// A path already in the library can acquire another global index. On Steam
-    /// 4.0.35 this also increased the total count. Non-ASCII paths remain unverified.
+    /// 4.0.35 this also increased the total count. That installation acknowledged
+    /// a non-ASCII path but listed a different file. The full path must be ASCII
+    /// by default. See [`ClientConfig::with_verified_utf8_audio_paths`](crate::ClientConfig::with_verified_utf8_audio_paths).
     /// The vendor documents Remote Control sound insertion as unavailable in the trial edition.
     ///
     /// Requires Remote Control 1.1.0 (RC-46).

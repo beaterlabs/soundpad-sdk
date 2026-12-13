@@ -9,6 +9,12 @@ M5 locally implements 58 documented argument forms on one `Client`. The [API mat
 - Expose an async `shutdown` operation that closes the shared client for all clones and waits for owned work to stop according to the [shutdown contract](CONNECTION_LIFECYCLE.md#shutdown). The last client handle triggers cleanup on drop. Call shutdown before tearing down the application's runtime to observe a cleanup result. Native ownership must still make runtime teardown safe. Connect contacts the pipe, and capability queries are explicit.
 - `ping`, `product_version`, `remote_control_version`, and `is_trial` retain their M4 contracts. Ordinary queries issue only their own request and leave the M6 capability cache unchanged. A failed trial query leaves the attempt's edition unverified.
 
+## Audio paths
+
+`add_sound`, `insert_sound` and `insert_sound_in_category` require an ASCII path by default, including directory names. Existing callers supplying other paths now get a [local validation error](ERROR_HANDLING.md#file-insertion). This limits the [risk of adding a different file](M8_LIVE.md#wrong-file-insertion). No file checks or extra requests occur.
+
+`ClientConfig::with_verified_utf8_audio_paths()` returns a configuration allowing non-ASCII paths. Use it only if the caller has independently verified UTF-8 request handling for every peer the client may encounter. The setting applies to all clones and survives session replacement. Leave the default in place when that guarantee is unavailable. `allows_non_ascii_audio_paths()` reports the caller's choice. No client capability, edition or response proves request encoding. All other validation and trial checks remain in effect.
+
 ## Models and intent
 
 | Types | Contract and open points |

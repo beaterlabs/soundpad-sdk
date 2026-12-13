@@ -1242,7 +1242,8 @@ impl ErrorStage {
 pub enum InputFailureKind {
     /// A domain invariant failed (empty string, out-of-domain index/range).
     InvalidArgument,
-    /// Text or path input contained unsupported control, quote, NUL, or lexical syntax.
+    /// Text or path input violated syntax or encoding policy, including a
+    /// non-ASCII audio path under the default client configuration.
     UnsupportedRepresentation,
     /// A numeric parameter fell outside verified wire or configuration bounds.
     NumericRange,

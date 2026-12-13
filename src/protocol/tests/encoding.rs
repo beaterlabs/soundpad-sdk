@@ -48,6 +48,30 @@ fn assert_wire(expected_id: CommandId, cmd: &Command<'_>, expected_wire: &str) {
 }
 
 #[test]
+fn m8_category_insert_keeps_distinct_latin_paths_in_utf8() {
+    for (path, wire) in [
+        (
+            r"C:\Lab\M8-é.wav",
+            &b"DoAddSound(\"C:\\Lab\\M8-\xc3\xa9.wav\", 6, 1)"[..],
+        ),
+        (
+            r"C:\Lab\M8-Ã©.wav",
+            &b"DoAddSound(\"C:\\Lab\\M8-\xc3\x83\xc2\xa9.wav\", 6, 1)"[..],
+        ),
+    ] {
+        assert_wire(
+            CommandId::Rc46,
+            &Command::AddSoundInCategory {
+                path: Path::new(path),
+                category: CategoryIndex::new(6).unwrap(),
+                position: CategoryPosition::new(1).unwrap(),
+            },
+            std::str::from_utf8(wire).unwrap(),
+        );
+    }
+}
+
+#[test]
 fn u01_to_u58_exact_reference_fixtures() {
     let p_simple = Path::new(r"C:\mysounds\sound.mp3");
     let p_unicode = Path::new(r"D:\Audio Clips\café 日本語 🎵.flac");

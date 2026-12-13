@@ -89,6 +89,8 @@ Keep fuzzing, external profiling and per-class resource evidence open. Live work
 
 ## M7 follow-up accepted and M8 in progress
 
+The [P03 pair](M8_LIVE.md#wrong-file-insertion) demonstrated an acknowledged wrong-file insertion on Steam paid 4.0.35. The client now defaults to ASCII audio paths on all three insertion forms. Preserve the failed I-46 variant and the read-only 1,202-entry observation. Unicode compatibility remains open.
+
 [PR #11](https://github.com/beaterlabs/soundpad-sdk/pull/11) merged the reviewed test correction `0831f91f5a2cab4b00204aa2190125b030cd487d` at `096dbd7ca2ec3b923a5cff7090f7718f52e325a7`. The two-parent merge preserved the qualified tree. [Main CI](https://github.com/beaterlabs/soundpad-sdk/actions/runs/49117097191) passed all four jobs. See the [acceptance record](../PLANS.md#m7-follow-up-acceptance-on-2026-12-13) for the exact checks. The correction makes the two test schedules deterministic at read submission. The earlier historical findings and outstanding release gates remain open.
 
 The [initial M8 evidence](M8_COMPATIBILITY.md) and [populated Steam results](M8_LIVE.md) cover Steam paid 4.0.35, RC 1.1.2. All 19 queries and 18 of 39 mutations have at least one observation or attempt. The dedicated [lab grant](M8_LAB.md) permits synthetic list and UI work. The [case register](M8_MUTATIONS.md) retains the full scenarios. Keep the Unicode failures, category truncation, ordering differences and deferred effects open. The real 1,200-entry control crossed 64 KiB. A [scratch category](M8_LIVE.md#scratch-category-and-stale-index) left a rejected stale lookup. The [punctuation search](M8_LIVE.md#search-observation) stopped without a verified UI effect.
