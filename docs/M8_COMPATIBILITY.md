@@ -2,11 +2,13 @@
 
 **In progress, 2026-12-13.** No build is fully qualified for release. The accepted baseline is [M7 main](https://github.com/beaterlabs/soundpad-sdk/commit/096dbd7ca2ec3b923a5cff7090f7718f52e325a7) at `096dbd7ca2ec3b923a5cff7090f7718f52e325a7`. The [checkpoint](https://github.com/beaterlabs/soundpad-sdk/pull/12) and later evidence are identified by revision below. Final-revision qualification remains open.
 
+**Latest evidence** is in [the populated Steam report](M8_LIVE.md). Its [dedicated-profile authorization](M8_LAB.md#current-authorization) supersedes the earlier read-only and saved-list conditions for that session. The rest of this document preserves the earlier checkpoints, their original limitations and reusable commands.
+
 The operator identified Steam paid and authorized read-only library and UI queries on a disposable list. One running instance had file and product version 4.0.35. The client reported product 4.0.35, RC 1.1.2 and non-trial on Windows 11 Pro 10.0.26300 x64, ordinary user context. The endpoint and trial flag cannot authenticate the peer or establish distribution. An initial count query supplied the zero-count expectation, so those first checks establish consistency only. The [later session](#independent-count-and-read-only-observations) had an operator-confirmed visible count before RC inspection. No private text, paths, icon data or raw frames are retained here.
 
 ## Live form coverage
 
-Each range is inclusive. A result applies only to the stated condition. The [API matrix](API_COVERAGE.md) defines the additional scenarios for each row. Both standalone builds require separately identified, pre-provisioned environments.
+This table records the **empty, read-only checkpoint**. Each range is inclusive. A result applies only to the stated condition. The [API matrix](API_COVERAGE.md) defines the additional scenarios for each row. Both standalone builds require separately identified, pre-provisioned environments.
 
 | Cases | Steam paid 4.0.35 | Standalone paid | Standalone trial | Still needed on Steam |
 | --- | --- | --- | --- | --- |

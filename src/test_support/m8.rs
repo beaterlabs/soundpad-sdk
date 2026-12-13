@@ -24,6 +24,15 @@ pub(crate) struct Plan {
     pub(crate) clips: Option<String>,
 }
 
+pub(crate) fn valid_corpus(name: &str) -> bool {
+    name.strip_prefix("m8-clips-").is_some_and(|tail| {
+        tail.len() == 8
+            && tail
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+    })
+}
+
 impl Plan {
     pub(crate) fn from_settings(
         get: impl Fn(&str) -> Option<std::ffi::OsString>,
@@ -52,13 +61,9 @@ impl Plan {
                 Some(name),
             ) => {
                 let name = name.into_string().map_err(|_| "invalid fixture name")?;
-                if !name.strip_prefix("m8-clips-").is_some_and(|tail| {
-                    tail.len() == 8
-                        && tail
-                            .bytes()
-                            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
-                }) || (plan.scope == Scope::Disposable { sounds: 1200 }
-                    && plan.edition == SessionEdition::Trial)
+                if !valid_corpus(&name)
+                    || (plan.scope == Scope::Disposable { sounds: 1200 }
+                        && plan.edition == SessionEdition::Trial)
                 {
                     return Err("unsupported corpus or profile");
                 }

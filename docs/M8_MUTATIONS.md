@@ -1,13 +1,13 @@
 # M8 mutation cases
 
-All 39 forms are withheld on Steam paid, standalone paid and standalone trial. Each ID names one form. Each argument variant, repeat, setup change, restoration action and profile requires an explicit scope. Never treat a row or an acknowledgement as authority or proof of an effect. See the [controlled lab procedure](M8_LAB.md) and the [wire and version matrix](API_COVERAGE.md).
+The [dedicated Steam grant](M8_LAB.md#current-authorization) covers synthetic additions, list-only removals, creating test categories and disposable UI changes. Each ID names one form. Record each argument variant separately. All other profiles and operations remain withheld. [Live outcomes](M8_LIVE.md) distinguish effects, rejections and unverified observations. Never treat a row or an acknowledgement as authority or proof of an effect. See the [controlled lab procedure](M8_LAB.md) and the [wire and version matrix](API_COVERAGE.md).
 
 ## Prerequisites, risk and reversibility
 
 | Group | Required isolation and evidence | Risk and return to baseline |
 | --- | --- | --- |
 | UI | Disposable list, recorded focus, search, visible rows, scroll position and categories. No activation by double click. | Local UI state can be restored by the operator. Verify focus and view. |
-| Edit | Offline snapshot and proven restore, dedicated scratch profile, no sync, exact path and list identities, known selection and history. | Persistent changes can alter history or autosave. Restore the entire isolated snapshot. |
+| Edit | Dedicated scratch profile, verified synthetic paths and list identity, known selection and the specific prior action for history cases. | Persistent changes can alter history or autosave. Keep a verified synthetic baseline. Exact history restoration is unnecessary on the dedicated profile. |
 | Save | Edit prerequisites, new private scratch destination, modal observer and exit plan. | Persistent file or blocked modal. Never overwrite an existing destination. Preserve the original, dispose of the copy after review. |
 | Level | Isolated silent devices, no playing or recording, recorded volume and mute state. | Potentially loud output. Keep devices disconnected from people and calls. Restore both controls before reconnecting. |
 | Play | Isolated output and virtual microphone sinks, recorded route and level, no physical output or communications apps, independent signal observer and stop plan. | Audio exposure and changed history. Stop by the agreed safety procedure and restore the snapshot. |
@@ -17,7 +17,7 @@ Use a separate case record for the profile, exact build, RC, revision, ID, argum
 
 ## Case register
 
-The [offline guard](../tests/lab/authorization.rs) rehearses all 117 form/profile combinations against the independent matrix. It requires an effect observer, sync isolation and successful restoration rehearsal for every case. Save adds destination verification and a safe modal exit. Capture adds an enforced time bound. These conditions are synthetic inputs. No test verifies actual operator authority, devices or rollback. A [saved list](M8_LAB.md#saved-list-drill) by itself satisfies none of the snapshot-dependent prerequisites. Preserve a separate private record for each variant, including rejected or interrupted ones.
+The [offline guard](../tests/lab/authorization.rs) rehearses all 117 form/profile combinations against the independent matrix. It requires an effect observer, sync isolation and successful restoration rehearsal for every case. Save adds destination verification and a safe modal exit. Capture adds an enforced time bound. These conditions are synthetic inputs. No test verifies actual operator authority, devices or rollback. The [live list runner](../tests/lab/steam.rs) separately enforces the limited Steam operations. The historical snapshot rehearsal is not a prerequisite for this operator-approved disposable profile. Preserve a separate private record for each variant, including rejected or interrupted ones.
 
 Use the first three clips in manifest order as A, B and C. The nested category contains C then A. Never infer indexes from display order. Resolve selectors immediately before use and stop on drift. Each cell describing several variants represents separate attempts subject to fresh preflight.
 

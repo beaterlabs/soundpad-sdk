@@ -8,6 +8,8 @@ use crate::protocol::command::Command;
 
 impl Client {
     /// Highlight matching sounds using instant search. The term is borrowed and validated before admission.
+    /// Non-ASCII search terms remain unqualified. Other text commands exhibited
+    /// encoding problems on Steam 4.0.35.
     ///
     /// Requires Remote Control 1.0.0 (RC-11).
     ///

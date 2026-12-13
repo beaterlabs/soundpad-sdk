@@ -1,10 +1,13 @@
-//! Opt-in Windows lab entry point. No mutation dispatcher or endpoint override.
+//! Opt-in Windows lab entry points. No endpoint override.
 #![forbid(unsafe_code)]
 
 use soundpad_sdk::*;
 
 #[path = "lab/authorization.rs"]
 mod authorization;
+
+#[path = "lab/steam.rs"]
+mod steam;
 
 #[path = "../src/test_support/m8.rs"]
 mod m8;

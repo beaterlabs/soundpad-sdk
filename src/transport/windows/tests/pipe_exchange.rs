@@ -872,31 +872,53 @@ fn t17_isolated_subprocess_handle_count_churn_returns_to_baseline() {
         == Some("t17_handles".as_ref())
     {
         event(20, u64::from(current_process_handle_count().unwrap()));
-        let srv = spawn_fake_server("t17", ServerPipeSpec::default(), |s, cancel, stop, _| {
-            let mut cycle = 0usize;
-            while !stop.load(Ordering::Acquire) {
-                match s.accept_overlapped(cancel, 500) {
-                    Ok(true) => {}
-                    Ok(false) => continue,
-                    Err(_) => {
-                        s.disconnect();
-                        continue;
+        // Client shutdown joins the owner, but the peer may still be finishing
+        // its read, disconnecting or starting the next accept. Compare single
+        // samples at the same peer boundary with all server resources live.
+        let (ready, parked) = mpsc::sync_channel(1);
+        let (release, resume) = mpsc::sync_channel(1);
+        let srv = spawn_fake_server(
+            "t17",
+            ServerPipeSpec::default(),
+            move |s, cancel, stop, _| {
+                let mut cycle = 0usize;
+                while !stop.load(Ordering::Acquire) {
+                    match s.accept_overlapped(cancel, 500) {
+                        Ok(true) => {}
+                        Ok(false) => continue,
+                        Err(_) => {
+                            s.disconnect();
+                            continue;
+                        }
+                    }
+                    let request = s.read_single_message(cancel, 4096, 1000).unwrap().unwrap();
+                    assert_eq!(request, b"IsAlive()");
+                    s.write_single_message(cancel, b"R-200", 1000).unwrap();
+                    cycle += 1;
+                    // Let the client consume the reply and close before disconnect.
+                    let _ = s.read_single_message(cancel, 4096, 1000);
+                    s.disconnect();
+                    if matches!(cycle, 5 | 105) {
+                        if ready.try_send(cycle).is_err() {
+                            return;
+                        }
+                        match resume.recv_timeout(crate::test_support::watchdog::NATIVE_BUDGET) {
+                            Ok(released) => assert_eq!(released, cycle),
+                            Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                            Err(mpsc::RecvTimeoutError::Timeout) => {
+                                panic!("t17 peer release timed out")
+                            }
+                        }
+                        if cycle == 105 {
+                            return;
+                        }
                     }
                 }
-                cycle += 1;
-                if let Ok(Some(_)) = s.read_single_message(cancel, 4096, 1000) {
-                    // Alternate healthy replies cleanly drained before disconnect, and
-                    // later fault/oversize cycles tested separately below.
-                    let _ = s.write_single_message(cancel, b"R-200", 1000);
-                    // Wait until client closes its handle cleanly on shutdown() before
-                    // calling DisconnectNamedPipe so server never races ahead of client read.
-                    let _ = s.read_single_message(cancel, 4096, 1000);
-                }
-                let _ = cycle;
-                s.disconnect();
-            }
-        })
+            },
+        )
         .unwrap();
+        // Drop this sender before the server's bounded join on unwinding.
+        let resume_peer = release;
 
         let coord = RetirementCoordinator::new();
         // Warm up 5 cycles to stabilize OS lazy handles/pools
@@ -910,8 +932,11 @@ fn t17_isolated_subprocess_handle_count_churn_returns_to_baseline() {
             let _ = c.exchange(&Command::IsAlive).unwrap();
             c.shutdown().unwrap();
         }
+        assert_eq!(parked.recv_timeout(Duration::from_secs(3)).unwrap(), 5);
+        event(26, 5);
         let baseline = current_process_handle_count().unwrap();
         event(21, u64::from(baseline));
+        resume_peer.try_send(5).unwrap();
 
         // 100 healthy round-trip cycles
         for _ in 0..100 {
@@ -924,6 +949,8 @@ fn t17_isolated_subprocess_handle_count_churn_returns_to_baseline() {
             let _ = c.exchange(&Command::IsAlive).unwrap();
             c.shutdown().unwrap();
         }
+        assert_eq!(parked.recv_timeout(Duration::from_secs(3)).unwrap(), 105);
+        event(26, 105);
         event(22, u64::from(current_process_handle_count().unwrap()));
         assert_eq!(coord.snapshot().unwrap(), (None, None, false));
         // Plus 25 absent/failure cycles and mixed fault/timeout/oversize/panic cycles
@@ -1018,12 +1045,13 @@ fn t17_isolated_subprocess_handle_count_churn_returns_to_baseline() {
 
         let after = current_process_handle_count().unwrap();
         event(24, u64::from(after));
+        resume_peer.try_send(105).unwrap();
         srv.stop_and_join();
         event(25, u64::from(current_process_handle_count().unwrap()));
         assert_eq!(coord.snapshot().unwrap(), (None, None, false));
         assert_eq!(
             after, baseline,
-            "Windows handle leak detected across 150+ healthy & fault cycles: before={baseline}, after={after}"
+            "Windows handle count changed across 148 healthy and fault cycles: before={baseline}, after={after}"
         );
         return;
     }

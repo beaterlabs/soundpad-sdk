@@ -93,14 +93,43 @@ def verify(root):
     print(f"{root.name} verified={COUNT} manifest_sha256={MANIFEST}")
 
 
+def controls(root, create):
+    # Identical audio for independent filename probes. Never edit an existing file.
+    verify(root)
+    folder = root.with_name(root.name + "-controls")
+    if create:
+        folder.mkdir()
+    check_entry(folder, directory=True)
+    source = (root / clip_path(1)).read_bytes()
+    names = {"café 日本語.wav", "control.wav"}
+    for name in sorted(names):
+        path = folder / name
+        if create:
+            with path.open("xb") as output:
+                output.write(source)
+        check_entry(path, size=len(source))
+        if path.read_bytes() != source:
+            raise ValueError("control content mismatch")
+    for item in folder.iterdir():
+        if item.name not in names:
+            raise ValueError("unexpected control entry")
+        names.remove(item.name)
+    if names:
+        raise ValueError("missing control")
+    print("Control aliases verified against manifest row 1")
+
+
 def main():
     target = Path(__file__).resolve().parents[1] / "target"
     if len(sys.argv) != 1:
-        if (len(sys.argv) != 3 or sys.argv[1] != "--verify"
+        if (len(sys.argv) != 3 or sys.argv[1] not in ("--verify", "--make-controls", "--verify-controls")
                 or not re.fullmatch(r"m8-clips-[a-z0-9_]{8}", sys.argv[2])):
             raise ValueError("invalid fixture selection")
         check_entry(target, directory=True)
-        verify(target / sys.argv[2])
+        if sys.argv[1] == "--verify":
+            verify(target / sys.argv[2])
+        else:
+            controls(target / sys.argv[2], sys.argv[1] == "--make-controls")
         return
     target.mkdir(exist_ok=True)
     check_entry(target, directory=True)

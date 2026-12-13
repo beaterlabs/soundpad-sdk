@@ -243,12 +243,28 @@ fn native_read_disconnect_matches_recovery_precondition() {
 #[test]
 #[ignore = "requires an independently verified, populated disposable fixture"]
 fn populated_message_size_and_following_reply() {
+    measure_populated(false);
+}
+
+#[test]
+#[ignore = "requires the verified 1200-row Steam control layout"]
+fn control_message_size_and_following_reply() {
+    assert!(std::env::var("SOUNDPAD_M8_LAYOUT").as_deref() == Ok("large"));
+    assert!(std::env::var("SOUNDPAD_M8_PROFILE").as_deref() == Ok("steam-paid"));
+    measure_populated(true);
+}
+
+fn measure_populated(control: bool) {
     use Command::*;
     let plan = Plan::from_settings(|name| std::env::var_os(name)).unwrap();
     let Scope::Disposable { sounds } = plan.scope else {
         panic!("disposable fixture required")
     };
     let clips = plan.clips.as_deref().expect("populated fixture required");
+    if control {
+        assert_eq!(sounds, 1200);
+        assert_eq!(plan.build, "4.0.35");
+    }
     let config = TransportConfig::default_provisional();
     let mut pipe = PipeConnection::connect_default(config).unwrap();
     let mut query = |cmd: Command<'_>| {
@@ -283,7 +299,29 @@ fn populated_message_size_and_following_reply() {
     let (ParsedResponse::SoundList(list), bytes) = query(GetSoundlist) else {
         panic!("missing list")
     };
-    crate::test_support::m8::verify_manifest_order(list.sounds(), clips, sounds).unwrap();
+    if control {
+        let target = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
+        let root = target.join(clips);
+        assert_eq!(list.sounds().len(), 1200);
+        for (offset, item) in list.sounds().iter().enumerate() {
+            let index = offset + 1;
+            let path = match index {
+                1 | 2 => root
+                    .join(format!("set {}", index + 1))
+                    .join("duplicate.wav"),
+                3 => target.join(format!("{clips}-controls")).join("control.wav"),
+                _ => root.join("bulk").join(format!("clip-{index:04}.wav")),
+            };
+            assert!(
+                item.index().get() as usize == index
+                    && item.url_text().is_some()
+                    && item.url_text() == path.to_str()
+                    && item.title() == path.file_stem().and_then(|v| v.to_str())
+            );
+        }
+    } else {
+        crate::test_support::m8::verify_manifest_order(list.sounds(), clips, sounds).unwrap();
+    }
     if sounds == 1200 {
         assert!(bytes > 65_536);
     }
