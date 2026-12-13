@@ -1,6 +1,6 @@
 # M8 populated Steam qualification
 
-**Stopped after the first operator Load.** [I-36](#saved-list-trial) was acknowledged once. The scratch destination changed identity and contains one additional empty category. [Load verification](#load-verification) matched the marked state before the operator loaded the pre-edit copy. The title then matched that copy. Its live inventory remains unverified. A passive sample measured 983 handles. No further pipe opens, changes or Loads. Keep both private files, the earlier backup, all synthetic media and journals intact.
+**Stopped after the first operator Load.** [I-36](#saved-list-trial) was acknowledged once. The scratch destination changed identity and contains one additional empty category. [Load verification](#load-verification) matched the marked state before the operator loaded the pre-edit copy. The title then matched that copy. Its live inventory remains unverified. A passive sample measured 983 handles. [Seven later samples](#passive-follow-up-after-load) remained above 845. [Audio setup](M8_WINDOWS_AUDIO.md) is pending. No further pipe opens, changes or Loads. Keep both private files, the earlier backup, all synthetic media and journals intact.
 
 **Partial, 2026-12-13.** The operator identified this dedicated Steam paid 4.0.35 installation and visibly empty All sounds view before inspection. Prior to the stop the [grant](M8_LAB.md#current-authorization) permitted synthetic list edits, category creation and disposable UI changes. No backup drill is needed on this profile. No playback, recording, device, volume, license, registry, personal file or physical deletion changes were made. Both the [ping restart](#operator-recovery-windows) and the [later restoration](#operator-list-window) were separately authorized. The [single empty category removal](#scratch-category-and-stale-index) had separate approval, now spent. Keep the corpus, both controls and receipts in place. **Do not run `cargo clean` on their containing directory** while Soundpad references the media.
 
@@ -649,6 +649,61 @@ The prepared Windows x64 input over 77323ea was tree `14bc0366240fce5ac4d9482214
 Independent review of the private helpers required clear evidence of pending edits, full ordered fingerprints, script and executable pins, bounded successful predecessors and post-checks. Further review covered the separator correction, Load-only comparator, ordinal XML checks, mixed-signal controls, coverage counts, actual versus authorized Loads and the distinguishing I-44 history control. With those corrections, tree `c26d98ef2e85d471211a923a061e0e1b211f6069` also passed the final XML comparison of the saved scratch file against the pre-edit copy. No production SDK, dependencies or workflow changed.
 
 On the corrected input, repeated `cargo "+$rust" check --locked --offline --all-targets --all-features`, `cargo "+$rust" test --locked --offline --all-targets --all-features`, pinned fmt and Clippy, both Apple target checks and pinned Apple Clippy. Both pins again passed 269 library and 16 integration tests. `pwsh -NoProfile -File scripts/m7-history.ps1 -Toolchain $rust` passed 100 L48 runs, 20 lifecycle suites and ten isolated t17 repetitions on each compiler. Only this external evidence section followed. Keep all previous unexplained Windows failures open.
+
+### Hosted Save checkpoint
+
+[CI attempt 1](https://github.com/beaterlabs/soundpad-sdk/actions/runs/49177496008) at `ec1da12733e89f1ce66b000dae5f4b25787639c1` verified merge `67887fcc72fb5097f199ac18a902df92b631d0ab`, tree `61ac901d1c493ea09a1688e4b86dded97b52d56f`. All 67 paths, blobs and line counts matched accepted main plus the reviewed changes. Policy passed. Each pin passed 269 library and 55 lifecycle checks on Windows, 205 and 40 on both Ubuntu and native Apple Silicon, and 16 integration and three doc tests per platform.
+
+### Passive follow-up after Load
+
+Windows 11 x64, 2026-12-13 UTC, Steam paid 4.0.35. No new Soundpad command, dialog, Load or restart. One bounded, process-only observation used the same process as [Load verification](#load-verification). The [sampler](../scripts/m8-handle-window.ps1) and [endpoint tool](../scripts/m8-endpoints.cpp) were reviewed local additions over ec1da12. The hashes below identify their actual input bytes.
+
+| Observation | Soundpad handles | What the comparison establishes |
+| --- | --- | --- |
+| Earlier [manual Save As](#p08-resource-attribution), different session | 697 → 700 at the prior inventory, then 1,016 after the stop, later 975 → 970 | The high count persisted after the manual action. The measurement gap includes other work. |
+| [SDK Save](#saved-list-trial), later session | 684 before the window, 693 at the clean title, 691 → 694 in the separate marked comparison | The marker persisted on disk. No comparable increase was observed in these samples. Replacement of the file still stopped that run. |
+| Operator Load of the unmarked copy | 983 at 23:09:49, 943 at 23:22:50 | The failed post-Load guard made no SDK connection. Neither number is a reading at the guard itself. |
+| 23:27:52.907–23:28:23.096, seven samples five seconds apart | 939 every time, 94 above the ceiling | Each sample also reported 347 GDI objects, 254 USER objects, six threads and 75,722,752 private bytes. No trend within this window. |
+
+The two manual file operations were followed by elevated **Soundpad process** counts. A lower plateau is compatible with some resources being released. The results cannot distinguish dialog or shell work, caching, other application activity or a leak. There is no before/after GUI-object series around the actions. USER and GDI counts are separate measures. Do not sum or subtract them to infer kernel handle types. The SDK child returned to its own baseline in the [isolated control](#p08-resource-attribution). Neither that finite result nor these observations establish a new SDK defect. No production lifetime change is justified.
+
+The one-shot private wrapper reserved an exclusive marker and checked the sampler SHA-256 before execution. It used PowerShell 7 with `-NoProfile`, `& ./scripts/m8-handle-window.ps1 -StartTicks $ticks -ImageHash $id[0] -PathHash $id[1] | Export-Csv -NoTypeInformation -NoClobber -LiteralPath "$prefix.csv"`. The start time, path and binary digests were independently pinned. The observer required one matching instance, stable PID and positive counters. It checked 40 seconds internally with a 50-second outer timeout on its own child. It classified the breach without permitting a live operation. Process enumeration, handle lookup and the separate counter calls are not atomic. A changed identity, incomplete window or zero sample invalidates the comparison. The original 845 limit and both stops stand.
+
+**Deferred diagnostic.** Do not retry the prior procedure. Only with a fresh grant, reviewed identity checks and a healthy baseline, preassign an idle observation and a separate operator file-dialog open/cancel control with no Save or Load. Bracket each event with the same monotonic clock and fixed sample cadence. Record the exact failing predicate and count before any connection and stop on the first breach. Compare resource classes using a privacy-reviewed type-only observer if needed. Require an informative control and a separate decision before any file operation. Preserve spent receipts, both files, the original backup and the incomplete reopen. A later low count cannot release a stop.
+
+### Windows audio readiness
+
+On the same PC at 23:29:50 UTC, the [metadata-only inventory](TESTING.md#windows-lab-controls) ran once with a ten-second child deadline. MSVC 19.52.37032 x64 and Windows SDK 10.0.26100.0 built the helper with warnings denied. The offline controls passed before enumeration. Two matching Core Audio passes reported two active render and two active capture endpoints. All four candidate endpoint labels had zero exact matches. The helper reports 0/3 for each default comparison when the matching endpoint is missing. This does not identify the actual defaults. Exit **2**, blocked. A separate present-device inventory (`Get-PnpDevice -Class AudioEndpoint -PresentOnly`) was consistent with no active A+B pair. No device activation, monitoring, playback, recording, settings or driver changes. These checks cannot establish driver absence, inactive endpoint inventory or future compatibility.
+
+| Local evidence over ec1da12 | SHA-256 |
+| --- | --- |
+| Passive sampler source | `d4806c94587fb51f28d84db30543e37d7ad697449a478688e51835d542c1c76b` |
+| Passive CSV | `4aad9cf4d50ac875070713806ea2aba53f22688ecbadad4cabe9c3da3789fdb1` |
+| Endpoint source | `eba18f22ae6c2782246232026f6e32ca7d06de5235f3e38881d99b8ccd5dac55` |
+| Endpoint executable | `fd7c4760109f1ff8488472715b350dd2e8c1f2cd2baca2552f85c2756814beaa` |
+| Aggregate inventory output | `86f4be6e8a5233665a396e3bd31cd1b211e3087cbeec54fe2353f53f6e1433d7` |
+
+Follow the [PC setup sequence](M8_WINDOWS_AUDIO.md) only after approval. All 20 audio forms remain unattempted. No new endpoint or document can authorize a command.
+
+### Windows preparation gates
+
+Windows 11 x64, PowerShell 7.7.1, Python 3.14.11. Tree `9d7857b34c5dc56ff33b4595587d477737bd78d0` over ec1da12 contained the reviewed executable inputs and initial documentation. Use `RUSTFLAGS` and `RUSTDOCFLAGS` set to `-D warnings`. Run the following Cargo commands for each of Rust 1.100.1 and 1.88.0 with separate `CARGO_TARGET_DIR=target/m7-verified-$rust`. Every command passed. Preserve the historical [Windows failures](#windows-first-failures-at-5e16d73) and [filter failure](#windows-filter-failure-and-capture-correction).
+
+| Command with each pin | Result per compiler |
+| --- | --- |
+| `cargo "+$rust" metadata --locked --no-deps --format-version 1`, `cargo "+$rust" check --locked --offline --all-targets --all-features`, `cargo "+$rust" doc --locked --offline --no-deps --all-features` | Passed |
+| `cargo "+$rust" test --locked --offline --all-targets --all-features --no-run` then the same command without `--no-run` | 269 library, 17 integration passed. 18 library and three live integration programs ignored. Includes isolated SDK resource ownership and all 20 audio approvals. |
+| `cargo "+$rust" test --locked --offline --doc --all-features` | Three passed |
+| `pwsh -NoProfile -File scripts/m8-windows-filters.ps1 -Toolchain $rust` | All 16 filters including 55 lifecycle and 24 M8 tests |
+| `pwsh -NoProfile -File scripts/m7-history.ps1 -Toolchain $rust` | 100 L48, 20 lifecycle suites and ten isolated t17 runs |
+
+Stable-only `cargo +1.100.1 fmt --all -- --check`, `cargo +1.100.1 clippy --locked --offline --all-targets --all-features -- -D warnings`, `cargo +1.100.1 deny --locked check` and `actionlint .github/workflows/ci.yml` passed. Both compilers repeated check and doc with `--target aarch64-apple-darwin` in separate `target/m8-apple-$rust` directories using the dedicated cross toolchains. Stable Clippy passed for that target. Native hosted CI is still required.
+
+`cargo +1.100.1 package --locked --list --allow-dirty` and `cargo +1.100.1 package --locked --allow-dirty --offline` passed. Checked archive membership against tracked Rust sources plus seven package files and verified all 80 source hashes. The integration exclusion warning was expected. `cargo +1.100.1 metadata --offline --locked --no-deps --format-version 1 --manifest-path target/m7-verified-1.100.1/package/soundpad-sdk-0.1.0/Cargo.toml` reported library and benchmark only.
+
+The [Windows lab controls](TESTING.md#windows-lab-controls) passed, including the observer for both pinned corpora. `python -I scripts/m8-fixtures.py --verify-controls m8-clips-gwh2_2ve` also passed. `pwsh -NoProfile -File scripts/$name.ps1 -SelfTest` passed for m8-baseline, m8-saved-list, m8-windows-filters and m8-handle-window. The separate metadata mismatch remains a live prerequisite failure.
+
+Independent review covered both native boundaries before the observations, then all 13 changed paths. Review added stereo alternate, unsupported-rate and symmetric mixture controls. The documentation follow-up distinguishes missing labels from default-role evidence, preserves all three roles, guards against automatic relaunch, restores in-app preferences before exit and halts on failed helper commands. No production SDK, dependencies, lockfile or workflow changes in this follow-up.
 
 ## Remaining work
 

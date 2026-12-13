@@ -28,6 +28,37 @@ Measure retained buffers under more simultaneous callers than there are permits.
 
 ## Real Soundpad qualification
 
+### Windows lab controls
+
+From the checkout in an x64 MSVC Developer PowerShell with an existing private `target` directory, the following commands exercise synthetic input only. Use PowerShell 7.4+ and Python 3.10+ for the observer. Supply the verified generated directory basename.
+
+```powershell
+$ErrorActionPreference = 'Stop'
+pwsh -NoProfile -File scripts/m8-handle-window.ps1 -SelfTest
+if ($LASTEXITCODE) { throw 'Sampler controls failed' }
+cl.exe /nologo /std:c++20 /EHsc /W4 /WX /permissive- /O2 /Fo:target\m8-endpoints.obj /Fe:target\m8-endpoints.exe scripts\m8-endpoints.cpp ole32.lib
+if ($LASTEXITCODE) { throw 'Endpoint build failed' }
+& ./target/m8-endpoints.exe --self-test
+if ($LASTEXITCODE) { throw 'Endpoint controls failed' }
+python -I scripts/m8-fixtures.py --verify-observer $basename
+if ($LASTEXITCODE) { throw 'Fixture controls failed' }
+```
+
+After separate permission for a metadata check, invoke the reviewed executable once under a deadline. It enumerates only active endpoints twice, with a 64-device cap per direction, and reads each default role. A change between passes, unexpected label, nonunique ID, missing default, additional endpoint or query error blocks the preflight. Exit 1 indicates invalid or unavailable evidence. Exit 2 means a measured mismatch. Zero only permits review of the candidate [audio setup](M8_WINDOWS_AUDIO.md). Friendly names can be forged. No streams are opened. Keep results private.
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$freshLog = Join-Path (Resolve-Path -LiteralPath target).Path ("m8-endpoints-" + [guid]::NewGuid().ToString('N') + ".log")
+if (Test-Path -LiteralPath $freshLog) { throw 'Refusing to overwrite' }
+$probe = Start-Process -FilePath (Resolve-Path target/m8-endpoints.exe).Path -ArgumentList '--inventory' -WindowStyle Hidden -RedirectStandardOutput $freshLog -PassThru
+if (!$probe.WaitForExit(10000)) { $probe.Kill(); throw 'Inventory timed out' }
+if ($probe.ExitCode -ne 0) { throw 'Audio topology blocked' }
+```
+
+Use a new private log path under a quiescent, unlinked directory. The timeout targets only the observer. Never run either diagnostic in a retry loop. The [passive sampling contract and spent window](M8_LIVE.md#passive-follow-up-after-load) are separate. Neither helper clears a resource stop.
+
+On both Rust pins run `cargo "+$rust" test --locked --offline --test soundpad_live`. The offline guard cross-checks the 20 grouped IDs against the register, including route order, absent or duplicate IDs, changed topology, calibration drift and failure on re-entry. These synthetic digests do not authenticate a device.
+
 ### I-36 read-only comparisons
 
 Run `pwsh -NoProfile -File scripts/m8-saved-list.ps1 -SelfTest` on synthetic data. The [comparator](../scripts/m8-saved-list.ps1) accepts only the observed XML shape for this fixture. It bounds local input, rejects DTDs, forbids external resolution and compares XML children ordinally. It does not establish file ownership, the active application, save authority or disk durability.
@@ -45,7 +76,7 @@ Run opt-in suites on Windows 11 x64 for current Steam paid, standalone paid, and
 3. Exercise Soundpad restart, a busy endpoint where available, lost replies, and recovery. Verify selected/output sound, timing, and capture with observable fixture behavior and test-run evidence. A command returning an acknowledgement alone is insufficient to assert its application side effect.
 4. Restore any separately authorized settings and follow the [profile cleanup plan](M8_LAB.md#independent-baseline-and-restoration). Retain the dedicated Steam corpus while referenced. Physical deletion requires separate approval. Retain versions, results by case, duration, evidence type and limitations in the qualification report. Mark any unavailable edition or audio route blocked with the missing prerequisite.
 
-The [integration target](../tests/soundpad_live.rs) has sixteen ordinary checks and three ignored programs. The general read-only program uses the settings below. The [Steam controls](M8_LIVE.md#commands-and-source-identity) have distinct settings for a read-only inventory and an explicitly authorized edit. Never select the whole ignored suite. The [current Steam stop](M8_LAB.md#current-authorization) takes precedence over these instructions. Check the [per-case register](M8_MUTATIONS.md) for the offline guard tests. Run `cargo test --locked --test soundpad_live` and `cargo test --locked --lib m8` first. Follow the [protocol probe register](PROTOCOL.md#open-questions-and-probes). Select one independently identified running profile. A false trial flag cannot distinguish Steam from standalone paid. Set these process-local variables in a dedicated shell and close it after the run.
+The [integration target](../tests/soundpad_live.rs) has seventeen ordinary checks and three ignored programs. The general read-only program uses the settings below. The [Steam controls](M8_LIVE.md#commands-and-source-identity) have distinct settings for a read-only inventory and an explicitly authorized edit. Never select the whole ignored suite. The [current Steam stop](M8_LAB.md#current-authorization) takes precedence over these instructions. Check the [per-case register](M8_MUTATIONS.md) for the offline guard tests. Run `cargo test --locked --test soundpad_live` and `cargo test --locked --lib m8` first. Follow the [protocol probe register](PROTOCOL.md#open-questions-and-probes). Select one independently identified running profile. A false trial flag cannot distinguish Steam from standalone paid. Set these process-local variables in a dedicated shell and close it after the run.
 
 | Variable | Required value |
 | --- | --- |

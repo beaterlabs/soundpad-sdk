@@ -97,9 +97,9 @@ def verify(root):
     return lines
 
 
-def identify_window(samples):
+def identify_window(samples, rate=RATE):
     """Classify a 100 ms mono fixture window without any playback or capture."""
-    if len(samples) != 1600:
+    if rate not in (RATE, 48_000) or len(samples) != rate // 10:
         raise ValueError("invalid window")
     energy = sum(x * x for x in samples)
     if energy == 0:
@@ -113,7 +113,7 @@ def identify_window(samples):
         sine = sum(x * math.sin(step * i) for i, x in enumerate(samples))
         cosine = sum(x * math.cos(step * i) for i, x in enumerate(samples))
         fraction = 2 * (sine * sine + cosine * cosine) / (len(samples) * energy)
-        # The three fundamental frequency bins are orthogonal over 1,600 samples.
+        # The three fundamental frequency bins are orthogonal over 100 ms.
         # A dominant tone can mask a second, quieter reference. Reject a
         # second fundamental at or above 0.1% of total window energy.
         if fraction >= 0.001:
@@ -121,6 +121,59 @@ def identify_window(samples):
         if fraction >= 0.95:
             candidate = name
     return candidate if detected == 1 else "unknown"
+
+
+def identify_stereo(pcm):
+    """Check one interleaved 48 kHz PCM16 stereo control, never a device or file."""
+    if len(pcm) != 4800 * 4:
+        raise ValueError("invalid stereo window")
+    samples = struct.unpack("<9600h", pcm)
+    if any(x in (-32768, 32767) for x in samples):
+        return "unknown"
+    # Never downmix. A one-sided contaminant or inverted pair could disappear.
+    left, right = samples[::2], samples[1::2]
+    name = identify_window(left, 48_000)
+    if name != identify_window(right, 48_000):
+        return "unknown"
+    if name != "silent" and sum(x * y for x, y in zip(left, right)) <= 0:
+        return "unknown"
+    return name
+
+
+def verify_stereo(a, b, c, alternate):
+    def pair(left, right):
+        return b"".join(struct.pack("<hh", x, y) for x, y in zip(left, right, strict=True))
+
+    # Repeat each known sample three times. This is an exact duration control,
+    # not a model of the Windows mixer or Soundpad's resampling filter.
+    signals = [tuple(x for x in mono for _ in range(3)) for mono in (a, b, c)]
+    other_tone = tuple(x for x in alternate for _ in range(3))
+    if identify_stereo(pair(other_tone, other_tone)) != "unknown":
+        raise ValueError("stereo alternate accepted")
+    quiet = (0,) * 4800
+    silence = pair(quiet, quiet)
+    if identify_stereo(silence) != "silent":
+        raise ValueError("stereo silence")
+    for label, source in zip("ABC", signals, strict=True):
+        if identify_stereo(pair(source, source)) != label:
+            raise ValueError("stereo fixture")
+        for wrong in (quiet, [-x for x in source], (32767,) + source[1:], (-32768,) + source[1:]):
+            for left, right in ((source, wrong), (wrong, source)):
+                if identify_stereo(pair(left, right)) != "unknown":
+                    raise ValueError("invalid stereo pair accepted")
+        for other in signals:
+            if source is other:
+                continue
+            mixed = [x + y // 25 for x, y in zip(source, other)]
+            for left, right in ((source, other), (source, mixed), (mixed, source), (mixed, mixed)):
+                if identify_stereo(pair(left, right)) != "unknown":
+                    raise ValueError("asymmetric contamination missed")
+    for invalid in (silence[:-1], silence + b"\0", silence * 2):
+        try:
+            identify_stereo(invalid)
+        except ValueError:
+            continue
+        raise ValueError("invalid stereo length accepted")
 
 
 def verify_observer(root):
@@ -158,12 +211,12 @@ def verify_observer(root):
     if any(identify_window(signal) != "unknown"
            for signal in (mixed, (1,) + quiet[1:], (100,) * 1600)):
         raise ValueError("ambiguous signal accepted")
-    try:
-        identify_window(a[:-1])
-    except ValueError:
-        pass
-    else:
-        raise ValueError("short window accepted")
+    for signal, rate in ((a[:-1], RATE), ((0,) * 4410, 44_100), (a, 48_000)):
+        try:
+            identify_window(signal, rate)
+        except ValueError:
+            continue
+        raise ValueError("invalid rate or length accepted")
 
     # Independent speaker and virtual microphone observations are required.
     for speakers, mic, expected in (
@@ -174,7 +227,8 @@ def verify_observer(root):
     ):
         if (identify_window(speakers), identify_window(mic)) != expected:
             raise ValueError("unexpected synthetic route")
-    print("Offline observer verified A/B/C, alternate, gain, phase, mixed levels and routes")
+    verify_stereo(*windows)
+    print("Offline observer verified A/B/C, alternate, gain, phase, mixed levels, routes and stereo")
 
 
 def controls(root, create):

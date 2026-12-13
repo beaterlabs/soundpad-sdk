@@ -89,7 +89,7 @@ Keep fuzzing, external profiling and per-class resource evidence open. Live work
 
 ## M7 follow-up accepted and M8 in progress
 
-See the [M8 checklist](M8_COMPATIBILITY.md#completion-checklist). The [saved-list trial](M8_LIVE.md#saved-list-trial) added one Steam attempt. Keep the [handle stop](M8_LIVE.md#scratch-copy-and-handle-stop), file replacement, [MSRV filter exit](M8_LIVE.md#windows-filter-failure-and-capture-correction) and [20 outstanding forms](M8_MUTATIONS.md#isolated-audio-qualification) open. Native macOS passed at 77323ea. Every later candidate still requires all hosted jobs.
+See the [M8 checklist](M8_COMPATIBILITY.md#completion-checklist). The [saved-list trial](M8_LIVE.md#saved-list-trial) added one Steam attempt. Keep the [handle stop](M8_LIVE.md#scratch-copy-and-handle-stop), file replacement, [MSRV filter exit](M8_LIVE.md#windows-filter-failure-and-capture-correction) and [20 outstanding forms](M8_MUTATIONS.md#isolated-audio-qualification) open. The [passive follow-up](M8_LIVE.md#passive-follow-up-after-load) remained above 845. The [Windows setup](M8_WINDOWS_AUDIO.md) requires two isolated routes and separate approval. Native macOS passed at ec1da12. Every later candidate still requires all hosted jobs.
 
 During a [verified closed interval](M8_LIVE.md#closed-endpoint-and-restart), both toolchains reported P02 connect failure with `Absent`, Win32 2 and `NotSent`. Fresh clients verified persistence of all 1,202 entries after the operator restart. Busy, denied, startup and shutdown observations and interruption during a reply remain open. The separate [volume comparison](M8_LIVE.md#displayed-volume) covers a getter only.
 

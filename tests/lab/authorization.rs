@@ -45,6 +45,26 @@ fn valid_start(id: u8, state: Activity) -> bool {
 }
 
 // Digests of independently supplied, canonical records. Never print the records.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct AudioSetup {
+    // IDs in route order: S render, S capture, M render, M capture.
+    endpoints: [[u8; 32]; 4],
+    topology: [u8; 32],
+    calibration: [u8; 32],
+}
+
+impl AudioSetup {
+    fn complete(self) -> bool {
+        self.topology != [0; 32]
+            && self.calibration != [0; 32]
+            && self
+                .endpoints
+                .iter()
+                .enumerate()
+                .all(|(i, id)| *id != [0; 32] && !self.endpoints[..i].contains(id))
+    }
+}
+
 #[derive(Clone, PartialEq, Eq)]
 struct Case {
     id: u8,
@@ -60,6 +80,7 @@ struct Case {
     arguments: [u8; 32],
     start: Activity,
     save_destination: Option<[u8; 32]>,
+    audio: Option<AudioSetup>,
 }
 
 const MANIFEST: [u8; 32] = [
@@ -159,6 +180,12 @@ fn attempt(
             || (observed.profile == "steam-paid" && !matches!(lab.soundpad_handles, Some(1..=845)))
             || !valid_start(observed.id, observed.start)
             || (observed.id != 36 && observed.save_destination.is_some())
+            || match grant.group {
+                Group::Level | Group::Play | Group::Capture => {
+                    !observed.audio.is_some_and(AudioSetup::complete)
+                }
+                _ => observed.audio.is_some(),
+            }
         {
             return Err(Stop::Prerequisite);
         }
@@ -219,6 +246,14 @@ fn rehearsal(id: u8) -> (Terms, Conditions) {
             _ => Activity::Stopped,
         },
         save_destination: (id == 36).then_some([5; 32]),
+        audio: match group(id).unwrap() {
+            Group::Level | Group::Play | Group::Capture => Some(AudioSetup {
+                endpoints: [[6; 32], [7; 32], [8; 32], [9; 32]],
+                topology: [10; 32],
+                calibration: [11; 32],
+            }),
+            _ => None,
+        },
     };
     (
         Terms {
@@ -634,6 +669,87 @@ fn remaining_steam_cases_stop_on_resource_or_activity_drift() {
             }
         }
     }
+}
+
+#[test]
+fn every_audio_approval_requires_the_same_complete_isolation_evidence() {
+    let mut seen = std::collections::BTreeSet::new();
+    for row in include_str!("../../docs/M8_MUTATIONS.md")
+        .split_once("## Isolated audio qualification")
+        .unwrap()
+        .1
+        .lines()
+        .filter(|row| row.starts_with("| ") && row.contains("I-"))
+    {
+        let mut fields = row.split('|').skip(1).map(str::trim);
+        let expected = match fields.next().unwrap() {
+            "Levels" => Group::Level,
+            "Playback selectors" | "Playback state and history" => Group::Play,
+            "Capture" => Group::Capture,
+            _ => panic!("unexpected approval group"),
+        };
+        for label in fields.next().unwrap().split(", ") {
+            let id = label.strip_prefix("I-").unwrap().parse::<u8>().unwrap();
+            assert!(seen.insert(id));
+            let (terms, lab) = rehearsal(id);
+            assert_eq!(terms.group, expected);
+            let check = |audio, matching| {
+                let mut observed = terms.case.clone();
+                observed.audio = audio;
+                let mut approved = terms.case.clone();
+                let reason = if matching {
+                    approved.audio = audio;
+                    Stop::Prerequisite
+                } else {
+                    Stop::Unauthorized
+                };
+                let approval = Terms {
+                    case: approved,
+                    ..terms
+                };
+                with_journal(|dir| {
+                    let grant = Grant {
+                        directory: dir,
+                        terms: &approval,
+                    };
+                    let run = || attempt(dir, Some(&grant), &observed, 10, lab, || unreachable!());
+                    assert_eq!(run(), Err(reason));
+                    assert_eq!(run(), Err(Stop::Journal));
+                });
+            };
+            let setup = terms.case.audio.unwrap();
+            check(None, true);
+            for i in 0..4 {
+                let mut changed = setup;
+                changed.endpoints[i] = [0; 32];
+                check(Some(changed), true);
+                changed.endpoints[i] = setup.endpoints[(i + 1) % 4];
+                check(Some(changed), true);
+                changed.endpoints[i] = [12; 32];
+                check(Some(changed), false);
+            }
+            let mut swapped = setup;
+            swapped.endpoints.swap(1, 3);
+            check(Some(swapped), false);
+            for value in [[0; 32], [12; 32]] {
+                check(
+                    Some(AudioSetup {
+                        topology: value,
+                        ..setup
+                    }),
+                    value == [0; 32],
+                );
+                check(
+                    Some(AudioSetup {
+                        calibration: value,
+                        ..setup
+                    }),
+                    value == [0; 32],
+                );
+            }
+        }
+    }
+    assert_eq!(seen.len(), 20);
 }
 
 #[test]
