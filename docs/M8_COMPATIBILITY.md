@@ -6,6 +6,15 @@
 
 The operator identified Steam paid and authorized read-only library and UI queries on a disposable list. One running instance had file and product version 4.0.35. The client reported product 4.0.35, RC 1.1.2 and non-trial on Windows 11 Pro 10.0.26300 x64, ordinary user context. The endpoint and trial flag cannot authenticate the peer or establish distribution. An initial count query supplied the zero-count expectation, so those first checks establish consistency only. The [later session](#independent-count-and-read-only-observations) had an operator-confirmed visible count before RC inspection. No private text, paths, icon data or raw frames are retained here.
 
+## Completion checklist
+
+| Status | Evidence and outstanding work |
+| --- | --- |
+| Passed for the tested cases | [Steam paid 4.0.35, RC 1.1.2](M8_LIVE.md) including the 1,200-entry control, split UTF-8 response, nested projections, P02 absence and persistence of 1,202 entries after restart. The SDK child [returned to baseline](M8_LIVE.md#p08-resource-attribution) in ten synthetic sessions per pin. |
+| Failed or stopped | [Wrong file after acknowledgement](M8_LIVE.md#wrong-file-insertion), Unicode path rejections, category corruption and truncation, initial order and timing assumptions, unverified search effect, live interruption attempts, [handle cutoff](M8_LIVE.md#scratch-copy-and-handle-stop) and [Windows filter failure](M8_LIVE.md#windows-filter-failure-and-capture-correction). Preserve the earlier [hosted failures](M8_LIVE.md#windows-first-failures-at-5e16d73). |
+| Pending | Steam attempted 19/19 queries and 18/39 mutations. [21 forms](M8_MUTATIONS.md#remaining-steam-qualification) await live qualification. Reconcile failed variants, finish P02–P14 and final-revision checks, resolve resource and p95 findings, qualify builds and close ADR 0002. |
+| Externally blocked | Standalone paid and trial each 0/58. Need independently provisioned sessions, safe isolated audio routes, explicit permissions for the remaining actions, a Unix nightly fuzz runner and native macOS ARM64 CI. Registry sources remain disabled. |
+
 ## Live form coverage
 
 This table records the **empty, read-only checkpoint**. Each range is inclusive. A result applies only to the stated condition. The [API matrix](API_COVERAGE.md) defines the additional scenarios for each row. Both standalone builds require separately identified, pre-provisioned environments.

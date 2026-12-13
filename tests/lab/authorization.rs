@@ -25,6 +25,25 @@ fn group(id: u8) -> Option<Group> {
     })
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Activity {
+    Stopped,
+    Playing,
+    Paused,
+    Recording,
+}
+
+fn valid_start(id: u8, state: Activity) -> bool {
+    use Activity::*;
+    match id {
+        3..=5 => state == Playing,
+        6 => matches!(state, Playing | Paused),
+        7 | 8 => state == Paused,
+        10 => state == Recording,
+        _ => state == Stopped,
+    }
+}
+
 // Digests of independently supplied, canonical records. Never print the records.
 #[derive(Clone, PartialEq, Eq)]
 struct Case {
@@ -39,6 +58,8 @@ struct Case {
     baseline: [u8; 32],
     restore: [u8; 32],
     arguments: [u8; 32],
+    start: Activity,
+    save_destination: Option<[u8; 32]>,
 }
 
 const MANIFEST: [u8; 32] = [
@@ -69,6 +90,11 @@ struct Conditions {
     sync_off: bool,
     save_target_verified: bool,
     hard_capture_limit: bool,
+    // A later low count alone cannot clear an unresolved stop.
+    soundpad_handles: Option<u32>,
+    prior_stop: bool,
+    level_and_mute_observed: bool,
+    play_history_verified: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -129,17 +155,35 @@ fn attempt(
             || !lab.restored_in_rehearsal
             || !lab.observed
             || !lab.sync_off
+            || lab.prior_stop
+            || (observed.profile == "steam-paid" && !matches!(lab.soundpad_handles, Some(1..=845)))
+            || !valid_start(observed.id, observed.start)
+            || (observed.id != 36 && observed.save_destination.is_some())
         {
             return Err(Stop::Prerequisite);
         }
         let ready = match grant.group {
             Group::Ui => true,
             Group::Edit => lab.scratch,
-            Group::Save => lab.scratch && lab.save_target_verified && lab.safe_stop,
-            Group::Level | Group::Play => lab.isolated && lab.safe_stop,
+            Group::Save => {
+                lab.scratch
+                    && lab.save_target_verified
+                    && lab.safe_stop
+                    && observed
+                        .save_destination
+                        .is_some_and(|digest| digest != [0; 32])
+            }
+            Group::Level => lab.isolated && lab.safe_stop && lab.level_and_mute_observed,
+            Group::Play => {
+                lab.isolated
+                    && lab.safe_stop
+                    && lab.level_and_mute_observed
+                    && (!matches!(observed.id, 43 | 44) || lab.play_history_verified)
+            }
             Group::Capture => {
                 lab.isolated
                     && lab.safe_stop
+                    && lab.level_and_mute_observed
                     && lab.synthetic_input
                     && lab.scratch
                     && lab.hard_capture_limit
@@ -168,6 +212,13 @@ fn rehearsal(id: u8) -> (Terms, Conditions) {
         baseline: [2; 32],
         restore: [3; 32],
         arguments: [4; 32],
+        start: match id {
+            3..=6 => Activity::Playing,
+            7 | 8 => Activity::Paused,
+            10 => Activity::Recording,
+            _ => Activity::Stopped,
+        },
+        save_destination: (id == 36).then_some([5; 32]),
     };
     (
         Terms {
@@ -186,6 +237,10 @@ fn rehearsal(id: u8) -> (Terms, Conditions) {
             sync_off: true,
             save_target_verified: true,
             hard_capture_limit: true,
+            soundpad_handles: Some(845),
+            prior_stop: false,
+            level_and_mute_observed: true,
+            play_history_verified: true,
         },
     )
 }
@@ -457,6 +512,146 @@ fn all_profiles_enforce_trial_and_isolation_before_one_synthetic_effect() {
         }
     }
     assert_eq!(results, [39, 39, 35]);
+}
+
+#[test]
+fn remaining_steam_cases_stop_on_resource_or_activity_drift() {
+    use Activity::*;
+    // Independent schedule for the 21 unattempted forms. I-06 has two starts.
+    let groups: &[(Activity, &[u8])] = &[
+        (
+            Stopped,
+            &[1, 2, 9, 36, 39, 40, 42, 43, 44, 47, 48, 55, 56, 57],
+        ),
+        (Playing, &[3, 4, 5, 6]),
+        (Paused, &[6, 7, 8]),
+        (Recording, &[10]),
+    ];
+    for &(start, ids) in groups {
+        for &id in ids {
+            let (mut terms, lab) = rehearsal(id);
+            terms.case.start = start;
+            let check = |observed: &Case, conditions, expected| {
+                with_journal(|dir| {
+                    let permit = Grant {
+                        directory: dir,
+                        terms: &terms,
+                    };
+                    let mut calls = 0;
+                    let result = attempt(dir, Some(&permit), observed, 10, conditions, || {
+                        calls += 1;
+                        Ok(())
+                    });
+                    assert_eq!(result, expected);
+                    assert_eq!(calls, usize::from(expected.is_ok()));
+                    // Even a fresh, otherwise eligible observation must not reuse the case.
+                    assert_eq!(
+                        attempt(dir, Some(&permit), &terms.case, 10, lab, || unreachable!()),
+                        Err(Stop::Journal)
+                    );
+                });
+            };
+            let case = &terms.case;
+            check(case, lab, Ok(()));
+            for handles in [None, Some(0), Some(846), Some(1016)] {
+                check(
+                    case,
+                    Conditions {
+                        soundpad_handles: handles,
+                        ..lab
+                    },
+                    Err(Stop::Prerequisite),
+                );
+            }
+            check(
+                case,
+                Conditions {
+                    soundpad_handles: Some(700),
+                    prior_stop: true,
+                    ..lab
+                },
+                Err(Stop::Prerequisite),
+            );
+            let mut changed = case.clone();
+            changed.start = if start == Stopped { Playing } else { Stopped };
+            check(&changed, lab, Err(Stop::Unauthorized));
+            if id == 6 {
+                // Both directions are valid, but they require different approvals.
+                changed.start = if start == Playing { Paused } else { Playing };
+                check(&changed, lab, Err(Stop::Unauthorized));
+            }
+            if id == 36 {
+                let mut other = case.clone();
+                other.save_destination = Some([6; 32]);
+                check(&other, lab, Err(Stop::Unauthorized));
+            } else {
+                check(
+                    case,
+                    Conditions {
+                        level_and_mute_observed: false,
+                        ..lab
+                    },
+                    Err(Stop::Prerequisite),
+                );
+                check(
+                    case,
+                    Conditions {
+                        isolated: false,
+                        ..lab
+                    },
+                    Err(Stop::Prerequisite),
+                );
+            }
+            if matches!(id, 43 | 44) {
+                check(
+                    case,
+                    Conditions {
+                        play_history_verified: false,
+                        ..lab
+                    },
+                    Err(Stop::Prerequisite),
+                );
+            }
+            // Even matching terms cannot authorize the wrong start state.
+            for state in [Stopped, Playing, Paused, Recording] {
+                if groups
+                    .iter()
+                    .any(|(s, cases)| *s == state && cases.contains(&id))
+                {
+                    continue;
+                }
+                terms.case.start = state;
+                with_journal(|dir| {
+                    let grant = Grant {
+                        directory: dir,
+                        terms: &terms,
+                    };
+                    assert_eq!(
+                        attempt(dir, Some(&grant), &terms.case, 10, lab, || unreachable!()),
+                        Err(Stop::Prerequisite)
+                    );
+                });
+            }
+        }
+    }
+}
+
+#[test]
+fn save_as_evidence_alone_cannot_authorize_sdk_save() {
+    for (id, destination) in [(36, None), (36, Some([0; 32])), (39, Some([5; 32]))] {
+        let (mut terms, lab) = rehearsal(id);
+        terms.case.save_destination = destination;
+        with_journal(|dir| {
+            let grant = Grant {
+                directory: dir,
+                terms: &terms,
+            };
+            assert_eq!(
+                attempt(dir, Some(&grant), &terms.case, 10, lab, || unreachable!()),
+                Err(Stop::Prerequisite)
+            );
+        });
+    }
 }
 
 #[test]

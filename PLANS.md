@@ -462,6 +462,8 @@ The regular merge `096dbd7ca2ec3b923a5cff7090f7718f52e325a7` retained the accept
 
 ## M8 compatibility work in progress
 
+The [resource investigation](docs/M8_LIVE.md#p08-resource-attribution) ended after seven passive observations above the 845-handle cutoff. The isolated SDK child returned to baseline on both compilers. Preserve the spent operator Save As, unverified post-save application state and [MSRV recovery filter failure](docs/M8_LIVE.md#windows-filter-failure-and-capture-correction). Follow the [completion checklist](docs/M8_COMPATIBILITY.md#completion-checklist) and [remaining Steam procedures](docs/M8_MUTATIONS.md#remaining-steam-qualification). No new live window is authorized by these checks.
+
 The [P02 closed-endpoint check](docs/M8_LIVE.md#closed-endpoint-and-restart) passed on both compilers at `960674252f200e882ff289a80171f65d34206c0d`. The operator exited and restarted the dedicated Steam installation once. Fresh readers confirmed the retained 1,202 entries including the P03 failure. That grant is spent. Preserve P09 interruption, P02 transition, busy and denied gaps, the separate [read-only volume observation](docs/M8_LIVE.md#displayed-volume) and the audio restrictions. Only Steam paid is available in this lab.
 
 The [read-only P04/P10 extension](docs/M8_LIVE.md#retained-range-and-subtree-checks) verified range boundaries and a wrapped nested parent on the retained 1,202-entry Steam library. Preserve the first observer's failed bare-root comparison, the prior wrong-file insertion and every spent receipt. No new mutation form was attempted. Native macOS remains mandatory.

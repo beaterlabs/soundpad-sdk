@@ -275,29 +275,38 @@ async fn sustained(client: &Client, plan: &Plan, rc: RemoteControlVersion) -> Re
         if batch != 0 {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
-        // Four distinct reply shapes. All callers share one serialized worker.
-        let mut tasks = tokio::task::JoinSet::new();
-        let caller = client.clone();
-        tasks.spawn(async move { caller.ping().await.map(|_| true) });
-        let caller = client.clone();
-        let build = plan.build.clone();
-        tasks.spawn(async move { caller.product_version().await.map(|v| v.as_str() == build) });
-        let caller = client.clone();
-        tasks.spawn(async move { caller.remote_control_version().await.map(|v| v == rc) });
-        let caller = client.clone();
-        let trial = plan.edition == SessionEdition::Trial;
-        tasks.spawn(async move { caller.is_trial().await.map(|v| v == trial) });
-        while let Some(result) = tasks.join_next().await {
-            require(
-                result.map_err(|_| Failure::Check("P08 caller lost"))??,
-                "P08 unexpected reply",
-            )?;
-        }
+        sustained_batch(client, plan, rc).await?;
     }
     println!(
         "P08 shared calls=1000 elapsed_us={}",
         start.elapsed().as_micros()
     );
+    Ok(())
+}
+
+// Both the paced lab run and the isolated native regression use these four callers.
+pub(crate) async fn sustained_batch(
+    client: &Client,
+    plan: &Plan,
+    rc: RemoteControlVersion,
+) -> Result<(), Failure> {
+    let mut tasks = tokio::task::JoinSet::new();
+    let caller = client.clone();
+    tasks.spawn(async move { caller.ping().await.map(|_| true) });
+    let caller = client.clone();
+    let build = plan.build.clone();
+    tasks.spawn(async move { caller.product_version().await.map(|v| v.as_str() == build) });
+    let caller = client.clone();
+    tasks.spawn(async move { caller.remote_control_version().await.map(|v| v == rc) });
+    let caller = client.clone();
+    let trial = plan.edition == SessionEdition::Trial;
+    tasks.spawn(async move { caller.is_trial().await.map(|v| v == trial) });
+    while let Some(result) = tasks.join_next().await {
+        require(
+            result.map_err(|_| Failure::Check("P08 caller lost"))??,
+            "P08 unexpected reply",
+        )?;
+    }
     Ok(())
 }
 

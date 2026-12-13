@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 mod interrupted_list;
+mod resource_ownership;
 
 use std::time::{Duration, Instant};
 

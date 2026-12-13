@@ -1,8 +1,11 @@
 """Create an offline M8 audio corpus. No Soundpad, device or settings access."""
 
 import hashlib
+import io
+import math
 import re
 import stat
+import struct
 import sys
 import tempfile
 import wave
@@ -91,6 +94,72 @@ def verify(root):
         if names:
             raise ValueError("incomplete inventory")
     print(f"{root.name} verified={COUNT} manifest_sha256={MANIFEST}")
+    return lines
+
+
+def identify_window(samples):
+    """Classify a 100 ms mono fixture window without any playback or capture."""
+    if len(samples) != 1600:
+        raise ValueError("invalid window")
+    energy = sum(x * x for x in samples)
+    if energy == 0:
+        return "silent"
+    # Each reference completes an integer number of cycles. Project onto both
+    # phases so a shift in the observation window does not change the answer.
+    for name, cycles in (("A", 44), ("B", 66), ("C", 88)):
+        step = math.tau * cycles / len(samples)
+        sine = sum(x * math.sin(step * i) for i, x in enumerate(samples))
+        cosine = sum(x * math.cos(step * i) for i, x in enumerate(samples))
+        fraction = 2 * (sine * sine + cosine * cosine) / (len(samples) * energy)
+        if fraction >= 0.95:
+            return name
+    return "unknown"
+
+
+def verify_observer(root):
+    # Only open pinned synthetic bytes. Never follow paths supplied by Soundpad.
+    lines = verify(root)
+    windows = []
+    for i, expected in enumerate(("A", "B", "C", "unknown"), 1):
+        path = root / clip_path(i)
+        with path.open("rb") as source:
+            data = source.read(44 + 2 * 128_000 + 1)
+        if hashlib.sha256(data).hexdigest() != lines[i].split("\t")[-1]:
+            raise ValueError("clip changed")
+        with wave.open(io.BytesIO(data), "rb") as reader:
+            if reader.getparams()[:3] != (1, 2, 16_000):
+                raise ValueError("unexpected PCM format")
+            reader.setpos(317)
+            samples = struct.unpack("<1600h", reader.readframes(1600))
+        windows.append(samples)
+        shifted = samples[71:] + samples[:71]
+        for signal in (samples, [x // 2 for x in shifted]):
+            if identify_window(signal) != expected:
+                raise ValueError("wrong fixture identification")
+
+    quiet = (0,) * 1600
+    a, b, c, _ = windows
+    mixed = [x + y for x, y in zip(b, c)]
+    if any(identify_window(signal) != "unknown"
+           for signal in (mixed, (1,) + quiet[1:], (100,) * 1600)):
+        raise ValueError("ambiguous signal accepted")
+    try:
+        identify_window(a[:-1])
+    except ValueError:
+        pass
+    else:
+        raise ValueError("short window accepted")
+
+    # Independent speaker and virtual microphone observations are required.
+    for speakers, mic, expected in (
+        (a, a, ("A", "A")),
+        (b, quiet, ("B", "silent")),
+        (quiet, c, ("silent", "C")),
+        (quiet, quiet, ("silent", "silent")),
+    ):
+        if (identify_window(speakers), identify_window(mic)) != expected:
+            raise ValueError("unexpected synthetic route")
+    print("Offline observer verified A/B/C, alternate, gain, phase, ambiguous input and routes")
 
 
 def controls(root, create):
@@ -150,7 +219,7 @@ def latin_pair(root, create):
 def main():
     target = Path(__file__).resolve().parents[1] / "target"
     if len(sys.argv) != 1:
-        choices = ("--verify", "--make-controls", "--verify-controls",
+        choices = ("--verify", "--verify-observer", "--make-controls", "--verify-controls",
                    "--make-latin-pair", "--verify-latin-pair")
         if (len(sys.argv) != 3 or sys.argv[1] not in choices
                 or not re.fullmatch(r"m8-clips-[a-z0-9_]{8}", sys.argv[2])):
@@ -158,6 +227,8 @@ def main():
         check_entry(target, directory=True)
         if sys.argv[1] == "--verify":
             verify(target / sys.argv[2])
+        elif sys.argv[1] == "--verify-observer":
+            verify_observer(target / sys.argv[2])
         elif sys.argv[1] in ("--make-latin-pair", "--verify-latin-pair"):
             latin_pair(target / sys.argv[2], sys.argv[1] == "--make-latin-pair")
         else:

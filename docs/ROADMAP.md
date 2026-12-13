@@ -89,6 +89,8 @@ Keep fuzzing, external profiling and per-class resource evidence open. Live work
 
 ## M7 follow-up accepted and M8 in progress
 
+See the [M8 completion checklist](M8_COMPATIBILITY.md#completion-checklist). The [post-save stop](M8_LIVE.md#scratch-copy-and-handle-stop) remains in force. Isolated SDK resources returned to baseline. Application resource attribution, the [MSRV filter exit](M8_LIVE.md#windows-filter-failure-and-capture-correction) and all [21 outstanding Steam forms](M8_MUTATIONS.md#remaining-steam-qualification) remain open.
+
 During a [verified closed interval](M8_LIVE.md#closed-endpoint-and-restart), both toolchains reported P02 connect failure with `Absent`, Win32 2 and `NotSent`. Fresh clients verified persistence of all 1,202 entries after the operator restart. Busy, denied, startup and shutdown observations and interruption during a reply remain open. The separate [volume comparison](M8_LIVE.md#displayed-volume) covers a getter only.
 
 The [retained Steam window](M8_LIVE.md#retained-range-and-subtree-checks) qualified additional P04/P10 cases on one profile. The nested parent matched its subtree under all four flags. The independent reader verified a split UTF-8 scalar and checked the structure of the observed icons. Configured custom icons, other profiles and final-revision framing remain open.

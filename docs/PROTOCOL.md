@@ -84,6 +84,8 @@ The [qualification record](M8_COMPATIBILITY.md) now distinguishes the prior HKCR
 
 ### Populated Steam observations on 2026-12-13
 
+The [P08 comparison](M8_LIVE.md#p08-resource-attribution) isolates the client process on healthy synthetic sessions. Keep process-handle samples distinct from ownership of individual resources. Neither the elevated count in Soundpad nor the earlier three-handle increments identify an internal cause or a pacing requirement. Do not increase the lab ceiling, add reconnects or change SDK retirement on this evidence. The manual Save As and disk-only comparison provide no RC-36 acknowledgement or completion result.
+
 The [retained range and category window](M8_LIVE.md#retained-range-and-subtree-checks) on Steam paid 4.0.35 found a clipped upper bound for a range straddling the end of the list, and 52-byte XML lists containing no sounds for a start just beyond it. RC-54 returned a single `Category` inside `Categories` with both nested children. Icon requests yielded nonempty text on all twelve nodes. Preserve the provisional direct-root decoder and opaque icon model. These observations do not establish portable guarantees across builds.
 
 The [vendor Java example](https://www.leppsoft.com/soundpad/files/rc/SoundpadRemoteControl.java) uses the default charset for requests and explicitly decodes UTF-8 replies. It does not identify a universally safe request encoding. The [dedicated Steam measurements](M8_LIVE.md) are limited to 4.0.35, RC 1.1.2 on one Windows installation.

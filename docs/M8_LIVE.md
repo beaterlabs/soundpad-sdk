@@ -1,6 +1,6 @@
 # M8 populated Steam qualification
 
-**Current retained state** on Steam paid 4.0.35 is [`latin-alternate`](#wrong-file-insertion), 1,202 entries including one unexpected synthetic file. The [P02 replacement session](#closed-endpoint-and-restart) retained this layout. Preserve the pair, controls, original corpus and journals. The earlier `member` and `nested` layouts are historical. The stopped search case still has no verified effect.
+**Stopped after operator Save As.** The [handle check](#scratch-copy-and-handle-stop) prevented a post-save application read. The last verified inventory on Steam paid 4.0.35 is [`latin-alternate`](#wrong-file-insertion), 1,202 entries including one unexpected synthetic file. The [P02 replacement session](#closed-endpoint-and-restart) retained this layout. Preserve the scratch list, pair, controls, original corpus and journals. The earlier `member` and `nested` layouts are historical. The stopped search case still has no verified effect.
 
 **Partial, 2026-12-13.** The operator identified this dedicated Steam paid 4.0.35 installation and visibly empty All sounds view before inspection. The [grant](M8_LAB.md#current-authorization) permits synthetic list edits, category creation and disposable UI changes. No backup drill is needed on this profile. No playback, recording, device, volume, license, registry, personal file or physical deletion changes were made. Both the [ping restart](#operator-recovery-windows) and the [later restoration](#operator-list-window) were separately authorized. The [single empty category removal](#scratch-category-and-stale-index) had separate approval, now spent. Keep the corpus, both controls and receipts in place. **Do not run `cargo clean` on their containing directory** while Soundpad references the media.
 
@@ -531,6 +531,61 @@ Both `cargo "+$rust" package --locked --allow-dirty --list` and `cargo "+$rust" 
 ### Hosted retained-inventory checkpoint
 
 [CI on 9606742](https://github.com/beaterlabs/soundpad-sdk/actions/runs/49165257587) tested merge `7fdba68b5308d2eac5ef2a4b826959fe2b458188` with the same tree. All 64 paths matched the accepted-main comparison. Windows passed 267 library and 55 lifecycle tests per compiler, Ubuntu 205 and 40. Both passed 12 integration checks and three doctests per compiler. Policy passed. GitHub reported capacity constraints for [macOS ARM64](https://github.com/beaterlabs/soundpad-sdk/actions/runs/49165257587/job/151243185478). It cancelled the unassigned job at 21:34:23 UTC after 15 minutes with zero steps. The workflow failed. No retry.
+
+## Scratch copy and handle stop
+
+Windows x64, Steam paid 4.0.35, RC 1.1.2, [4e85c5a6cc61b23d00129e12e5b81dbeba0c50fa](https://github.com/beaterlabs/soundpad-sdk/commit/4e85c5a6cc61b23d00129e12e5b81dbeba0c50fa), 2026-12-13 UTC. The operator authorized one new private folder and one manual **Save sound list as**. Both are spent. The prior saved destination was unknown. The [vendor manual](https://www.leppsoft.com/soundpad/en/help/manual/tutorial/soundlists/) distinguishes a working copy from a saved list. It describes the path in the title and the unsaved-change marker.
+
+The independent reader verified the replacement session, 1,204 files and spent receipt, idle state, all 1,202 entries and the sound-bearing category tree at 21:56:26.756–27.132. The one connection used the [replacement inventory checks](#replacement-inventory). Process handles were 697 → 700. The main window title was the plain application name. The new folder under ignored `target` was empty, unlinked and restricted to the current account. The operator confirmed one save to the new file, then independently reported the exact new title path without an asterisk. The earlier backup remained untouched.
+
+**First stop.** The process check exceeded the 845-handle cutoff before automated title classification or any post-save getter. The check did not record an exact number at the stop. A subsequent passive observation at 21:58:22.230 saw 1,016 handles and 17 threads. The proposed verifier using title substring matching was discarded unused following review. There was no SDK I-36 attempt, ordinary Save, overwrite, reload, replay or file cleanup. The title observation cannot authorize a write.
+
+The separate offline check verified one unlinked, privately owned 254,800-byte file with stable timestamp and SHA-256 using `& ./scripts/m8-baseline.ps1 -SavedList $dest` before and after bounded reading. An in-memory hash matched. `python -I scripts/m8-fixtures.py --verify-latin-pair m8-clips-gwh2_2ve` passed. Literal UTF-8 path searches counted 1,202 expected occurrences, including row 3 twice, the control and the alternate file once each. The requested long file path was absent. This cannot prove a reloadable file, exclude other data, identify the SDK save destination or establish the post-save live inventory. Private preparation and disk-only helper SHA-256 values were `7df676033354958b7f4ec9afe4b7ec455d93d0854cef72b47773f278c35d8313` and `ff9618debdbfa9df0901c39b81d8222c3a92c2a766f80d2a53b9ee5c0bef7614`.
+
+### P08 resource attribution
+
+Each window sampled `Get-Process -Name Soundpad` with ten seconds between samples, requiring the same single responsive process, PID and start, and matching image and path digests at both ends. No pipe opened for sampling. The final seven observations were the pre-bounded follow-up. All exceeded 845. Defer further live investigation on this session.
+
+| UTC | Samples | Handles | Threads | Private bytes, first → last |
+| --- | ---: | --- | --- | --- |
+| 21:51:39–21:53:40, before preparation | 13 | 695 → 687 | 8 → 5 | 62,365,696 → 62,136,320 |
+| 21:58:59–22:00:59, after stop | 13 | 1,012 → 977 | 15 → 9 | 72,589,312 → 71,589,888 |
+| 22:05:05–22:06:06, follow-up | 7 | 975 → 970, minimum 969 | 9 → 7 | 71,516,160 → 71,393,280 |
+
+The high count belongs to Soundpad's process. The change spans UI activity and uncontrolled desktop work. The object types, allocating component and lifetimes are unknown. It cannot establish a Soundpad leak or a per-save increase. The [earlier connection series](#populated-resource-window) observed three additional server handles per open with independent clients while the SDK test process returned to baseline. Keep the two effects separate.
+
+The [new synthetic control](TESTING.md#p08-process-isolation) put all ten peer pipes in the parent and isolated SDK resources in a supervised child. On each Rust version, each of ten sessions had 78 child handles before connection, 82 connected and 78 after settlement. Each had 1,000 native writes, 250 complete four-getter batches, one unchanged active generation, a joined worker and empty retirement and queue accounting at shutdown. These results cover a finite healthy workload. They do not explain retention inside Soundpad or prove absence of other leaks. No SDK lifetime change follows from these samples.
+
+### Windows filter failure and capture correction
+
+Over 4e85c5a, staged Git tree `5f60586460c6e878c85a802761dbc67970d8b652` contains only the four Rust test paths listed below. With `CARGO_TARGET_DIR=target/m7-verified-1.88.0` and both warning flags set to `-D warnings`, the ordinary Windows filter pass stopped at 22:11:48.764 UTC. Rust 1.88.0 (6b00bc388) had already passed 269 library tests, 14 integration checks, three doctests and 13 filters including transport and lifecycle. The command `cargo +1.88.0 test --locked --lib --quiet m7_recovery` exited **101** under normal libtest parallelism. The original ad hoc PowerShell assignment buffered stdout and threw before recording the failing case. The partial log digest is `574d21cc0f2387892225cf6e7569d2d2d931a41296587c9b7138195e2bb14474`. The four candidates were the overlapping refresh, scripted cycles, native cycles and repeated native generations tests. No individual failure, timing cause or link to the historical Windows failures can be inferred.
+
+After inspecting the filter and capture path, one diagnostic used the same `soundpad_sdk-172f21b7405dc1b1.exe`, SHA-256 `4a052f9e4c1e7e71c5b07c1c55d48909b3ec14f1fd4d3b28ede507b3aace20af`. With `SOUNDPAD_M7_TRACE=1`, `& $exe m7_recovery --show-output` passed all four in 4.91 s at 22:13:35 UTC. Numeric traces were retained. This was an unscheduled local diagnostic. Preserve the first failure and leave attribution open. No timeout, scheduling assertion or acceptance criterion changed.
+
+### Resource and guard qualification
+
+Reconstruct the four-path input with the [temporary index procedure](#engineering-qualification-and-known-failures) against 4e85c5a using the following paths. For the first input use the earlier `tests/lab/authorization.rs` before the final two review controls. The Windows library and P08 test are identical across these inputs.
+
+```text
+src/test_support/m8.rs
+src/transport/windows/tests/m8.rs
+src/transport/windows/tests/m8/resource_ownership.rs
+tests/lab/authorization.rs
+```
+
+Tree `c24bd8349c652fc1cf0c1fef87724352643a2009` contains those four paths plus `scripts/m8-fixtures.py` and `scripts/m8-windows-filters.ps1`. Adding the embedded register `docs/M8_MUTATIONS.md` gives `202ff9d66871ceb735075b08969b0bcd4753bd26`. Other edits are external engineering records. To reproduce the earlier four-path input, omit the I-06 direction-swap check and restore the destination loop to `for destination in [None, Some([0; 32])]` with `rehearsal(36)`. Its authorization blob was `cd2bfbc46b34af41e0e5ca45407daac38f77074d`. The [offline runbook](TESTING.md#p08-process-isolation) gives the selectors and prerequisites.
+
+The first review approved the separated client and peer processes. We added both suggested negative controls for swapped pause directions and an extraneous destination on I-39. Review of the first runner found a false pass. In tree `6d938f0ae2a1f78bf1541509d443fd1cd78572d4`, a fabricated successful four-test summary followed by a zero-test summary and exit zero counted as one match. The final runner checks both total and matching summaries, records the requested selection and count and rejects inherited supervised-child mode. Its self-test rejected the original mixed input, exit 101 with a matching summary, no summary and zero passes. Both streams were retained.
+
+On Windows x64 with the [two compiler settings](TESTING.md#p08-process-isolation), tree `6d938f0` passed the [build, all-target, doc and history commands](M8_COMPATIBILITY.md#synthetic-and-engineering-checks) on both compilers. Each passed 269 library tests, 14 integration checks, three doctests, 100 L48, 20 lifecycle and ten t17 runs. The final runner at `c24bd83` passed all 16 filters per pin with exactly one matching summary per filter, including 55 transport, 55 lifecycle, four recovery and 24 M8 cases. The same MSRV library executable digest matched the first failure. The cause remains open.
+
+With the updated register at `202ff9d`, both pins passed `cargo "+$rust" check --locked --offline --all-targets --all-features`, `cargo "+$rust" test --locked --offline --test soundpad_live` (14 passed, three ignored) and `cargo "+$rust" test --locked --offline --lib m8 --quiet` (24 passed, 13 ignored). Pinned formatting and Clippy, both warning-denied Rustdoc and [Apple Silicon checks](M8_COMPATIBILITY.md#synthetic-and-packaging-evidence), Actionlint 1.7.12, cargo-deny 0.22.3 at RustSec `9af89d8dc6de67777f9d58b78106c8add835ea2b`, baseline and controller self-tests passed. The archive checks using `--allow-dirty` matched 87 entries and 80 Rust sources with only library and benchmark targets. The checkout-only integration target remained excluded as expected.
+
+The [two deterministic 100,000-case campaigns and five profiles](TESTING.md#bounded-synthetic-campaigns) passed per pin. Text peaked at 34,549,760 and 34,611,200 sampled private bytes respectively. Pipe profiles peaked at 81 handles and seven threads each. `pwsh -NoProfile -File scripts/m7-bench.ps1 -Toolchain $rust` produced 25 rows per pin with handles 80 → 88 → 80. These shared-host runs leave [comparative p95 evidence](reviews/evidence/m8/P10.md) open. Both pinned corpora passed `python -I scripts/m8-fixtures.py --verify-observer <basename>` using `m8-clips-gwh2_2ve` and `m8-clips-lk3xklrv`. No audio device, live pipe or state-changing command was used in this investigation.
+
+### Hosted P02 checkpoint
+
+[Attempt 1](https://github.com/beaterlabs/soundpad-sdk/actions/runs/49168624174) on 4e85c5a tested merge `eb8e2610a6dc74d20231f7fef13361d6273dc1bf`, tree `9d6bb8b9f887b48722dbbe87c2c8e69ab263df9c`. All 64 paths, blob IDs and line counts matched. Windows passed 267 library and 55 lifecycle cases per pin, Ubuntu 205 and 40. Both passed 12 integration and three doc tests per pin. Policy passed. GitHub reported a capacity constraint and cancelled [native macOS ARM64](https://github.com/beaterlabs/soundpad-sdk/actions/runs/49168624174/job/151253931993) unassigned at 22:05:59 UTC after 15 minutes, with zero steps. Workflow failed. No retry.
 
 ## Remaining work
 

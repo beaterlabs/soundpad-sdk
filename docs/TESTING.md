@@ -35,7 +35,7 @@ Run opt-in suites on Windows 11 x64 for current Steam paid, standalone paid, and
 3. Exercise Soundpad restart, a busy endpoint where available, lost replies, and recovery. Verify selected/output sound, timing, and capture with observable fixture behavior and test-run evidence. A command returning an acknowledgement alone is insufficient to assert its application side effect.
 4. Restore any separately authorized settings and follow the [profile cleanup plan](M8_LAB.md#independent-baseline-and-restoration). Retain the dedicated Steam corpus while referenced. Physical deletion requires separate approval. Retain versions, results by case, duration, evidence type and limitations in the qualification report. Mark any unavailable edition or audio route blocked with the missing prerequisite.
 
-The [integration target](../tests/soundpad_live.rs) has twelve ordinary checks and three ignored programs. The general read-only program uses the settings below. The [Steam controls](M8_LIVE.md#commands-and-source-identity) have distinct settings for a read-only inventory and an explicitly authorized edit. Never select the whole ignored suite. See the [controlled lab protocol](M8_LAB.md) for independent baseline, verification and restoration and the [per-case register](M8_MUTATIONS.md) for the offline guard tests. Run `cargo test --locked --test soundpad_live` and `cargo test --locked --lib m8` first. Follow the [protocol probe register](PROTOCOL.md#open-questions-and-probes). Select one independently identified running profile. A false trial flag cannot distinguish Steam from standalone paid. Set these process-local variables in a dedicated shell and close it after the run.
+The [integration target](../tests/soundpad_live.rs) has fourteen ordinary checks and three ignored programs. The general read-only program uses the settings below. The [Steam controls](M8_LIVE.md#commands-and-source-identity) have distinct settings for a read-only inventory and an explicitly authorized edit. Never select the whole ignored suite. The [current Steam stop](M8_LAB.md#current-authorization) takes precedence over these instructions. Check the [per-case register](M8_MUTATIONS.md) for the offline guard tests. Run `cargo test --locked --test soundpad_live` and `cargo test --locked --lib m8` first. Follow the [protocol probe register](PROTOCOL.md#open-questions-and-probes). Select one independently identified running profile. A false trial flag cannot distinguish Steam from standalone paid. Set these process-local variables in a dedicated shell and close it after the run.
 
 | Variable | Required value |
 | --- | --- |
@@ -46,6 +46,23 @@ The [integration target](../tests/soundpad_live.rs) has twelve ordinary checks a
 | `SOUNDPAD_M8_CLIPS` | Only for positive counts. Exact generated basename after independent verification. Never pass an absolute path. |
 
 Run `cargo test --locked --test soundpad_live read_only -- --exact --ignored --test-threads=1` once per selected scope and check that exactly one case ran. Use `--nocapture` for sanitized evidence. Each run requires observed RC ≥ 1.1.2, product and trial evidence before proceeding. A count comparison checks consistency with the planned fixture. For populated runs also compare against an independently prepared list. The suite cannot establish provenance or verify an audio effect. The `read_only` test never dispatches mutations. Each ignored native probe requires separate exact selection. Use an empty list for byte-at-a-time reads. Each P09 stop/restart case requires separate approval. Run the [offline controller and native interruption checks](M8_LAB.md#partial-list-recovery) before proposing a partial-list window. The [additional buffered reply case](M8_LIVE.md#buffered-reply-regression) uses a watchdog child and only synthetic endpoints. See [commands and results](M8_COMPATIBILITY.md). Never run unfiltered ignored library tests against a live endpoint.
+
+### P08 process isolation
+
+Use a clean Windows shell with no previous lab or watchdog settings. Set `RUSTFLAGS` and `RUSTDOCFLAGS` to `-D warnings`. Set `CARGO_TARGET_DIR` separately to `target/m7-verified-$rust` for each of 1.100.1 and 1.88.0. Run each command individually and stop on any failure.
+
+```powershell
+pwsh -NoProfile -File scripts/m8-windows-filters.ps1 -SelfTest
+pwsh -NoProfile -File scripts/m8-windows-filters.ps1 -Toolchain $rust
+$env:SOUNDPAD_M7_TRACE = '1'
+$case = 'transport::windows::tests::m8::resource_ownership::sdk_child_returns_to_baseline_with_peers_in_parent'
+cargo "+$rust" test --locked --offline --lib $case -- --exact --nocapture --test-threads=1
+cargo "+$rust" test --locked --offline --test soundpad_live authorization:: -- --test-threads=1
+```
+
+The [filter runner](../scripts/m8-windows-filters.ps1) checks 16 Windows filters on a prebuilt executable. Keep the private log in ignored `target`. It records the binary digest, selectors, counts and both output streams before evaluating exit status. Require one matching summary per selection and zero exit code. The recovery filter includes captured success output. `-RecoveryOnly` selects only that diagnostic. The runner adds no retries or time limits to the existing watchdog. Preserve failures before any investigation.
+
+The [P08 regression](../src/transport/windows/tests/m8/resource_ownership.rs) creates ten distinct synthetic pipes in the parent. Numeric tokens identify only generated test names. The supervised child uses the private test backend. Every session runs the same four callers as the live steady workload for 250 batches with no added gap or live identity prelude. Each peer checks all four distinct requests once per batch and remains in the parent until child exit. The child verifies typed responses, write-call count, unchanged generation, shutdown, worker join, queue accounting, settlement and exact handle baseline. Trace events 110–114 give initial handles, session number, connected handles, writes and settled handles. Require one exact pass, ten session records and six separate authorization tests. Run the [offline signal controls](M8_MUTATIONS.md#approval-groups-and-order) separately. None of these checks needs the Soundpad process.
 
 ### Retained Steam projections
 
