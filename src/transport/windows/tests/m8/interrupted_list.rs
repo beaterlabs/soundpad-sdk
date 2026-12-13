@@ -2,6 +2,8 @@
 //! Only the operator controls Soundpad. No new FFI or production hooks.
 #![forbid(unsafe_code)]
 
+mod category_limit;
+
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
@@ -24,9 +26,27 @@ fn require(ok: bool, message: &'static str) -> Result<(), Failure> {
     ok.then_some(()).ok_or(Failure::Check(message))
 }
 
+enum Experiment {
+    OperatorList(Box<dyn Fn(&GenerationCancelToken) -> bool + Send + Sync>),
+    CategoryLimit,
+}
+
 async fn probe(
     endpoint: &str,
     hold: impl Fn(&GenerationCancelToken) -> bool + Send + Sync + 'static,
+    replacement: impl Future<Output = bool>,
+) -> Result<(), Failure> {
+    exercise(
+        endpoint,
+        Experiment::OperatorList(Box::new(hold)),
+        replacement,
+    )
+    .await
+}
+
+async fn exercise(
+    endpoint: &str,
+    experiment: Experiment,
     replacement: impl Future<Output = bool>,
 ) -> Result<(), Failure> {
     let plan = Plan::parse("steam-paid", "4.0.35", "identity", None).map_err(Failure::Check)?;
@@ -34,16 +54,21 @@ async fn probe(
     let writes = Arc::new(AtomicUsize::new(0));
     let armed = Arc::new(AtomicBool::new(false));
     let stopped = Arc::new(AtomicBool::new(false));
+    let reads = Arc::new(AtomicUsize::new(0));
+    let limited = matches!(experiment, Experiment::CategoryLimit);
     let hooks = TestOwnerHooks {
         write_call_counter: Some(writes.clone()),
         on_after_prepare_before_read: Some({
             let armed = armed.clone();
             let stopped = stopped.clone();
-            let reads = AtomicUsize::new(0);
+            let reads = reads.clone();
             Arc::new(move |cancel| {
                 // A second start_read within this one serialized exchange
                 // requires a settled non-final first chunk. No IRP is pending.
-                if armed.load(Ordering::Acquire) && reads.fetch_add(1, Ordering::Relaxed) == 1 {
+                if armed.load(Ordering::Acquire)
+                    && reads.fetch_add(1, Ordering::Relaxed) == 1
+                    && let Experiment::OperatorList(hold) = &experiment
+                {
                     stopped.store(hold(cancel), Ordering::Release);
                 }
             })
@@ -51,8 +76,12 @@ async fn probe(
         ..TestOwnerHooks::default()
     };
     let backend = TestPipeTransportBackend::new_with_hooks(endpoint, coordinator.clone(), hooks);
-    // The deliberate operator hold fits inside this probe's request budget.
-    let config = ClientConfig::default().with_request_timeout(Duration::from_secs(25))?;
+    let config = if limited {
+        ClientConfig::default().with_max_response_bytes(category_limit::CAP)?
+    } else {
+        // The deliberate operator hold fits inside this probe's request budget.
+        ClientConfig::default().with_request_timeout(Duration::from_secs(25))?
+    };
     let client = Client::connect_with_backend(config, Arc::new(backend)).await?;
     let outcome = async {
         verify(&client, &plan).await?;
@@ -74,21 +103,32 @@ async fn probe(
             "P09 baseline changed",
         )?;
         armed.store(true, Ordering::Release);
-        let result = client.sound_list().await;
-        armed.store(false, Ordering::Release);
-        let loss = match result {
-            Ok(_) => return Err(Failure::Check("list completed without read loss")),
-            Err(error) => error,
+        let loss = if limited {
+            let result = client
+                .categories(crate::CategoryFields::WITH_SOUNDS_AND_ICONS)
+                .await;
+            armed.store(false, Ordering::Release);
+            category_limit::check(result, reads.load(Ordering::Acquire))?
+        } else {
+            let result = client.sound_list().await;
+            armed.store(false, Ordering::Release);
+            let loss = result
+                .err()
+                .ok_or(Failure::Check("list completed without read loss"))?;
+            println!("P09 list loss={loss}");
+            if !stopped.load(Ordering::Acquire)
+                || !read_disconnect(&loss)
+                || !matches!(
+                    loss.kind(),
+                    ErrorKind::Framing(FramingKind::IncompleteMessage)
+                )
+                || loss.command() != Some("GetSoundlist")
+            {
+                return Err(Failure::Query(loss));
+            }
+            loss
         };
-        println!("P09 list loss={loss}");
-        if !stopped.load(Ordering::Acquire)
-            || !read_disconnect(&loss)
-            || !matches!(
-                loss.kind(),
-                ErrorKind::Framing(FramingKind::IncompleteMessage)
-            )
-            || loss.command() != Some("GetSoundlist")
-            || client.is_current_capability_snapshot(&old)
+        if client.is_current_capability_snapshot(&old)
             || client.capability_snapshot().is_some()
             || writes.load(Ordering::Acquire) != 11
         {
@@ -103,7 +143,7 @@ async fn probe(
             "owner still active",
         )?;
         require(replacement.await, "replacement unverified")?;
-        // One distinct call. Never issue the interrupted list request again.
+        // One distinct call. Never issue the interrupted request again.
         require(
             client.product_version().await?.as_str() == plan.build,
             "replacement build",

@@ -4,6 +4,8 @@ The [dedicated Steam grant](M8_LAB.md#current-authorization) covers synthetic ad
 
 ## Prerequisites, risk and reversibility
 
+I-52 had a separate one-use authorization. [Removal of one empty test root](M8_LIVE.md#scratch-category-and-stale-index) succeeded and the stale lookup returned R-204. The grant is spent. No populated category was removed. The [I-11 punctuation case](M8_LIVE.md#search-observation) stopped without independent confirmation. Keep I-11 length and accent variants and the corresponding I-12 reset blocked on this sequence.
+
 | Group | Required isolation and evidence | Risk and return to baseline |
 | --- | --- | --- |
 | UI | Disposable list, recorded focus, search, visible rows, scroll position and categories. No activation by double click. | Local UI state can be restored by the operator. Verify focus and view. |

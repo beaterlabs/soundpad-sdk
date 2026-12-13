@@ -2,7 +2,7 @@
 
 ## Current authorization
 
-The operator confirmed that this Steam paid 4.0.35 installation, library, categories, undo and recent-list history are dedicated to SDK testing and disposable. The current grant covers adding and removing **synthetic list entries**, creating test categories and changing disposable UI state. No repeated prompt is needed within this grant. Treat a process, profile or ownership change as a new baseline. Keep other profiles separate.
+The operator confirmed that this Steam paid 4.0.35 installation, library, categories, undo and recent-list history are dedicated to SDK testing and disposable. The current grant covers adding and removing **synthetic list entries**, creating test categories and changing disposable UI state. No repeated prompt is needed within this grant. The separate grant to remove one new empty `M8-index-check` category is spent. No further category removal is authorized. Treat a process, profile or ownership change as a new baseline. Keep other profiles separate.
 
 **Do not play or record audio, alter volume, mute, routing, licensing or unrelated settings, stop or restart Soundpad, physically delete files, or trigger a save or disk-removal dialog.** Those cases require separate approval. Never launch the application from the SDK.
 
@@ -46,6 +46,14 @@ The [offline interlock](../tests/lab/authorization.rs) checks the complete case 
 - Stop on rejection, uncertainty, drift, unobserved effect or failed cleanup. Preserve the original result even if shutdown fails. Do not replay an uncertain command or automatically compensate. Reconcile through independent **reads only**. A new experiment with distinct arguments and a new independently verified baseline may continue inside the grant after documenting the discrepancy. An unresolved or unsafe state requires operator disposition.
 - The count observer accepts only the prior or expected count. Poll with 20 ms sleeps, up to 50 observations with a two-second elapsed check. The bulk loop also checks elapsed time before starting each new row against 180 seconds. In-flight calls retain their own SDK deadlines. Neither timeout permits a retry. See the [run record](M8_LIVE.md) for the exact selections.
 
+### Retained inventory cases
+
+These [completed or stopped experiments](M8_LIVE.md#retained-inventory-follow-up) use the 1,201-entry member layout. Retain every journal. Never use a new environment setting to continue a failed sequence.
+
+- The [scratch guard](../tests/lab/steam/scratch.rs) checks one new last root at index 13. Before and after each decision compare the entire retained library and tree independently. The target must have the exact name, absent type, hidden and sound fields, no descendants and the same direct and tree representation. Allow only inspection after the recorded creation mismatch. Removal required its own grant, an independent XML check, a successful inspection receipt and another live preflight. Never select a target by name search alone. Exclude concurrent writers throughout since the API has no conditional removal.
+- For any future search experiment require a visibly closed field before the first command. An unavailable accessibility control cannot establish this. For each subsequent action require an exact visible comparison of the last term, a successful receipt with the prior view attestation, matching session and unchanged inventory. The fixed terms are `M8,(q)`, `M8-` plus 61 ASCII x characters, and `M8-é`. A separate reset requires an exact accent match. Missing, ambiguous or conflicting evidence stops the sequence, including reset. The previous receipt cannot advance it.
+- The [response limit check](M8_LIVE.md#category-response-limit) is a separate read-only case. First verify the corpus and the complete member inventory, measure the larger response independently and run the four native boundary sizes. Never combine this probe with an edit or operator window. A local limit error must retire the connection before a distinct getter. A disconnect or a fitting reply fails this case.
+
 ## Standalone profiles
 
 Qualify standalone paid and standalone trial in separate, already provisioned Windows 11 x64 sessions. An operator must independently confirm distribution, entitlement, build, image, clean profile, permissions and the single running session. Never automate installation, activation, trial resets, device changes or process control. Capture the same private inventory and source revision separately for each. Use a clean shell with `SOUNDPAD_M8_PROFILE` equal to `standalone-paid` or `standalone-trial`, the exact `SOUNDPAD_M8_BUILD` and identity scope, leaving count and clips absent. Stop on missing evidence, RC below 1.1.2 or edition mismatch. Only after an independent empty baseline and permission, run the disposable zero-count and native empty checks, pacing and separately authorized sustained windows. Compare explicit image discovery independently and keep registry sources disabled. Record P01–P14 and I-01–I-58 results by profile.
@@ -68,7 +76,7 @@ Use this **separate instrumented P09 case** only with new permission for one ope
 
 ### Offline checks
 
-Use both pinned compilers in turn with the [normal Windows settings](M8_COMPATIBILITY.md#synthetic-and-engineering-checks). No operator, Soundpad process or audio device is needed. The ordinary test runs against a private fake server. Confirm three tests pass and one is ignored in the first Cargo filter. Confirm one exact test in the second.
+Use both pinned compilers in turn with the [normal Windows settings](M8_COMPATIBILITY.md#synthetic-and-engineering-checks). No operator, Soundpad process or audio device is needed. The ordinary test runs against a private fake server. Confirm four tests pass and two are ignored in the first Cargo filter. Confirm one exact test in the second.
 
 ```powershell
 pwsh -NoProfile -File scripts/m8-recovery.ps1 -SelfTest

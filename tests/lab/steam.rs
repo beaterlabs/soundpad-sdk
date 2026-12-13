@@ -8,8 +8,15 @@ use std::path::{Path, PathBuf};
 use super::m8;
 use soundpad_sdk::*;
 
+#[path = "steam/scratch.rs"]
+mod scratch;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Step {
+    ScratchCreate,
+    ScratchInspect,
+    ScratchRemove,
+    Text(Text),
     Grammar(Grammar),
     RemoveControl,
     Ui(Ui),
@@ -30,6 +37,11 @@ enum Step {
 impl Step {
     fn previous(self) -> Option<Self> {
         Some(match self {
+            Self::ScratchRemove => Self::ScratchInspect,
+            Self::ScratchInspect => Self::ScratchCreate,
+            Self::Text(Text::Length) => Self::Text(Text::Punctuation),
+            Self::Text(Text::Accent) => Self::Text(Text::Length),
+            Self::Text(Text::Close) => Self::Text(Text::Accent),
             Self::RemoveControl => Self::Ui(Ui::SelectRow),
             Self::UndoFourth => Self::Fourth,
             Self::RedoFourth => Self::UndoFourth,
@@ -53,6 +65,13 @@ impl Step {
 
     fn parse(name: &str) -> Option<Self> {
         Some(match name {
+            "create-index-check" => Self::ScratchCreate,
+            "inspect-index-check" => Self::ScratchInspect,
+            "remove-index-check" => Self::ScratchRemove,
+            "term-punctuation" => Self::Text(Text::Punctuation),
+            "term-64" => Self::Text(Text::Length),
+            "term-accent" => Self::Text(Text::Accent),
+            "term-close" => Self::Text(Text::Close),
             "comma" => Self::Grammar(Grammar::Comma),
             "parentheses" => Self::Grammar(Grammar::Parentheses),
             "backslash" => Self::Grammar(Grammar::Backslash),
@@ -90,7 +109,11 @@ impl Step {
 
     fn transition(self) -> (&'static [usize], &'static [usize]) {
         match self {
-            Self::Grammar(_) => (&EXTENDED[..1201], &EXTENDED[..1201]),
+            Self::Text(_)
+            | Self::Grammar(_)
+            | Self::ScratchCreate
+            | Self::ScratchInspect
+            | Self::ScratchRemove => (&EXTENDED[..1201], &EXTENDED[..1201]),
             Self::RemoveControl => (&EXTENDED, &EXTENDED[..1201]),
             Self::Ui(_) => (&EXTENDED, &EXTENDED),
             Self::MemberC => (&LARGE, &EXTENDED[..1201]),
@@ -177,6 +200,28 @@ fn reservation(step: Step, clips: &str, session: u64) -> String {
 fn follows(step: Step, clips: &str, session: u64, record: &str) -> bool {
     step.previous().is_some_and(|prior| {
         let header = reservation(prior, clips, session);
+        if let Step::Text(action) = prior {
+            // A legacy acknowledgement without the prior-view attestation
+            // cannot advance a search sequence, even after a new observation.
+            return record
+                == format!(
+                    "{header}\nview attestation {}\nsubmitting once\nacknowledged\nOk(())\n",
+                    action.before()
+                );
+        }
+        if step == Step::ScratchRemove {
+            return record == format!("{header}\nverified empty root 13\nOk(())\n");
+        }
+        // The historical creation acknowledged once but the fixture expected
+        // an explicit type. This specific receipt permits only a fresh read.
+        if step == Step::ScratchInspect
+            && record
+                == format!(
+                    "{header}\nsubmitting once\nacknowledged\nErr(\"unsafe scratch target\")\n"
+                )
+        {
+            return true;
+        }
         record == format!("{header}\nsubmitting once\nacknowledged\nOk(())\n")
     })
 }
@@ -261,8 +306,16 @@ async fn execute(client: &Client, step: Step, root: &Path, journal: &mut File) -
             && client.is_current_capability_snapshot(identity),
         "active or changed session",
     )?;
-    note(journal, "submitting once")?;
+    if !matches!(
+        step,
+        Step::ScratchCreate | Step::ScratchInspect | Step::ScratchRemove | Step::Text(_)
+    ) {
+        note(journal, "submitting once")?;
+    }
     match step {
+        Step::ScratchCreate | Step::ScratchInspect | Step::ScratchRemove => {
+            return scratch::run(client, step, identity, root, &current, journal).await;
+        }
         Step::Grammar(variant) => {
             let tree = client
                 .categories(CategoryFields::WITH_SOUNDS)
@@ -301,6 +354,23 @@ async fn execute(client: &Client, step: Step, root: &Path, journal: &mut File) -
                 "session changed",
             )?;
             client.remove_selected_entries(RemovalMode::ListOnly).await
+        }
+        Step::Text(action) => {
+            let tree = client
+                .categories(CategoryFields::WITH_SOUNDS)
+                .await
+                .map_err(redacted)?;
+            verify_members(&tree, current.sounds())?;
+            ensure(
+                client.is_current_capability_snapshot(identity),
+                "session changed",
+            )?;
+            note(journal, &format!("view attestation {}", action.before()))?;
+            note(journal, "submitting once")?;
+            match action.term() {
+                Some(term) => client.search(&term).await,
+                None => client.reset_search().await,
+            }
         }
         Step::Ui(action) => {
             let tree = client
@@ -413,7 +483,12 @@ async fn execute(client: &Client, step: Step, root: &Path, journal: &mut File) -
     let updated = inventory(client, root, after).await?;
     if matches!(
         step,
-        Step::MemberC | Step::PrependControl | Step::RemoveControl | Step::Ui(_) | Step::Grammar(_)
+        Step::MemberC
+            | Step::PrependControl
+            | Step::RemoveControl
+            | Step::Ui(_)
+            | Step::Grammar(_)
+            | Step::Text(_)
     ) {
         let tree = client
             .categories(CategoryFields::WITH_SOUNDS)
@@ -651,10 +726,37 @@ fn authorize(get: impl Fn(&str) -> Option<std::ffi::OsString>) -> Result<Authori
             && read("SOUNDPAD_M8_SCOPE")? == "synthetic-list-only"
             && read("SOUNDPAD_M8_APPROVAL")? == "dedicated-steam-4.0.35-no-audio"
             && get("SOUNDPAD_M8_COUNT").is_none()
-            && get("SOUNDPAD_M8_LAYOUT").is_none(),
+            && get("SOUNDPAD_M8_LAYOUT").is_none()
+            && get("SOUNDPAD_M8_LIMIT").is_none()
+            && get("SOUNDPAD_M8_P09").is_none(),
         "scope mismatch",
     )?;
     let step = Step::parse(&read("SOUNDPAD_M8_STEP")?).ok_or("unknown step")?;
+    if let Step::Text(action) = step {
+        ensure(
+            read("SOUNDPAD_M8_SEARCH_VIEW")? == action.before(),
+            "missing independent UI observation",
+        )?;
+    } else {
+        ensure(
+            get("SOUNDPAD_M8_SEARCH_VIEW").is_none(),
+            "stale search view",
+        )?;
+    }
+    match step {
+        Step::ScratchCreate | Step::ScratchInspect | Step::ScratchRemove => {
+            let expected = match step {
+                Step::ScratchCreate => "create-new-root-once",
+                Step::ScratchInspect => "independent-xml-matched-root-13",
+                _ => "remove-verified-empty-root-13-once",
+            };
+            ensure(
+                read("SOUNDPAD_M8_SCRATCH")? == expected,
+                "wrong scratch grant",
+            )?;
+        }
+        _ => ensure(get("SOUNDPAD_M8_SCRATCH").is_none(), "stale scratch grant")?,
+    }
     if step == Step::RemoveControl {
         ensure(
             read("SOUNDPAD_M8_SELECTION")? == "subset-first-1202-only",
@@ -666,10 +768,9 @@ fn authorize(get: impl Fn(&str) -> Option<std::ffi::OsString>) -> Result<Authori
             "stale selection evidence",
         )?;
     }
-    let session = read("SOUNDPAD_M8_SESSION")?
-        .parse::<u64>()
-        .map_err(|_| "invalid session")?;
-    ensure(session > 0, "invalid session")?;
+    let raw = read("SOUNDPAD_M8_SESSION")?;
+    let session = raw.parse::<u64>().map_err(|_| "invalid session")?;
+    ensure(session > 0 && session.to_string() == raw, "invalid session")?;
     let clips = read("SOUNDPAD_M8_CLIPS")?;
     ensure(m8::valid_corpus(&clips), "invalid corpus")?;
     Ok(Authorization {
@@ -695,7 +796,10 @@ fn disposable_step() -> Result<()> {
         File::create_new(marker(step)).map_err(|_| "spent step or unavailable journal")?;
     note(&mut journal, &reservation(step, &clips, session))?;
     let mut run = || -> Result<()> {
-        if let Some(prior) = step.previous() {
+        let check_prior = |step: Step| -> Result<()> {
+            let Some(prior) = step.previous() else {
+                return Ok(());
+            };
             let mut record = String::new();
             File::open(marker(prior))
                 .and_then(|file| file.take(512).read_to_string(&mut record))
@@ -703,7 +807,11 @@ fn disposable_step() -> Result<()> {
             ensure(
                 follows(step, &clips, session, &record),
                 "prior step incomplete or changed",
-            )?;
+            )
+        };
+        check_prior(step)?;
+        if step == Step::ScratchRemove {
+            check_prior(Step::ScratchInspect)?;
         }
         verify_clips(&clips)?;
         let first = tokio::runtime::Builder::new_current_thread()
@@ -728,6 +836,100 @@ fn disposable_step() -> Result<()> {
     let result = run();
     let saved = note(&mut journal, &format!("{result:?}"));
     result.and(saved)
+}
+
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+enum Text {
+    Punctuation,
+    Length,
+    Accent,
+    Close,
+}
+
+impl Text {
+    // Observation tokens are single-case operator attestations. Never send them.
+    fn before(self) -> &'static str {
+        match self {
+            Self::Punctuation => "visibly-closed",
+            Self::Length => "punctuation-exact",
+            Self::Accent => "64-exact",
+            Self::Close => "accent-exact",
+        }
+    }
+
+    fn term(self) -> Option<String> {
+        match self {
+            Self::Punctuation => Some("M8,(q)".into()),
+            Self::Length => Some(format!("M8-{}", "x".repeat(61))),
+            Self::Accent => Some("M8-é".into()),
+            Self::Close => None,
+        }
+    }
+}
+
+#[test]
+fn search_controls_are_ordered_and_use_only_fixed_inputs() {
+    let mut previous = None;
+    for (name, action, text) in [
+        (
+            "term-punctuation",
+            Text::Punctuation,
+            Some("M8,(q)".to_owned()),
+        ),
+        (
+            "term-64",
+            Text::Length,
+            Some(format!("M8-{}", "x".repeat(61))),
+        ),
+        ("term-accent", Text::Accent, Some("M8-\u{e9}".into())),
+        ("term-close", Text::Close, None),
+    ] {
+        let step = Step::parse(name).unwrap();
+        assert_eq!(step, Step::Text(action));
+        assert_eq!(step.previous(), previous);
+        if let Some(prior @ Step::Text(before)) = previous {
+            let header = reservation(prior, "clips", 123);
+            let sent = "submitting once\nacknowledged\nOk(())\n";
+            let prior_view = before.before();
+            let good = format!("{header}\nview attestation {prior_view}\n{sent}");
+            assert!(follows(step, "clips", 123, &good));
+            assert!(!follows(step, "clips", 124, &good));
+            for blocked in [
+                format!("{header}\n{sent}"),
+                good.replace(prior_view, "unobserved"),
+                good.replace("acknowledged\n", ""),
+                good.replace("Ok(())", "Err(failed)"),
+            ] {
+                assert!(!follows(step, "clips", 123, &blocked));
+            }
+        }
+        assert_eq!(step.transition(), (&EXTENDED[..1201], &EXTENDED[..1201]));
+        assert_eq!(action.term(), text);
+        let parse = |view: Option<&str>| {
+            authorize(|key| {
+                Some(
+                    match key {
+                        "SOUNDPAD_M8_PROFILE" => "steam-paid",
+                        "SOUNDPAD_M8_BUILD" => "4.0.35",
+                        "SOUNDPAD_M8_SCOPE" => "synthetic-list-only",
+                        "SOUNDPAD_M8_APPROVAL" => "dedicated-steam-4.0.35-no-audio",
+                        "SOUNDPAD_M8_SESSION" => "123",
+                        "SOUNDPAD_M8_CLIPS" => "m8-clips-abcd0000",
+                        "SOUNDPAD_M8_STEP" => name,
+                        "SOUNDPAD_M8_SEARCH_VIEW" => view?,
+                        _ => return None,
+                    }
+                    .into(),
+                )
+            })
+        };
+        assert_eq!(parse(Some(action.before())).unwrap().step, step);
+        assert!(parse(None).is_err());
+        assert!(parse(Some("unknown")).is_err());
+        assert!(parse(Some("closed")).is_err());
+        assert!(parse(Some("accent-observed")).is_err());
+        previous = Some(step);
+    }
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
@@ -1014,6 +1216,12 @@ fn dedicated_approval_is_narrow_and_selection_is_single_purpose() {
         ("BUILD", "4.0.36"),
         ("CLIPS", "m8-clips-../clips"),
         ("SESSION", "0"),
+        ("SESSION", "01"),
+        ("SESSION", "+1"),
+        ("LIMIT", "category-once"),
+        ("P09", "operator-stop-and-restart"),
+        ("SEARCH_VIEW", "punctuation-exact"),
+        ("SCRATCH", "remove-verified-empty-root-13-once"),
         ("STEP", "remove-from-disk"),
         ("STEP", "duplicate"),
         ("SELECTION", "subset"),

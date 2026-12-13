@@ -484,10 +484,16 @@ At that checkpoint live work remained read-only pending restoration evidence and
 
 ### M8 dedicated Steam qualification
 
-The operator confirmed the development library and UI history are disposable. The [narrow grant and baseline](docs/M8_LAB.md) supersede the earlier saved-list and snapshot requirements on this profile. Keep generated media and one-use receipts intact. [Live evidence](docs/M8_LIVE.md) covers the synthetic controls, 17 attempted mutation forms, first failures, independent observations and exact revision bindings. No authorization for audio, restarts, disk deletion, merging or release. Keep [draft #12](https://github.com/beaterlabs/soundpad-sdk/pull/12) open.
+The operator confirmed the development library and UI history are disposable. The [narrow grant and baseline](docs/M8_LAB.md) supersede the earlier saved-list and snapshot requirements on this profile. Keep generated media and one-use receipts intact. [Live evidence](docs/M8_LIVE.md) initially covered the synthetic controls, 17 attempted mutation forms, first failures, independent observations and exact revision bindings. No authorization for audio, restarts, disk deletion, merging or release. Keep [draft #12](https://github.com/beaterlabs/soundpad-sdk/pull/12) open.
 
 ### M8 recovery follow-up
 
 At `2b9002b3e90a4056e31437be2edbd300ebeb0c62`, the first ping window elapsed without an exit. A new, separately authorized local window observed an operator restart and a preflight loss before the next ping. A fresh client verified all 1,201 entries. Both grants are spent. The [record](docs/M8_LIVE.md#operator-recovery-windows) retains both failures and separates the synthetic continuation test from live qualification. Keep process control external, use the [one-shot controller](docs/M8_LAB.md#partial-list-recovery) only after fresh approval and leave PR #12 as a draft.
 
 At `7c8a8a7a54d7c71f640061c1b8a9e07a551489bd`, the [third operator window](docs/M8_LIVE.md#operator-list-window) ended with a complete reply after exit and failed the interruption requirement. The operator restored the same installation once. The [new synthetic regression](docs/M8_LIVE.md#buffered-reply-regression) checks recovery following this distinct sequence. All three P09 grants are spent. The dedicated synthetic list and UI authorization remains in effect. Preserve the live failure and the separate fresh-client persistence result.
+
+### M8 retained library and limit recovery
+
+The [retained inventory follow-up](docs/M8_LIVE.md#retained-inventory-follow-up) brings Steam paid attempts to 19/19 queries and 18/39 mutations. The separately authorized empty test category was removed once. Independent comparison matched the original 1,201 entries and twelve categories. A stale category lookup returned R-204. Same-client recovery from a local response limit passed. Process interruption remains open. The punctuation search stopped without a verified UI effect. The operator's corrected observation supersedes the initial reply. Do not continue from that receipt.
+
+The [review and gates](docs/M8_LIVE.md#follow-up-verification) cover both compilers, boundary sizes, one-use controls and package inventory. Retain prior failures, all release obligations, both standalone profiles, native macOS and final-revision live qualification. Keep PR #12 in draft.

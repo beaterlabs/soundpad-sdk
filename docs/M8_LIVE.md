@@ -1,14 +1,14 @@
 # M8 populated Steam qualification
 
-**Partial, 2026-12-13.** The operator identified this dedicated Steam paid 4.0.35 installation and visibly empty All sounds view before inspection. The [grant](M8_LAB.md#current-authorization) permits synthetic list edits, category creation and disposable UI changes. No backup drill is needed on this profile. No playback, recording, device, volume, license, registry, personal file or physical deletion changes were made. Both the [ping restart](#operator-recovery-windows) and the [later restoration](#operator-list-window) were separately authorized. Keep the corpus, both controls and receipts in place. **Do not run `cargo clean` on their containing directory** while Soundpad references the media.
+**Partial, 2026-12-13.** The operator identified this dedicated Steam paid 4.0.35 installation and visibly empty All sounds view before inspection. The [grant](M8_LAB.md#current-authorization) permits synthetic list edits, category creation and disposable UI changes. No backup drill is needed on this profile. No playback, recording, device, volume, license, registry, personal file or physical deletion changes were made. Both the [ping restart](#operator-recovery-windows) and the [later restoration](#operator-list-window) were separately authorized. The [single empty category removal](#scratch-category-and-stale-index) had separate approval, now spent. Keep the corpus, both controls and receipts in place. **Do not run `cargo clean` on their containing directory** while Soundpad references the media.
 
 | Profile | Queries attempted | Mutations attempted | Qualification |
 | --- | ---: | ---: | --- |
-| Steam paid 4.0.35, RC 1.1.2 | 19/19 | 17/39 | 36/58 forms have observations. Several failed or have incomplete effects. |
+| Steam paid 4.0.35, RC 1.1.2 | 19/19 | 18/39 | 37/58 forms have observations. Several failed or have incomplete effects. |
 | Standalone paid | 0/19 | 0/39 | Separate provisioned session required |
 | Standalone trial | 0/19 | 0/39 | Separate provisioned session required. Retain all four SDK trial denials. |
 
-The [empty checkpoint](M8_COMPATIBILITY.md#live-form-coverage) records the 19 queries. The mutation IDs attempted here were I-11–17, I-31–35, I-45, I-46 and I-49–51. The remaining 22 are I-01–10, I-36, I-39–40, I-42–44, I-47–48, I-52 and I-55–57. Preserve every untested variant in the [register](M8_MUTATIONS.md), including the original Unicode and icon scenarios. No release or merge approval follows from this coverage.
+The [empty checkpoint](M8_COMPATIBILITY.md#live-form-coverage) records the 19 queries. The mutation IDs attempted here were I-11–17, I-31–35, I-45, I-46 and I-49–52. The remaining 21 are I-01–10, I-36, I-39–40, I-42–44, I-47–48 and I-55–57. Preserve every untested variant in the [register](M8_MUTATIONS.md), including the original Unicode and icon scenarios. No release or merge approval follows from this coverage.
 
 ## Independent baseline and methods
 
@@ -233,6 +233,69 @@ foreach ($i in 1..100) {
 The new watchdog case passed all 100 repetitions per compiler at the corrected code tree. Every retained trace reported 258,332 bytes, Win32 109 and 16 writes. Both also passed 50 repetitions of the original six-scenario native case, the scripted case and all four M7 recovery cases. Each passed the [Windows gates](M8_COMPATIBILITY.md#synthetic-and-engineering-checks) with 261 library tests (17 ignored), eight integration tests (three ignored), three doctests and 16 nonempty filters including 51 transport and 19 M8 cases. Both passed 100 L48, 20 lifecycle and 10 t17 runs. Both [package and Apple Silicon cross-checks](M8_COMPATIBILITY.md#synthetic-and-packaging-evidence) passed with 82 archive files, 75 matching Rust sources and only library and benchmark targets. Pinned fmt and Clippy, docs, Actionlint, the controller self-test, both corpora, control hashes and dependency policy passed with the same versions and RustSec revision as above.
 
 Both compilers passed 25 benchmark rows, five profile workloads and the [two deterministic campaigns](TESTING.md#bounded-synthetic-campaigns) of 100,000 inputs each. Both fake-pipe benchmarks observed 80 handles before connection, 88 connected and 80 settled. These are smoke checks. The historical performance and live resource findings remain open.
+
+## Retained inventory follow-up
+
+All times in this section are UTC on 2026-12-13. The base was [80faaf4](https://github.com/beaterlabs/soundpad-sdk/commit/80faaf402907e29774e62cc8dc0ec5c8a3cd5fff). Its [CI](https://github.com/beaterlabs/soundpad-sdk/actions/runs/49148153553) used merge `e623059e14a371b7eae1ff467f4a5b19b5ac72b8`. Windows passed 261 library and 55 lifecycle cases per toolchain, Ubuntu 201 and 40. Both passed eight integration and three doc cases per compiler. Dependency policy passed. [Native macOS](https://github.com/beaterlabs/soundpad-sdk/actions/runs/49148153553/job/151188587684) ended unassigned at 18:54:15 with zero steps. The run failed. No retry requested.
+
+The live probes used Rust 1.100.1, the [same shell, profile, corpus and exact selectors](#commands-and-source-identity) and the same Steam paid 4.0.35 process as the last restoration. Checked start time, image path and SHA-256, responsive enabled window and build. The local Git input trees below use the temporary index method above. The first two replace only `tests/lab/steam.rs` and `tests/lab/steam/scratch.rs`. The others also replace `src/transport/windows/tests/m8/interrupted_list.rs` and its child `interrupted_list/category_limit.rs`. No live operations were repeated to update evidence.
+
+The independent [bounded observer](#independent-baseline-and-methods) now used both category flags, compared the manifest paths, titles and indexes in order B,C,D,4…1200,C, checked ten roots and both children, compared all default members in order 3,1,2,4…1200 and Subset member 1201 with the corresponding global XML nodes, then verified the next product reply. At 19:22:47.620 the list was 257,173 bytes in 63 reads and the categories were 276,296 bytes in 68 reads. The SDK `member` inventory passed at 19:22:55–56. Kept a private SHA-256 of the UTF-8 serialization of the two XML documents separated by a space. Independent comparisons used the same XML reader and serialization throughout. File verification used `python -I scripts/m8-fixtures.py --verify-controls m8-clips-gwh2_2ve`.
+
+### Scratch category and stale index
+
+The operator separately authorized removal of exactly one new empty root named `M8-index-check`. The following cases used the individual `steam::disposable_step` command with the recorded session and the indicated `STEP` and `SCRATCH` values. The first build needed an explicit child module path. At 19:23:21.878 missing `APPROVAL` stopped setup before reservation or connection. No command was sent.
+
+| Time | Local tree and settings | Result |
+| --- | --- | --- |
+| 19:23:31.799–32.572 | `b358b61703a12741dc0a2955a4b495d33d103b06`, `create-index-check`, `create-new-root-once` | I-45 acknowledged once. **Failed** the postcondition `unsafe scratch target`. The test expected explicit type zero. Stopped without replay or removal. |
+| 19:23:45.401 | Independent read-only comparison | New root 13 had no children, sounds, type or hidden attribute. Direct `GetCategory(13, true, true)` returned 1,585 bytes. The node matched the one in the 277,815-byte tree. Excluding only this node in memory reproduced the baseline digest. |
+| 19:24:51.180–51.885 | `470e48aeceb280f94b408ed630297736d14d1c4e`, `inspect-index-check`, `independent-xml-matched-root-13` | Independent review cleared a read-only reconciliation. The revised fixture requires absence of both attributes and rejects explicit zero or false. Exact direct and tree comparison passed. |
+| 19:24:58.985–59.923 | Same revised tree, `remove-index-check`, `remove-verified-empty-root-13-once` | I-52 submitted once after verifying both receipts, the target and the retained layout again. Acknowledged. Existing nodes and membership unchanged. Stale direct lookup returned R-204, `Parse`, `MayHaveExecuted`. Full list checks on that client and fixture verification passed. |
+| 19:25:04.249 | Independent comparison | Original normalized digest restored, with all 1,201 entries and twelve original category nodes. |
+
+The [vendor API](https://www.leppsoft.com/soundpad/en/rc/) and [Java reference](https://www.leppsoft.com/soundpad/files/rc/SoundpadRemoteControl.java) describe indexed removal. This one observation cannot establish general stale-index semantics, reuse rules or effects on a populated subtree. The authorization is spent.
+
+### Category response limit
+
+At 19:27:59.188 the independent inventory again matched the baseline. At 19:27:59.595–59.750 tree `b6172a21b46c46205cc41c96f0910b8ecfd227e4` passed one read-only instrumented case with the `member` settings, `LIMIT=category-once`, no edit approval and no operator interruption.
+
+```powershell
+cargo +1.100.1 test --locked --lib transport::windows::tests::m8::interrupted_list::category_limit::member_response_limit -- --exact --ignored --nocapture --test-threads=1
+```
+
+A test client capped at 262,144 bytes made 64 read preparations for `GetCategories(true, true)` and failed with `ResponseTooLarge` at `Read`, `MayHaveExecuted`, without a Win32 error. The old capability snapshot was revoked after 11 writes. After retirement settled, the same client sent a distinct version getter on a newer generation, verified build, RC, edition and count, and settled at shutdown after 20 writes. No replay. Soundpad process handle samples were 756 and 762 around the two connections. Keep P08 attribution open. This qualifies local limit recovery on this fixture only. A live read interrupted by process exit remains outstanding.
+
+### Search observation
+
+At 19:32:18.685 the independent inventory matched. At 19:32:29.444–30.315 tree `0915edfae61341aa1e13706cc2a97fe110ad7a38` ran `steam::disposable_step` with `STEP=term-punctuation` and `SEARCH_VIEW=closed`. I-11 acknowledged `M8,(q)` once and the inventory and media checks passed. The earlier journal's submission line recorded intent before the category precheck. The subsequent acknowledgement establishes a reply.
+
+**UI effect unverified.** Windows UI Automation exposed no readable Edit control before or after, including a check of same-process top-level windows after submission. Using absence of such a control as evidence of a closed field was insufficient. The operator initially indicated an exact match and then explicitly corrected that answer to **No**. Neither the displayed text nor the reason for the discrepancy is established. Stopped without any length, accent, reset or repeat call. The reviewed guard now requires an explicit operator attestation of the visible precondition and stores that attestation before submission. It rejects the old receipt even with a new assertion. No production grammar or encoding change follows.
+
+| Private journal | SHA-256 |
+| --- | --- |
+| Scratch creation | `b72eefc201d3604b64db5be372276ae5ee0e64817500be3c36b69b60ebdeb6ed` |
+| Read-only inspection | `663e688e4712467659e6661e9fc461e5a1de7a2e47a054698c1b5c90f024e882` |
+| Empty root removal | `ffc339990d9b2c8410739b1aced415dc31bc00bf344bdd32e676109b78547449` |
+| Response limit | `a23db4c20795360786a0b2c556da86a69ed5b2e082aa54c20de4a4c2f0b83799` |
+| Punctuation search | `90cdfb67349f3874c9e108443b2d0980dfb6534e04e5ff87c9ef317743309917` |
+
+### Follow-up verification
+
+An initial category limit build failed E0271/E0308 on the test hook return type. The corrected hook retains the original operator pause and boolean result. Independent review approved the scratch controls, revised inspection, synthetic limit tests and search preconditions in separate steps. Review also flagged the distinction between intent and dispatch and required stopping on an unobservable or mismatched field. The final four-file Rust tree `53d79ab434747da3e4916efa1d7d0aebaf7ed1e7` passed independent review. Including the embedded matrix and register yields test input tree `c6930a132718cd202f6b6165c794f311075269c7`. The guard regressions reject an old or failed receipt, stale flags, malformed session ticks and nonempty or ambiguous targets. Runtime logic, FFI, deadlines and default limits are unchanged.
+
+Both Windows toolchains (1.100.1 and 1.88.0) passed the [exact engineering commands](M8_COMPATIBILITY.md#synthetic-and-engineering-checks), with warnings denied. Each passed 262 library cases (18 ignored), 11 integration cases (three ignored), three doctests and all 16 nonempty filters including 52 transport, 55 lifecycle and 20 M8 cases. Pinned fmt and Clippy passed. [Packaging and Apple Silicon cross-checks](M8_COMPATIBILITY.md#synthetic-and-packaging-evidence) passed with 83 files, including 76 matching Rust source hashes. Only the library and benchmark appeared in extracted metadata. The checkout-only warning is expected. No `tests/`, scripts, receipts or media shipped. Actionlint 1.7.12, cargo-deny 0.22.3 with RustSec `9af89d8dc6de67777f9d58b78106c8add835ea2b`, the offline controller and both fixture corpora passed.
+
+Run the [offline checks](M8_LAB.md#offline-checks), then use the [selected test executable](#buffered-reply-regression) with `SOUNDPAD_M7_TRACE=1`. Run `& $exe $case --exact --nocapture --test-threads=1` 50 times per selector below. Check exactly one pass per invocation. Both compilers passed before the live limit experiment and again on the final input.
+
+- Prefix each case with `transport::windows::tests::m8::interrupted_list::`.
+- `category_limit::native_category_limit_recovery` exercised 262,143, 262,144, 262,145 and 276,296 bytes. Only the larger two triggered recovery with 64 preparations. Exactly one category request in every ledger.
+- `native_list_recovery_requires_a_partial_reply_and_new_generation` retained all six scenarios and rejected successful completion as interruption.
+- `buffered_close_then_distinct_recovery` retained the watchdog and required the three trace fields above.
+
+Each compiler passed 100 L48, 20 lifecycle and ten isolated t17 executions. Each produced 25 benchmark rows with fake-pipe process handles 80 → 88 → 80. The [two deterministic campaigns and five child workloads](TESTING.md#bounded-synthetic-campaigns) completed on both compilers, 100,000 inputs per campaign. The largest sampled private memory was in the text case, 34,562,048 bytes on 1.100.1 and 34,603,008 on 1.88.0. The pipe workloads peaked at 81 process handles and seven threads. Keep the historical p95 findings and allocation attribution open.
+
+For P08, a passive PowerShell 7.7.1 sample used `Get-Process Soundpad` once per iteration, 13 observations with `Start-Sleep -Seconds 10` between them. Checked one responsive PID and matching start time throughout. From 19:39:23.200 through 19:40:23.268 the seven samples reported 768 handles, seven threads, 66,048,000 private bytes and 89,485,312 working set bytes. From 19:40:33.283 through 19:41:23.337 the six samples reported 772 handles, eight threads, 66,134,016 private bytes and 89,542,656 working set bytes. Total processor time increased by 1,140.625 ms across the window. The observer opened no pipe. This demonstrates baseline variation during local engineering work. It cannot explain the earlier increases per connection or attribute activity to specific components.
 
 ## Remaining work
 
