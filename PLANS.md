@@ -404,3 +404,39 @@ M7.3 classified the earlier native fake-pipe ping flag as measurement variabilit
 The accepted API, W-01–W-58, production lifecycle and resource limits, production FFI, native engine and retirement coordinator, dependency graph and CI remain in force. Carry forward deferred fuzzing, external profiling and per-class handle, task, CPU, allocation and retained-memory evidence. Real Soundpad qualification still includes P10, P12, P14 and the remaining P02–P14 probes, I-01–I-58, standalone paid and trial compatibility, large real responses, live recovery and sustained resource use. All four production registry sources remain `SourceUnqualified`. ADR 0002 stays provisional. The repository is private, MIT-licensed and `publish = false`. Every stable release gate remains in force. [Release gates](docs/QUALITY_GATES.md#release-gates)
 
 Staged acceptance is contingent on all four jobs passing on this single documentation-only main revision. The exact final revision and run are reported in the maintainer handoff.
+
+## M7 pending-read test follow-up on 2026-12-13
+
+The clean checkout and `git ls-remote --exit-code origin refs/heads/main` agreed on `a4ca8056328bd850dac25a0a79a1d36fa823dcd4`. All four jobs passed on attempt one of both the [acceptance push](https://github.com/beaterlabs/soundpad-sdk/actions/runs/47668526356) and the [manual run](https://github.com/beaterlabs/soundpad-sdk/actions/runs/48241590390). Local branch `test/m7-read-ordering` starts at that revision. PRs #8–#10 remain closed and unmerged.
+
+### Reproduction and independent review
+
+The ordinary baseline passed on Windows x64. In a separate local copy of its 74 source, manifest and package inputs, only `src/transport/windows/tests/m7_prolonged.rs` was instrumented. The existing `on_after_prepare_before_read` hook signaled preparation and yielded until the token was canceled or three seconds elapsed. Each test waited for both the ping and preparation before starting teardown. The owner could then observe cancellation before submitting `ReadFile` and skip the pending-read drain path.
+
+On both toolchains the diagnostic run failed exactly two tests, each on its **first** iteration (current-thread runtime drop and early shutdown). The trace was preparation `(71, 1)`, teardown initiation `(73, 1)`, cancellation before submission `(72, 1)`, then no pre-drain signal `(74, 0)`. Neither test reached its second iteration. The idle control passed. The diagnostic copy is outside Git. With `$rust` set to each version below, the isolated control command was
+
+```powershell
+$env:CARGO_TARGET_DIR = Join-Path (Resolve-Path target).Path "m7-control-$rust"
+cargo "+$rust" test --manifest-path target/m7-ordering-a4ca805/Cargo.toml --locked --lib m7_prolonged_ -- --nocapture --test-threads=1
+```
+
+The [prolonged cleanup tests](docs/TESTING.md#m7-synthetic-qualification) now force receipt before submission, check for premature notification and wait for the test-only owner notification from `ReadStep::Pending`. The production transport, cancellation and settlement paths, FFI, dependencies and deadlines are unchanged. A shared Cargo target initially reused the diagnostic executable, identifiable by its experiment-only trace. That result was excluded. The regular target was rebuilt and passed, and verification used separate target directories per toolchain.
+
+A separate Codex reviewer inspected the complete five-file diff against `a4ca805`, the diagnostic instrumentation and the native submission and cancellation paths. Review passed with no defects. The new notification uses `try_send` under `cfg(test)`. Each iteration has fresh one-slot channels and bounded receive waits. The single submit permit goes into an empty channel, and the native owner can progress outside Tokio. All prior delivery, revocation, shutdown, settlement, single-write, handle equality and watchdog checks remain. The reviewer's documentation suggestion is reflected in the first-iteration limits above. The implementing agent ran the tests.
+
+### Local Windows verification
+
+Windows 11 Pro 10.0.26300, `x86_64-pc-windows-msvc`. For each version (`$rust = '1.100.1'` and `$rust = '1.88.0'`), set `$env:RUSTFLAGS = '-D warnings'`, `$env:RUSTDOCFLAGS = '-D warnings'` and `$env:CARGO_TARGET_DIR = Join-Path (Resolve-Path target).Path "m7-verified-$rust"`. Both corrected tests completed both iterations. Counts below apply per toolchain unless specified.
+
+| Commands | Outcome |
+| --- | --- |
+| `cargo "+$rust" metadata --locked --no-deps --format-version 1`, `cargo "+$rust" check --locked --all-targets --all-features --quiet`, `cargo "+$rust" doc --locked --no-deps --all-features --quiet` | Passed. Pinned `cargo fmt --all -- --check` and `cargo +1.100.1 clippy --locked --all-targets --all-features --quiet -- -D warnings` passed. |
+| `cargo "+$rust" test --locked --all-targets --all-features --no-run --quiet`, `cargo "+$rust" test --locked --all-targets --all-features --quiet`, `cargo "+$rust" test --locked --doc --all-features --quiet` | 242 passed, five ignored and three doctests passed. |
+| `cargo "+$rust" test --locked --lib --quiet $filter -- --list` then `cargo "+$rust" test --locked --lib --quiet $filter` | `protocol` 41, `transport` 45, `lifecycle` 55, `m5_wrappers` 63, `m5_native` 4, `discovery::tests::` 10, `discovery::windows::ffi::tests::` 3, `client::tests::capabilities::` 21, `m6_capabilities::` 3, `transport::audit::` 2, `m7_watchdog` 3, `m7_limits` 5, `m7_workload` 2, `m7_recovery` 4 and `m7_prolonged` 3 passed. |
+| With `$env:SOUNDPAD_M7_TRACE = '1'`, `cargo "+$rust" test --locked --lib m7_prolonged -- --nocapture --test-threads=1` and `cargo "+$rust" test --locked --lib --no-run --message-format=json`, then `& $exe m7_prolonged --nocapture` 25 times using the unique reported library test executable | Three cases passed in every run. Each trace included both deadline branches and the late cleanup timeout. |
+| `pwsh -NoProfile -File scripts/m7-history.ps1 -Toolchain $rust` | Passed 100 L48 runs, 20 lifecycle suites and 10 isolated `t17` runs. |
+| `pwsh -NoProfile -File scripts/m7-bench.ps1 -Toolchain $rust` | Both toolchains produced 25 sample rows each. Native process handles returned to baseline in the initial runs (85 → 93 → 85) and the formal reruns (79 → 87 → 79). No comparative performance claim. |
+| `cargo deny --locked check`, `actionlint .github/workflows/ci.yml` | All four policy categories passed with cargo-deny 0.22.3 and RustSec `9af89d8dc6de67777f9d58b78106c8add835ea2b`. Actionlint 1.7.12 passed. |
+| `cargo package --locked --list --allow-dirty`, `cargo package --locked --allow-dirty --offline`, `git diff --check a4ca805`, `git diff --stat a4ca805`, `git diff --no-ext-diff a4ca805` | Pinned package build and archive inventory passed with 76 members including 69 Rust files. The complete diff covers only this record, `docs/TESTING.md`, the test hook in `engine.rs`, the fixture comment in `fake_server.rs` and the two tests in `m7_prolonged.rs`. Whitespace check passed. |
+
+These synthetic checks establish the fixture race and correction within the tested schedules. Historical CI attribution remains open. A long scheduling delay can still exhaust the unchanged deadlines. Hosted results belong to the PR for the exact revision. Live Soundpad, broader M7 monitoring and release obligations remain separate.
