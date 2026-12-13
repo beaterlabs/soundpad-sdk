@@ -155,18 +155,19 @@ enum Scenario {
     WrongCount,
 }
 
+const IDENTITY: [(&[u8], &[u8]); 7] = [
+    (b"GetRemoteControlVersion()", b"1.1.2"),
+    (b"GetVersion()", b"4.0.35"),
+    (b"IsTrial()", b"0"),
+    (b"IsAlive()", b"R-200"),
+    (b"GetRemoteControlVersion()", b"1.1.2"),
+    (b"GetVersion()", b"4.0.35"),
+    (b"IsTrial()", b"0"),
+];
+
 #[test]
 fn native_list_recovery_requires_a_partial_reply_and_new_generation() {
     use Scenario::*;
-    const IDENTITY: [(&[u8], &[u8]); 7] = [
-        (b"GetRemoteControlVersion()", b"1.1.2"),
-        (b"GetVersion()", b"4.0.35"),
-        (b"IsTrial()", b"0"),
-        (b"IsAlive()", b"R-200"),
-        (b"GetRemoteControlVersion()", b"1.1.2"),
-        (b"GetVersion()", b"4.0.35"),
-        (b"IsTrial()", b"0"),
-    ];
     for scenario in [
         Interrupted,
         Complete,
@@ -290,6 +291,146 @@ fn native_list_recovery_requires_a_partial_reply_and_new_generation() {
             usize::from(scenario != WrongCount)
         );
     }
+}
+
+#[test]
+fn buffered_close_then_distinct_recovery() {
+    use super::super::fake_server::unique_test_pipe_name;
+    use super::super::ffi::TestPipeServer;
+    use crate::transport::windows::ffi::ManualResetEvent;
+    use crate::{DeliveryCertainty, ErrorStage};
+
+    use crate::test_support::watchdog::{NATIVE_BUDGET, child_mode, event, isolated};
+
+    // A bounded child owns both peer threads, even if either endpoint panics.
+    const CHILD: &str = "SOUNDPAD_M8_BUFFERED_CLOSE";
+    if child_mode(CHILD).is_none() {
+        isolated(
+            "transport::windows::tests::m8::interrupted_list::buffered_close_then_distinct_recovery",
+            (CHILD, "1"),
+            NATIVE_BUDGET,
+        );
+        return;
+    }
+
+    let name = unique_test_pipe_name("buffered_close");
+    let serve = |last: bool| {
+        let mut pipe = TestPipeServer::create(
+            &name,
+            ServerPipeSpec {
+                out_buffer_bytes: 524_288,
+                ..ServerPipeSpec::default()
+            },
+        )
+        .unwrap();
+        let (send, recv) = mpsc::sync_channel(1);
+        let (ack, done) = mpsc::sync_channel(1);
+        let task = std::thread::spawn(move || {
+            let cancel = ManualResetEvent::new_unsignaled().unwrap();
+            assert!(pipe.accept_overlapped(&cancel, 5000).unwrap());
+            let mut exchange = |req: &[u8], rep: &[u8]| {
+                let actual = pipe
+                    .read_single_message(&cancel, 4096, 5000)
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(actual, req);
+                pipe.write_single_message(&cancel, rep, 5000).unwrap();
+            };
+            if last {
+                exchange(b"GetVersion()", b"4.0.35");
+            }
+            for (q, a) in IDENTITY {
+                exchange(q, a);
+            }
+            if !last {
+                let mut xml = String::from("<Soundlist>");
+                for i in 1..=1201 {
+                    xml.push_str(&format!(
+                        "<Sound index=\"{i}\" title=\"{}\"/>",
+                        "a".repeat(186)
+                    ));
+                }
+                xml.push_str("</Soundlist>");
+                assert_eq!(xml.len(), 258_332);
+                event(91, xml.len() as u64);
+                exchange(b"GetSoundlist()", xml.as_bytes());
+            }
+            recv.recv_timeout(WAIT).unwrap();
+            // Close the owned handle after the write and first read settle.
+            // Explicit disconnect would discard the unread remainder here.
+            drop(pipe);
+            ack.try_send(()).unwrap();
+        });
+        (send, done, task)
+    };
+    let (close, closed, first) = serve(false);
+    let closed = Mutex::new(closed);
+    let writes = Arc::new(AtomicUsize::new(0));
+    let armed = Arc::new(AtomicBool::new(false));
+    let hooks = TestOwnerHooks {
+        write_call_counter: Some(writes.clone()),
+        on_after_prepare_before_read: Some({
+            let armed = armed.clone();
+            let reads = AtomicUsize::new(0);
+            Arc::new(move |_| {
+                if armed.load(Ordering::Acquire) && reads.fetch_add(1, Ordering::Relaxed) == 1 {
+                    close.try_send(()).unwrap();
+                    closed.lock().unwrap().recv_timeout(WAIT).unwrap();
+                }
+            })
+        }),
+        ..TestOwnerHooks::default()
+    };
+    let coordinator = RetirementCoordinator::new();
+    let backend = TestPipeTransportBackend::new_with_hooks(&name, coordinator.clone(), hooks);
+    let plan = Plan::parse("steam-paid", "4.0.35", "identity", None).unwrap();
+    runtime().block_on(async {
+        let client = Client::connect_with_backend(ClientConfig::default(), Arc::new(backend))
+            .await
+            .unwrap();
+        verify(&client, &plan).await.unwrap();
+        let old = client.capability_snapshot().unwrap();
+        let generation = coordinator.snapshot().unwrap().0.unwrap();
+        armed.store(true, Ordering::Release);
+        let list = client.sound_list().await.unwrap();
+        armed.store(false, Ordering::Release);
+        first.join().unwrap();
+        assert_eq!(list.sounds().len(), 1201);
+        let title = "a".repeat(186);
+        for (i, sound) in list.sounds().iter().enumerate() {
+            assert_eq!(sound.index().get() as usize, i + 1);
+            assert_eq!(sound.title(), Some(title.as_str()));
+        }
+        assert!(client.is_current_capability_snapshot(&old));
+        assert_eq!(writes.load(Ordering::Acquire), 8);
+        let loss = client.ping().await.unwrap_err();
+        event(92, u64::from(loss.win32_code().unwrap()));
+        assert_eq!(loss.kind(), &ErrorKind::ServerClosed);
+        assert_eq!(loss.command(), Some("IsAlive"));
+        assert_eq!(loss.stage(), ErrorStage::PreflightPeek);
+        assert_eq!(loss.delivery_certainty(), DeliveryCertainty::NotSent);
+        assert!(matches!(loss.win32_code(), Some(109 | 230 | 232 | 233)));
+        assert!(!client.is_current_capability_snapshot(&old));
+        assert!(client.capability_snapshot().is_none());
+        assert_eq!(writes.load(Ordering::Acquire), 8);
+        coordinator
+            .wait_until_settled_by(Instant::now() + WAIT)
+            .await
+            .unwrap();
+        assert_eq!(coordinator.snapshot(), Ok((None, None, false)));
+        let (finish, done, second) = serve(true);
+        assert_eq!(client.product_version().await.unwrap().as_str(), "4.0.35");
+        assert!(coordinator.snapshot().unwrap().0.unwrap() > generation);
+        verify(&client, &plan).await.unwrap();
+        assert!(!client.is_current_capability_snapshot(&old));
+        assert_eq!(writes.load(Ordering::Acquire), 16);
+        client.shutdown().await.unwrap();
+        assert_eq!(coordinator.snapshot(), Ok((None, None, false)));
+        finish.try_send(()).unwrap();
+        done.recv_timeout(WAIT).unwrap();
+        second.join().unwrap();
+        event(93, writes.load(Ordering::Acquire) as u64);
+    });
 }
 
 // The controller supplies fresh, single-session receipts in a trusted local

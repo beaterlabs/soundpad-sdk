@@ -64,11 +64,11 @@ P03, P05 and P06 input variants on the dedicated Steam profile stay within the a
 
 ## Partial-list recovery
 
-Use this **separate instrumented P09 case** only with new permission for one operator-managed exit and restart. The [two earlier grants](M8_LIVE.md#operator-recovery-windows) are spent. Keep the original ping probe and all normal request deadlines unchanged. A stopped application may still have a complete response buffered, or it may wait for a reader to drain. Either can make this experiment inconclusive. Never force an exit or repeat a command.
+Use this **separate instrumented P09 case** only with new permission for one operator-managed exit and restart. The [two ping grants](M8_LIVE.md#operator-recovery-windows) and [one partial-list grant](M8_LIVE.md#operator-list-window) are spent. The list completed after exit. Do not repeat that maneuver to seek a pass. Keep the original ping probe and all normal request deadlines unchanged. A stopped application may still have a complete response buffered, or it may wait for a reader to drain. Either can make this experiment inconclusive. Never force an exit or repeat a command.
 
 ### Offline checks
 
-Use both pinned compilers in turn with the [normal Windows settings](M8_COMPATIBILITY.md#synthetic-and-engineering-checks). No operator, Soundpad process or audio device is needed. The ordinary test runs against a private fake server. Confirm two tests pass and one is ignored in the first Cargo filter. Confirm one exact test in the second.
+Use both pinned compilers in turn with the [normal Windows settings](M8_COMPATIBILITY.md#synthetic-and-engineering-checks). No operator, Soundpad process or audio device is needed. The ordinary test runs against a private fake server. Confirm three tests pass and one is ignored in the first Cargo filter. Confirm one exact test in the second.
 
 ```powershell
 pwsh -NoProfile -File scripts/m8-recovery.ps1 -SelfTest
@@ -76,7 +76,9 @@ cargo "+$rust" test --locked --lib interrupted_list -- --test-threads=1
 cargo "+$rust" test --locked --lib test_support::m8_tests::recovery::scripted_interruption_requires_read_loss_fresh_identity_and_one_reconnect -- --exact --test-threads=1
 ```
 
-### Future approved window
+The [buffered reply regression](M8_LIVE.md#buffered-reply-regression) runs under the existing test watchdog on an isolated Windows pipe. A complete reply, unsent next ping and later reconnection are distinct from loss during a reply. Keep the original rejection of a complete list in the live interruption case.
+
+### Operator window controls
 
 1. Use one trusted, local, clean checkout and an exclusive operator. Require the known disposable Steam paid 4.0.35 profile, RC 1.1.2, no playback, no recording, no pending dialog and the 1,201-entry member layout. Keep the exact approved commit and verified corpus basename in `$revision` and `$clips` respectively. Require enough local space for the journal. Do not use linked directories, shell overrides, other writers or preexisting approval variables.
 2. After explicit authorization, use a fresh PowerShell 7.4+ console at the checkout root. The single launch command is `pwsh -NoProfile -File scripts/m8-recovery.ps1 -ApproveOperatorInterruption -Revision $revision -Clips $clips`. Keep the console visible next to Soundpad. Type `START` only when ready. The [controller](../scripts/m8-recovery.ps1) checks the corpus offline, records the original process identity privately, checks the live inventory with `steam::control_inventory` and selects only `transport::windows::tests::m8::interrupted_list::operator_list_interruption` in the pinned test binary.
