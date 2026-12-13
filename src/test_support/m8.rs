@@ -1,6 +1,9 @@
 //! The same read-only program runs against a scripted Client and the opt-in integration client.
 #![forbid(unsafe_code)]
 
+#[path = "m8/retained.rs"]
+pub(crate) mod retained;
+
 use std::time::{Duration, Instant};
 
 use crate::{

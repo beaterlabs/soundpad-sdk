@@ -13,6 +13,7 @@ use crate::protocol::{
 use crate::{Client, ClientConfig};
 
 pub(crate) mod recovery;
+mod retained;
 
 #[test]
 fn shutdown_errors_fail_successful_runs_and_preserve_the_first_failure() {

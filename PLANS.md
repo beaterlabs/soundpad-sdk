@@ -462,6 +462,8 @@ The regular merge `096dbd7ca2ec3b923a5cff7090f7718f52e325a7` retained the accept
 
 ## M8 compatibility work in progress
 
+The [read-only P04/P10 extension](docs/M8_LIVE.md#retained-range-and-subtree-checks) verified range boundaries and a wrapped nested parent on the retained 1,202-entry Steam library. Preserve the first observer's failed bare-root comparison, the prior wrong-file insertion and every spent receipt. No new mutation form was attempted. Native macOS remains mandatory.
+
 The latest [P03 qualification](docs/M8_LIVE.md#wrong-file-insertion) identified a wrong-file insertion after acknowledgement and retained all 1,202 entries. The [client policy](docs/PROTOCOL.md#p03-file-insertion-policy) now rejects non-ASCII audio paths by default. Retain 37/58 Steam attempts, both untested standalone profiles, previous failures, blocked variants and all release gates. Draft #12 remains open.
 
 After post-merge verification, `git switch --no-track -c feat/m8-compatibility 096dbd7ca2ec3b923a5cff7090f7718f52e325a7` established the local baseline. The [M8 qualification record](docs/M8_COMPATIBILITY.md) separates vendor contracts, synthetic fixtures, read-only observations, profile gaps and work requiring authorization. Keep production discovery and protocol behavior unchanged until the corresponding evidence and review exist. No subsequent merge, live state change or release action is covered by PR #11 approval.

@@ -89,6 +89,8 @@ Keep fuzzing, external profiling and per-class resource evidence open. Live work
 
 ## M7 follow-up accepted and M8 in progress
 
+The [retained Steam window](M8_LIVE.md#retained-range-and-subtree-checks) qualified additional P04/P10 cases on one profile. The nested parent matched its subtree under all four flags. The independent reader verified a split UTF-8 scalar and checked the structure of the observed icons. Configured custom icons, other profiles and final-revision framing remain open.
+
 The [P03 pair](M8_LIVE.md#wrong-file-insertion) demonstrated an acknowledged wrong-file insertion on Steam paid 4.0.35. The client now defaults to ASCII audio paths on all three insertion forms. Preserve the failed I-46 variant and the read-only 1,202-entry observation. Unicode compatibility remains open.
 
 [PR #11](https://github.com/beaterlabs/soundpad-sdk/pull/11) merged the reviewed test correction `0831f91f5a2cab4b00204aa2190125b030cd487d` at `096dbd7ca2ec3b923a5cff7090f7718f52e325a7`. The two-parent merge preserved the qualified tree. [Main CI](https://github.com/beaterlabs/soundpad-sdk/actions/runs/49117097191) passed all four jobs. See the [acceptance record](../PLANS.md#m7-follow-up-acceptance-on-2026-12-13) for the exact checks. The correction makes the two test schedules deterministic at read submission. The earlier historical findings and outstanding release gates remain open.

@@ -12,6 +12,12 @@ Use [the observed 1,202-entry layout](M8_LIVE.md#wrong-file-insertion) for read-
 
 For this check use only the identity settings and `SCOPE=control-inventory`, `LAYOUT=latin-alternate` under the [read-only procedure](M8_LIVE.md#read-only-confirmation). Verify the file set before opening a pipe. Alternate and requested outcomes are separate explicit expectations. Never switch expectations until an independent observation has classified the result. No live harness opts into non-ASCII paths. Treat other Unicode insertion scenarios below as blocked until [request handling](PROTOCOL.md#p03-file-insertion-policy) is independently verified.
 
+### Retained range and category checks
+
+The `latin-alternate` inventory now includes [P04/P10 range and subtree comparisons](M8_LIVE.md#retained-range-and-subtree-checks). Keep the same five inventory settings above and the original exact selector. Do not enable any mutation setting. First confirm the private process identity, enabled main window, full corpus and pair, idle state and fixed 1,202-entry baseline. Verify the three additional [offline selections](TESTING.md#retained-steam-projections) on the candidate before any new live window. The measurements use the known ten roots and two children of this specific lab. An altered profile or edition requires a new independent expectation.
+
+Use one connection per SDK run. Stop on the first unexpected result, including a changed identity, count, member, field presence, icon value, stale snapshot or cleanup error. Retain the original error if shutdown also failed. Never use a range result alone as the inventory. Do not open any reported URL, decode icons in the SDK, reset search, replay an edit or add connections solely for handle sampling.
+
 ## Independent baseline and restoration
 
 1. Identify the operator-provisioned process and confirm a single stable PID, start time, executable, product/file version and visible idle session. Keep private identifiers and paths outside Git. Check RC 1.1.2, product 4.0.35, non-trial, stopped and recording position zero. No prompts or other writers. Compare the visibly empty initial All sounds view with independent read-only XML and with the SDK. For later stages verify the entire expected synthetic inventory, current category layout and the unchanged session.

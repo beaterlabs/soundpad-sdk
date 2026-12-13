@@ -47,6 +47,21 @@ The [integration target](../tests/soundpad_live.rs) has twelve ordinary checks a
 
 Run `cargo test --locked --test soundpad_live read_only -- --exact --ignored --test-threads=1` once per selected scope and check that exactly one case ran. Use `--nocapture` for sanitized evidence. Each run requires observed RC ≥ 1.1.2, product and trial evidence before proceeding. A count comparison checks consistency with the planned fixture. For populated runs also compare against an independently prepared list. The suite cannot establish provenance or verify an audio effect. The `read_only` test never dispatches mutations. Each ignored native probe requires separate exact selection. Use an empty list for byte-at-a-time reads. Each P09 stop/restart case requires separate approval. Run the [offline controller and native interruption checks](M8_LAB.md#partial-list-recovery) before proposing a partial-list window. The [additional buffered reply case](M8_LIVE.md#buffered-reply-regression) uses a watchdog child and only synthetic endpoints. See [commands and results](M8_COMPATIBILITY.md). Never run unfiltered ignored library tests against a live endpoint.
 
+### Retained Steam projections
+
+The [read-only inventory](M8_LAB.md#retained-range-and-category-checks) exercises the same [range and parent checks](../src/test_support/m8/retained.rs) as the [scripted regression](../src/test_support/m8_tests/retained.rs). Run the following separately on both Windows toolchains. Require exactly one passing selection each.
+
+```powershell
+foreach ($case in 'test_support::m8_tests::retained::retained_slices_and_wrapped_parent_stop_at_first_inconsistency',
+                  'transport::windows::tests::pipe_exchange::t03_single_large_server_message_read_in_tiny_client_chunks_with_multibyte_utf8',
+                  'transport::windows::tests::m5_api::m8_native_large_sound_list_preserves_structured_fields') {
+    cargo "+$rust" test --locked --lib $case -- --exact --test-threads=1
+    if ($LASTEXITCODE) { throw 'retained projection check failed' }
+}
+```
+
+The first selection is portable. It runs eighteen getter requests through the worker in the success case, checks the exact ledger and verifies retirement. Thirteen corrupted fixtures require a prefix ending at the first discrepancy. Keep the original trial, identity, one-use and integration guards. The two native tests cover fragmented UTF-8 and large structured response handling on fake pipes. The independent [live split](M8_LIVE.md#retained-range-and-subtree-checks) used a separate reader.
+
 ## Bounded synthetic campaigns
 
 The ordinary portable `protocol::tests::m8_corpus::synthetic_seed_replay` uses 18 synthetic seeds across all descriptors, exact and undersized byte budgets, Unicode, status and XML variants. Two additional ignored campaigns use the same seed table and deterministic xorshift32 stream starting at `0x4d380001`, 100,000 cases each. Each case edits a seed one to eight times. The encoder compares UTF-8 wire bytes, representability, preflight, output reuse and cap handling for search and root category creation. Invalid byte sequences become replacement characters only on the typed string input path. The parser receives raw bytes against a rotating descriptor and three structured response shapes (RC-23, RC-53 and RC-54). It checks encoding rejection, cap precedence and equality of typed outcomes under sufficient budgets. These bounded cases supplement the outstanding coverage-guided Unix nightly jobs. Preserve any failing seed and index before minimizing.

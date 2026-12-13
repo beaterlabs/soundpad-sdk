@@ -997,6 +997,16 @@ impl Ui {
 
 async fn inspect(client: &Client, root: &Path, rows: &[usize], plan: &m8::Plan) -> Result<()> {
     m8::verify(client, plan).await.map_err(|e| e.to_string())?;
+    let identity = client.capability_snapshot().ok_or("missing identity")?;
+    let retained = rows == latin::ALTERNATE;
+    if retained {
+        ensure(
+            identity.remote_control_version()
+                == Evidence::Observed(RemoteControlVersion::new(1, 1, 2)),
+            "retained RC drift",
+        )?;
+        scratch::idle(client, &identity).await?;
+    }
     let list = inventory(client, root, rows).await?;
     let all = list.sounds();
     let mut category_order: Vec<_> = all.iter().take(1200).collect();
@@ -1034,6 +1044,12 @@ async fn inspect(client: &Client, root: &Path, rows: &[usize], plan: &m8::Plan) 
             "range mismatch",
         )?;
     }
+    let mut projection = m8::retained::Projection::default();
+    if retained {
+        m8::retained::ranges(client, all)
+            .await
+            .map_err(|e| e.to_string())?;
+    }
     for fields in [
         CategoryFields::METADATA_ONLY,
         CategoryFields::WITH_SOUNDS,
@@ -1041,6 +1057,13 @@ async fn inspect(client: &Client, root: &Path, rows: &[usize], plan: &m8::Plan) 
         CategoryFields::WITH_SOUNDS_AND_ICONS,
     ] {
         let tree = client.categories(fields).await.map_err(redacted)?;
+        if retained {
+            verify_retained_names(&tree)?;
+            projection
+                .check(client, fields, &tree, all)
+                .await
+                .map_err(|e| e.to_string())?;
+        }
         if rows.len() > 1200 {
             let child = subset(&tree)?;
             if fields.with_sounds() {
@@ -1098,11 +1121,37 @@ async fn inspect(client: &Client, root: &Path, rows: &[usize], plan: &m8::Plan) 
         client.sound_file_count().await.map_err(redacted)? == rows.len() as u64,
         "final count",
     )?;
+    if retained {
+        scratch::idle(client, &identity).await?;
+        println!("P10 retained tail, parent and all four category projections matched");
+    }
     println!(
         "verified {} entries, metadata, suffix, ranges and both baseline categories",
         rows.len()
     );
     Ok(())
+}
+
+fn verify_retained_names(tree: &CategoryTree) -> Result<()> {
+    subset(tree)?;
+    let truncated = Grammar::Length256.name();
+    let expected = [
+        "M8 cafÃ©".to_owned(),
+        "M8 € café".to_owned(),
+        Grammar::Comma.name(),
+        Grammar::Parentheses.name(),
+        Grammar::Backslash.name(),
+        Grammar::Length64.name(),
+        truncated.chars().take(200).collect(),
+        Grammar::Spaces.name(),
+    ];
+    ensure(
+        tree.categories()
+            .skip(2)
+            .map(|root| root.name())
+            .eq(expected.iter().map(|name| Some(name.as_str()))),
+        "retained root name drift",
+    )
 }
 
 #[test]
@@ -1164,7 +1213,11 @@ fn control_inventory() -> Result<()> {
         .block_on(async {
             let client = Client::connect().await.map_err(redacted)?;
             let result = inspect(&client, &root, rows, &plan).await;
-            result.and(client.shutdown().await.map_err(redacted))
+            let shutdown = client.shutdown().await.map_err(redacted);
+            if let (Err(_), Err(error)) = (&result, &shutdown) {
+                eprintln!("inventory shutdown also failed: {error}");
+            }
+            result.and(shutdown)
         })
 }
 

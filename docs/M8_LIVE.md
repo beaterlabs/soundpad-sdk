@@ -405,6 +405,75 @@ Windows 11 x64, PowerShell 7.7.1. Set `RUSTFLAGS` and `RUSTDOCFLAGS` to `-D warn
 
 [CI for dcca65b](https://github.com/beaterlabs/soundpad-sdk/actions/runs/49156615011) tested merge `b0537e0d9390a674f747db29366417bc2c93a09d`, tree `f57b39e0a10e8ab40614c7eadb54cb7cc147fa71`. Windows passed 263 library and 55 lifecycle cases per pin. Ubuntu passed 201 and 40 respectively. Each passed 11 integration tests and three doctests per pin. Policy passed. [macOS 15 ARM64](https://github.com/beaterlabs/soundpad-sdk/actions/runs/49156615011/job/151215571251) ended unassigned at 20:14 UTC with zero steps. Overall failure, no rerun. The earlier Windows failures remain unexplained.
 
+## Retained range and subtree checks
+
+P03/P04/P10, 2026-12-13 UTC, same Windows x64 Steam paid 4.0.35 process and RC 1.1.2 as the [wrong-file observation](#wrong-file-insertion). The library remained at 1,202 entries in the `latin-alternate` layout throughout these checks. No edit, UI action, playback, recording, restart, fallback or cleanup of media. These checks extend I-23–25 and I-53–54. They leave the 37/58 attempted form count and failed insertion unchanged.
+
+### Independent reader and first failure
+
+The parent was [d866a063a6d0c0022f5fc475ce30421a8a7ed147](https://github.com/beaterlabs/soundpad-sdk/commit/d866a063a6d0c0022f5fc475ce30421a8a7ed147). The independent [PowerShell 7.7.1 reader](#independent-baseline-and-methods) opened the named pipe in message mode with anonymous impersonation. The one-second connection timeout and five-second cancellation per getter apply to pipe I/O. The reader capped replies at 4 MiB, decoded strict UTF-8 after completion and prohibited DTDs in bounded XML parsing. Private start and image checks, one responsive enabled visible main window, matching journal hash, no pre-set M8 settings, below 846 handles and `python -I scripts/m8-fixtures.py --verify-latin-pair m8-clips-gwh2_2ve` preceded both observations. The handle cutoff was an extra local limit for this window. No installation paths, icon text or raw XML are published.
+
+Each local helper ran once via `pwsh -NoProfile -File $f`. Each issued only getters on one connection. Check RC, product, trial, stopped status, zero recording position and count before reading the full list (257,383 bytes, 63 reads). Compare decimal index strings using `-cne` and URLs and stems using ordinal equality against manifest rows 2, 3, the ASCII control, 4 through 1200, row 3 again and the alternate short file. Require the ten roots, two children, all ten known test names and the existing member order. Compare the complete normalized XML of each category member to the corresponding global node. Never dereference returned URLs.
+
+- **Stopped at the first parent comparison**, 21:03:01.966–02.385. Helper SHA-256 `a7f29ff883e68ddd36d055fdc0232eb2d86c65981e21c4958d3cf2e5150eedc5`. After the full sound and icon tree, `GetCategory(4, true, true)` returned 4,419 bytes in two reads. Comparing the document root to the tree's category failed. The bare-root XPath found zero children. No further getter on that connection. Earlier synthetic controls had covered a bare parent, swapped members, a substituted parent and incorrect nonempty results beyond the tail. The bare fixture missed the wrapper.
+- The [existing parser](../src/protocol/xml.rs) accepts either a direct category or exactly one category under `Categories`. The second observer counted `/Category|/Categories/Category`, required one match, classified its wrapper and compared the entire selected node including descendants. Bare and wrapped controls passed. A second wrapped category and a changed child failed. A shell preparation error stopped before writing the second helper or connecting. No additional live action resulted.
+- **Separate read-only structure observation**, 21:03:49.865–50.533. Helper SHA-256 `ff4cab8dc6a751ab0b672d959ce1b6cb19c7a8eb0f86175045e843fab60a657d`. The four direct lookups each returned one wrapped category with two children, no local sounds and exact equality to root 4 in the matching tree. The following identity, activity and count checks passed. This accounts for the failed bare-root expectation. No change to the SDK decoder.
+
+| Sounds, icons | Tree bytes / reads | Parent 4 bytes / reads | Sound nodes in tree | Nonempty icons in tree |
+| --- | ---: | ---: | ---: | ---: |
+| false, false | 851 / 1 | 202 / 1 | 0 | 0 |
+| true, false | 260606 / 64 | 651 / 1 | 1202 | 0 |
+| false, true | 16755 / 5 | 3970 / 1 | 0 | 12 |
+| true, true | 276510 / 68 | 4419 / 2 | 1202 | 12 |
+
+Icons were absent when omitted. When requested, twelve base64 values decoded in memory to 873, 1089, 1098, 1098, 626, 1082, 1098, 1098, 1098, 1098, 1098 and 498 bytes in preorder under both sound flags. Each had the PNG signature, 13-byte IHDR prefix and standard zero-length IEND trailer. This is a structural observation only. No image rendering, integrity validation, configured custom icon or general format guarantee. The SDK preserves opaque text.
+
+| `GetSoundlist` arguments in observation order | Bytes / reads | Verified global indexes |
+| --- | ---: | --- |
+| `(1202)` | 274 / 1 | Used to locate the non-ASCII prefix for the next read |
+| `(1202,1202)` | 274 / 2 | 1202 |
+| `(1,1202)` | 257383 / 63 | 1 through 1202 |
+| `(1200)`, `(1200,1202)` | 705 / 1 each | 1200, 1201, 1202 |
+| `(1201,1201)` | 280 / 1 | 1201 |
+| `(1203)`, `(1203,1203)` | 52 / 1 each | Empty |
+| `(1201,1203)` | 490 / 1 | 1201, 1202 |
+
+The singleton range deliberately capped the first read at 143 bytes in a 4,096-byte buffer. The first read was non-final and ended with `C3`. Strict decoding of that prefix failed. The next read began with `83` and completed the 274-byte reply. Strict decoding of the assembled bytes succeeded. Its only sound matched the last global node including metadata. Other reads used 4,096-byte buffers. This split was observed by the independent reader. No production chunk size changed.
+
+### SDK comparison
+
+The live SDK and synthetic input was tree `907815fba2a48d4b7c9cb25d7db4517dd3b6ebcd` over d866a06. Reproduce with the [temporary index procedure](#engineering-qualification-and-known-failures) and these five paths.
+
+```text
+src/test_support/m8.rs
+src/test_support/m8/retained.rs
+src/test_support/m8_tests.rs
+src/test_support/m8_tests/retained.rs
+tests/lab/steam.rs
+```
+
+The first compile stopped at E0515 in the proposed test iterator. Borrowing the verified parent for the child iteration fixed it without changing the model API. Each pin passed `cargo "+$rust" test --locked --lib --quiet retained_slices` and `cargo "+$rust" test --locked --test soundpad_live --quiet`. Pinned Clippy passed. Independent review approved these five paths for read-only use. The script covers the full ledger and all thirteen early exits. It checks only the shared comparisons. The live harness separately enforces the manifest, names, identity and idle checks.
+
+With a clean environment and the [exact five settings and inventory selector](#read-only-confirmation), Rust 1.100.1 passed at 21:07:21.532–22.446 and 1.88.0 at 21:07:22.487–23.322 UTC. One case each. Each compared all nine suffix and range responses, including the singleton suffix, with the verified full list. The original metadata, suffix, small range, two root and Subset checks remain. Each flag pair additionally verified the parent with both children, metadata across requests, requested field intent, exact membership and opaque icon equality. The session snapshot remained current. Corpus, controls and pair verified again afterward.
+
+Server handle samples were 809 → 812 and 812 → 815 around the two independent readers, then 833 → 836 → 839 across the SDK runs. Thread counts were six in the first window and nine in the second. Intervening desktop activity was uncontrolled. Keep [P08 attribution](#populated-resource-window) open and avoid additional connections solely for sampling.
+
+A separate PowerShell window used `Get-Process -Name Soundpad` 25 times, with `Start-Sleep -Seconds 10` between observations. It checked the product and original start, then the same responsive process throughout. No pipe was opened for this sample. From 21:11:49.334 to 21:15:49.667 UTC, handles started at 835, peaked at 839 and ended at 827. Threads went from ten to six. The final fourteen samples held at 827 handles and six threads. Private bytes went from 66,830,336 to 66,551,808, working set from 97,198,080 to 97,038,336 and total processor time increased by 3,031.25 ms. This window overlapped synthetic benchmark work. It does not isolate the source or lifetime of the extra handles.
+
+### Retained inventory engineering checks
+
+On the [five-path input](#sdk-comparison) both compilers passed the [full Windows commands](M8_COMPATIBILITY.md#synthetic-and-engineering-checks) with warnings denied, 267 library cases (18 ignored), 12 integration checks (three ignored), three doctests and all 16 nonempty filters including 53 transport, 55 lifecycle and 22 M8 cases. Each passed 100 L48, 20 complete lifecycle and ten isolated t17 runs. The shared desktop does not meet the separate scheduled monitoring conditions. Pinned formatting and Clippy, both warning-denied Rustdoc builds, [Apple Silicon cross-checks](M8_COMPATIBILITY.md#synthetic-and-packaging-evidence), Actionlint 1.7.12 and cargo-deny 0.22.3 with RustSec `9af89d8dc6de67777f9d58b78106c8add835ea2b` passed.
+
+Each Cargo listing and archive matched exactly 86 entries and all 79 Rust source hashes. The two new shared test modules are under `src/test_support` and used only in tests. The [package checks](M8_COMPATIBILITY.md#synthetic-and-packaging-evidence) verified only library and benchmark targets in the extracted package. Cargo's warning about the absent repository integration target was expected. The `tests/` directory, scripts, private evidence and fixtures remain excluded.
+
+The non-table note in the embedded `docs/API_COVERAGE.md` gives input tree `d0b836372b0b4fb9d8852645cce2cfce95c47a08` when added to the five paths. The remaining changes are external engineering records. Both pins passed all-target checks, the M8 library filter and the offline integration target again. Pinned formatting and Clippy passed. Each [exact selector](TESTING.md#retained-steam-projections) passed once through Cargo per pin and 20 further times via `& $exe --exact $case --test-threads=1`, using the [prebuilt test executable](#buffered-reply-regression) with `SOUNDPAD_M7_TRACE=1`. The initial local compiler diagnostic and observer stop remain recorded.
+
+Both [100,000-input campaigns and all five profiles](TESTING.md#bounded-synthetic-campaigns) completed on each compiler. The text cases peaked at 34,553,856 and 34,627,584 sampled private bytes on 1.100.1 and 1.88.0. Both pipe cases peaked at 81 handles and seven threads. Each ordinary benchmark produced 25 rows and process handles 80 → 88 → 80. See [the p95 review](reviews/evidence/m8/P10.md). Both corpus checks, the pair, controls and the two [offline script tests](#p03-engineering-gates) passed.
+
+### Hosted P03 checkpoint
+
+[CI on d866a06](https://github.com/beaterlabs/soundpad-sdk/actions/runs/49161333162) used test merge `cd4bd82aaa0702eebc47d3f0175c751f7a005035` with accepted main. All 59 paths and tree `3275584ffc233be4b3e0f0b4208a60c9062057b5` matched. Windows passed 266 library and 55 lifecycle tests per compiler, Ubuntu 204 and 40. Both passed 12 integration checks and three doctests per compiler. Policy passed. [macOS 15 ARM64](https://github.com/beaterlabs/soundpad-sdk/actions/runs/49161333162/job/151230691360) ended unassigned at 20:57:46 UTC with zero steps. Overall failure. No retry.
+
 ## Remaining work
 
 Carry forward the [earlier probe findings](M8_COMPATIBILITY.md#probe-evidence-and-limits). P02 live unavailable windows, P03 request encoding, P04 icons, P05/P06 search and other grammar variants, P07 active states, P08 retention and attribution, P09 live recovery, P10 stale selectors and origins, P11 audio and modal effects, P12 standalone editions, P13 older-build context and P14 registration provenance are incomplete. Production registry sources remain disabled. Native macOS, final-revision testing, Unix nightly fuzzing, sustained resource and comparative performance obligations remain open.
