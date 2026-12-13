@@ -33,7 +33,7 @@ Run opt-in suites on Windows 11 x64 for current Steam paid, standalone paid, and
 3. Exercise Soundpad restart, a busy endpoint where available, lost replies, and recovery. Verify selected/output sound, timing, and capture with observable fixture behavior and test-run evidence. A command returning an acknowledgement alone is insufficient to assert its application side effect.
 4. Restore Soundpad settings and remove owned fixtures. Retain details such as real versions, results by case, duration, evidence type, and limitations in the qualification report. Mark any unavailable edition or audio route blocked with the missing prerequisite.
 
-The [integration target](../tests/soundpad_live.rs) has five ordinary checks and one ignored read-only program. See the [controlled lab protocol](M8_LAB.md) for independent baseline, verification and restoration and the [per-case register](M8_MUTATIONS.md) for the offline guard tests. Run `cargo test --locked --test soundpad_live` and `cargo test --locked --lib m8` first. Follow the [protocol probe register](PROTOCOL.md#open-questions-and-probes). Select one independently identified running profile. A false trial flag cannot distinguish Steam from standalone paid. Set these process-local variables in a dedicated shell and close it after the run.
+The [integration target](../tests/soundpad_live.rs) has six ordinary checks and one ignored read-only program. See the [controlled lab protocol](M8_LAB.md) for independent baseline, verification and restoration and the [per-case register](M8_MUTATIONS.md) for the offline guard tests. Run `cargo test --locked --test soundpad_live` and `cargo test --locked --lib m8` first. Follow the [protocol probe register](PROTOCOL.md#open-questions-and-probes). Select one independently identified running profile. A false trial flag cannot distinguish Steam from standalone paid. Set these process-local variables in a dedicated shell and close it after the run.
 
 | Variable | Required value |
 | --- | --- |
@@ -44,6 +44,21 @@ The [integration target](../tests/soundpad_live.rs) has five ordinary checks and
 | `SOUNDPAD_M8_CLIPS` | Only for positive counts. Exact generated basename after independent verification. Never pass an absolute path. |
 
 Run `cargo test --locked --test soundpad_live read_only -- --exact --ignored --test-threads=1` once per selected scope and check that exactly one case ran. Use `--nocapture` for sanitized evidence. Each run requires observed RC ≥ 1.1.2, product and trial evidence before proceeding. A count comparison checks consistency with the planned fixture. For populated runs also compare against an independently prepared list. The suite cannot establish provenance or verify an audio effect. It has no mutation entry point. Each ignored native probe requires separate exact selection. Use an empty list for byte-at-a-time reads. The P09 stop/restart case requires additional approval. See [commands and results](M8_COMPATIBILITY.md). Never run unfiltered ignored library tests against a live endpoint.
+
+## Bounded synthetic campaigns
+
+The ordinary portable `protocol::tests::m8_corpus::synthetic_seed_replay` uses 18 synthetic seeds across all descriptors, exact and undersized byte budgets, Unicode, status and XML variants. Two additional ignored campaigns use the same seed table and deterministic xorshift32 stream starting at `0x4d380001`, 100,000 cases each. Each case edits a seed one to eight times. The encoder compares UTF-8 wire bytes, representability, preflight, output reuse and cap handling for search and root category creation. Invalid byte sequences become replacement characters only on the typed string input path. The parser receives raw bytes against a rotating descriptor and three structured response shapes (RC-23, RC-53 and RC-54). It checks encoding rejection, cap precedence and equality of typed outcomes under sufficient budgets. These bounded cases supplement the outstanding coverage-guided Unix nightly jobs. Preserve any failing seed and index before minimizing.
+
+```powershell
+foreach ($case in 'mutate_encoder','mutate_parser') {
+    $selector = "protocol::tests::m8_corpus::$case"
+    cargo "+$rust" test --locked --release --lib $selector -- --exact --ignored --test-threads=1
+    if ($LASTEXITCODE) { throw 'Campaign failed' }
+}
+pwsh -NoProfile -File scripts/m8-profile.ps1 -Toolchain $rust
+```
+
+Require one pass per campaign. Profile on an idle Windows lab host. The profile script starts five private synthetic test children serially, each with a 120-second limit and a five-second shutdown check. The target loops through ten million scalar parses, 1,000 parses of 1,200-entry XML, 250 near-cap text parses, 50 scripted queue sessions or five fake-pipe sessions. Each queue or pipe session includes 32 warmups and 5,000 measured calls. The parent reports process CPU and wall milliseconds and observed maxima of private bytes, working set, handles and threads at nominal 10 ms waits. Sampling misses short peaks, includes setup and teardown and cannot establish allocation counts or leak freedom. Keep the ordinary M7 benchmark, historical stress and 15% p95 review gates separate.
 
 ## Performance and resource measurements
 

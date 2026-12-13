@@ -65,6 +65,10 @@ struct Conditions {
     synthetic_input: bool,
     scratch: bool,
     restored_in_rehearsal: bool,
+    observed: bool,
+    sync_off: bool,
+    save_target_verified: bool,
+    hard_capture_limit: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -123,14 +127,23 @@ fn attempt(
             || [observed.baseline, observed.restore, observed.arguments].contains(&[0; 32])
             || !lab.disposable
             || !lab.restored_in_rehearsal
+            || !lab.observed
+            || !lab.sync_off
         {
             return Err(Stop::Prerequisite);
         }
         let ready = match grant.group {
             Group::Ui => true,
-            Group::Edit | Group::Save => lab.scratch,
+            Group::Edit => lab.scratch,
+            Group::Save => lab.scratch && lab.save_target_verified && lab.safe_stop,
             Group::Level | Group::Play => lab.isolated && lab.safe_stop,
-            Group::Capture => lab.isolated && lab.safe_stop && lab.synthetic_input && lab.scratch,
+            Group::Capture => {
+                lab.isolated
+                    && lab.safe_stop
+                    && lab.synthetic_input
+                    && lab.scratch
+                    && lab.hard_capture_limit
+            }
         };
         if !ready {
             return Err(Stop::Prerequisite);
@@ -169,6 +182,10 @@ fn rehearsal(id: u8) -> (Terms, Conditions) {
             synthetic_input: true,
             scratch: true,
             restored_in_rehearsal: true,
+            observed: true,
+            sync_off: true,
+            save_target_verified: true,
+            hard_capture_limit: true,
         },
     )
 }
@@ -351,6 +368,95 @@ fn missing_expired_drifted_and_unsafe_cases_never_dispatch() {
         let (grant, _) = rehearsal(id);
         blocked(Some(&grant), &grant.case, 10, missing);
     }
+}
+
+#[test]
+fn all_profiles_enforce_trial_and_isolation_before_one_synthetic_effect() {
+    // The independent matrix enumerates trial restrictions separately from the interlock.
+    let mut results = [0; 3];
+    for (slot, profile) in ["steam-paid", "standalone-paid", "standalone-trial"]
+        .into_iter()
+        .enumerate()
+    {
+        for row in include_str!("../../docs/API_COVERAGE.md")
+            .lines()
+            .filter(|r| r.starts_with("| RC-"))
+        {
+            let fields: Vec<_> = row.split('|').map(str::trim).collect();
+            if fields[7] != "M" {
+                continue;
+            }
+            let id = fields[1][3..].parse().unwrap();
+            let (mut terms, lab) = rehearsal(id);
+            terms.case.profile = profile;
+            terms.case.trial = slot == 2;
+            let prohibited = slot == 2 && fields[8] == "F";
+            let check = |conditions, allowed| {
+                with_journal(|dir| {
+                    let grant = Grant {
+                        directory: dir,
+                        terms: &terms,
+                    };
+                    let mut called = false;
+                    let result = attempt(dir, Some(&grant), &terms.case, 10, conditions, || {
+                        called = true;
+                        Ok(())
+                    });
+                    assert_eq!(called, allowed);
+                    assert_eq!(
+                        result,
+                        if allowed {
+                            Ok(())
+                        } else {
+                            Err(Stop::Prerequisite)
+                        }
+                    );
+                });
+            };
+            check(lab, !prohibited);
+            results[slot] += usize::from(!prohibited);
+            check(
+                Conditions {
+                    observed: false,
+                    ..lab
+                },
+                false,
+            );
+            check(
+                Conditions {
+                    sync_off: false,
+                    ..lab
+                },
+                false,
+            );
+            if matches!(id, 9 | 10 | 47 | 48) {
+                check(
+                    Conditions {
+                        hard_capture_limit: false,
+                        ..lab
+                    },
+                    false,
+                );
+            }
+            if id == 36 {
+                check(
+                    Conditions {
+                        save_target_verified: false,
+                        ..lab
+                    },
+                    false,
+                );
+                check(
+                    Conditions {
+                        safe_stop: false,
+                        ..lab
+                    },
+                    false,
+                );
+            }
+        }
+    }
+    assert_eq!(results, [39, 39, 35]);
 }
 
 #[test]

@@ -2,7 +2,7 @@
 
 **In progress, 2026-12-13.** No build is fully qualified for release. The accepted baseline is [M7 main](https://github.com/beaterlabs/soundpad-sdk/commit/096dbd7ca2ec3b923a5cff7090f7718f52e325a7) at `096dbd7ca2ec3b923a5cff7090f7718f52e325a7`. The [checkpoint](https://github.com/beaterlabs/soundpad-sdk/pull/12) and later evidence are identified by revision below. Final-revision qualification remains open.
 
-The operator identified Steam paid and authorized read-only library and UI queries on a disposable list. One running instance had file and product version 4.0.35. The client reported product 4.0.35, RC 1.1.2 and non-trial on Windows 11 Pro 10.0.26300 x64, ordinary user context. The endpoint and trial flag cannot authenticate the peer or establish distribution. An initial count query supplied the zero-count expectation, so the list checks establish consistency only. No private text, paths, icon data or raw frames are retained here.
+The operator identified Steam paid and authorized read-only library and UI queries on a disposable list. One running instance had file and product version 4.0.35. The client reported product 4.0.35, RC 1.1.2 and non-trial on Windows 11 Pro 10.0.26300 x64, ordinary user context. The endpoint and trial flag cannot authenticate the peer or establish distribution. An initial count query supplied the zero-count expectation, so those first checks establish consistency only. The [later session](#independent-count-and-read-only-observations) had an operator-confirmed visible count before RC inspection. No private text, paths, icon data or raw frames are retained here.
 
 ## Live form coverage
 
@@ -13,7 +13,7 @@ Each range is inclusive. A result applies only to the stated condition. The [API
 | I-18 | Count 0 | Unavailable | Unavailable | Compare a subset with All sounds |
 | I-19–I-22 | Idle position, duration, recording position and peak all 0 | Unavailable | Unavailable | Active playback, pause, seek, timed capture and signal level |
 | I-23–I-25 | Empty full list, suffix from 2, ranges 2–2 and 2–3 | Unavailable | Unavailable | Singleton, populated order and endpoints, independent contents and large responses |
-| I-26–I-28 | Title 8 bytes, status bar 0 bytes, stopped | Unavailable | Unavailable | Changing and status-like text, playing, paused and seeking states |
+| I-26–I-28 | Title 8 bytes, status bar initially 0 bytes and later 0 or 16 bytes, stopped | Unavailable | Unavailable | Changing and status-like text, playing, paused and seeking states |
 | I-29, I-30, I-41, I-58 | Product and RC matched, ping acknowledged, trial flag 0. Refresh and direct queries agreed. | Unavailable | Unavailable | Final candidate repeat, loss and recovery |
 | I-37, I-38 | Volume 29, mute flag 0 | Unavailable | Unavailable | Levels 0, 37 and 100, explicit mute vs zero |
 | I-53, I-54 | Two roots. First root and direct category agreed for all four flag pairs. | Unavailable | Unavailable | Nested and populated categories, optional fields and stale indexes |
@@ -261,3 +261,102 @@ The [controlled synthetic comparison](reviews/evidence/m8/README.md) used 16 tre
 ### Authorization boundary
 
 Live work remains read-only at the operator's direction. The [controlled procedure](M8_LAB.md) requires independent evidence of a restorable empty disposable copy before any import. There is no such verified restore point on record. The next request after that evidence is limited to one operator import of manifest row 1 into the isolated Steam paid 4.0.35 copy, read-only singleton checks and operator restoration of that copy. Exclude SDK mutations, other imports, playback, recording, restarts and changes to unrelated settings. A separately approved stop or restart would require its own scope. The [other cases](M8_MUTATIONS.md), standalone profiles, final-revision repeat and release obligations remain open.
+
+## Empty baseline and bounded qualification on 2026-12-13
+
+### Source and previous hosted runs
+
+The preceding reviewed follow-up was `70104336c1525da7d64d9f0dd548c4683eb1e583`, Git tree `dc497f2dc69f825380408caaf516e890b18673d4`, against unchanged main `096dbd7ca2ec3b923a5cff7090f7718f52e325a7`. [Run 49125407196](https://github.com/beaterlabs/soundpad-sdk/actions/runs/49125407196) tested synthetic merge `42a152c455a664f3ac8ec7043ec6feab1852ac5f`. Windows, Ubuntu and policy passed. Native macOS 15 was never assigned on attempts 1–5. The [fourth](https://github.com/beaterlabs/soundpad-sdk/actions/runs/49125407196/job/151134792390) and [fifth](https://github.com/beaterlabs/soundpad-sdk/actions/runs/49125407196/job/151140168921) jobs reported hosted ARM64 capacity constraints. Attempt 5 ended at 16:31:33 UTC with zero steps. Its other three jobs passed. No retry was requested in this increment. Keep the earlier native [checkpoint success](https://github.com/beaterlabs/soundpad-sdk/actions/runs/49123062499) and the later blocked results separate. Native macOS remains mandatory.
+
+Recreate the verification inputs from the incremental commit using a fresh temporary index and these commands. Tree `d7c04f85e919399ea4230da20e6c0e3a077f2831` includes the ten changed test and script paths. Tree `df62f445da5e0bb70133778a37ae0c70a16b4419` additionally includes the updated register embedded by the integration target. Only explanatory text above its table changed. The ordinary tests were repeated with the latter inputs. The remaining changes are reporting and instructions. See [draft #12](https://github.com/beaterlabs/soundpad-sdk/pull/12) for the pushed commit, final tree and its own hosted run.
+
+```powershell
+& {
+    $ErrorActionPreference = 'Stop'
+    $previous = $env:GIT_INDEX_FILE
+    $index = [IO.Path]::Combine([IO.Path]::GetTempPath(), "m8-index-" + [Guid]::NewGuid().ToString('N'))
+    if (Test-Path -LiteralPath $index) { throw 'Index path occupied' }
+    try {
+        $env:GIT_INDEX_FILE = $index
+        if ($env:GIT_INDEX_FILE -cne $index) { throw 'Temporary index unavailable' }
+        git read-tree 70104336c1525da7d64d9f0dd548c4683eb1e583
+        if ($LASTEXITCODE) { throw 'Missing baseline' }
+        git add -- scripts/m8-baseline.ps1 scripts/m8-profile.ps1 src/protocol/tests/mod.rs src/protocol/tests/m8_corpus.rs src/test_support/benchmark.rs src/test_support/m8.rs src/test_support/m8_tests.rs src/transport/windows/tests/m8.rs src/transport/windows/tests/pipe_exchange.rs tests/lab/authorization.rs
+        if ($LASTEXITCODE) { throw 'Missing source inputs' }
+        git write-tree
+        if ($LASTEXITCODE) { throw 'Source tree failed' }
+        git add -- docs/M8_MUTATIONS.md
+        if ($LASTEXITCODE) { throw 'Missing register' }
+        git write-tree
+        if ($LASTEXITCODE) { throw 'Test tree failed' }
+    }
+    finally { $env:GIT_INDEX_FILE = $previous }
+}
+```
+
+### Independent count and read-only observations
+
+For a new single process started at 21:45:39 IST, the operator identified Steam paid and **visibly empty All sounds before these SDK checks**. Product and file versions were 4.0.35. The Steam installation layout corroborated the operator report. PID, start time, binary and working-list SHA-256 values stayed stable across observations. The working list measured 262 bytes with no visible unsaved marker. Keep private inventory values outside Git. There is no separately observed About dialog, complete settings inventory or proof of in-memory recoverability. The operator confirmed a known empty saved list and disposable session, superseding the earlier tentative snapshot identification. No verified full snapshot or clone exists. [Saved-list recovery](M8_LAB.md#saved-list-drill) is pending. No live mutation, restart, playback, recording or import was performed.
+
+At the preceding clean commit the first identity selection stopped **before connection** because PowerShell 7.7.1 `[Environment]::SetEnvironmentVariable('SOUNDPAD_M8_COUNT',$null)` left an empty value. Reproduced with `Test-Path Env:SOUNDPAD_M8_COUNT`. Direct assignment of `$null` removed it. No guard was bypassed. The corrected identity and empty checks passed on both compilers. At the new test-input tree the following checks passed on both. Use the [same flags, target directories and environment](#reproduction-and-local-results), one dedicated shell for the approved session, and check the private baseline before and after each selection. Run offline filters first. Verify one pass per ignored selection.
+
+```powershell
+# Execute one command at a time. Stop on any failure, sample drift or unexpected count.
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+$env:SOUNDPAD_M8_PROFILE = 'steam-paid'
+$env:SOUNDPAD_M8_BUILD = '4.0.35'
+$env:SOUNDPAD_M8_CLIPS = $null
+cargo "+$rust" test --locked --lib m8 --quiet
+cargo "+$rust" test --locked --test soundpad_live --quiet
+$sample = & ./scripts/m8-baseline.ps1 -EmptyDisposable -ProfileName steam-paid -Build 4.0.35
+$env:SOUNDPAD_M8_SCOPE = 'identity'
+$env:SOUNDPAD_M8_COUNT = $null
+if (Test-Path Env:SOUNDPAD_M8_COUNT) { throw 'Unexpected count' }
+cargo "+$rust" test --locked --test soundpad_live read_only -- --exact --ignored --nocapture --test-threads=1
+$env:SOUNDPAD_M8_SCOPE = 'disposable'
+$env:SOUNDPAD_M8_COUNT = '0'
+cargo "+$rust" test --locked --test soundpad_live read_only -- --exact --ignored --nocapture --test-threads=1
+$case = 'transport::windows::tests::m8::empty_library_framing_and_second_open'
+cargo "+$rust" test --locked --lib $case -- --exact --ignored --nocapture --test-threads=1
+```
+
+All 19 getter forms agreed with the empty fixture. RC 1.1.2, non-trial, stopped, idle times and peak zero, volume 29 and unmuted. Title length stayed eight bytes. Status-bar lengths were 0 and 16 bytes respectively. This is variable UI text, with no inferred cause or fixed length requirement. Two roots, no sound children on the selected root and nonempty icon only when requested. Full list 52 bytes in 52/2/1 reads, followed by a distinct version response. P02 and P08 timings in µs follow.
+
+| Rust | P02 first opens with 1/32/4096-byte reads | Second open | Two pipes, 24 calls at 0/1/10 ms gaps |
+| --- | --- | ---: | --- |
+| 1.100.1 | 311/131/136 | 138 | 970/36400/239728 |
+| 1.88.0 | 385/143/303 | 287 | 1402/35471/240752 |
+
+### Synthetic and packaging evidence
+
+Repeat the [synthetic commands](#synthetic-and-engineering-checks) on Windows 11 Pro 10.0.26300 x64 with warnings denied. Both toolchains passed metadata, check, docs, no-run, 258 library and six integration tests, and three doctests. Fifteen library and one integration opt-ins stayed ignored in ordinary runs. Filters now pass 42 protocol, 48 transport and 16 M8 tests. Other named runnable counts are unchanged. Both history scripts passed 100 L48, 20 lifecycle and 10 isolated t17 repetitions. Both benchmark scripts produced 25 rows, handles 79 → 87 → 79. Pinned fmt and Clippy, Actionlint 1.7.12 and cargo-deny 0.22.3 passed with the earlier advisory revision. The two original fixture directories again passed `python -I scripts/m8-fixtures.py --verify <basename>` with 1,200 clips each and the pinned digest.
+
+The [archive comparison](#corrected-checkpoint-results) passed on both compilers using `cargo "+$rust" package --locked --list --allow-dirty` and `cargo "+$rust" package --locked --allow-dirty --offline`. The first comparison correctly stopped on different slash conventions in Cargo's Windows listing and tar. After normalizing only the listing separators with `$_.Replace('\','/')`, the exact case-sensitive allowlist matched all 81 entries. SHA-256 matched for all 74 Rust sources. Offline extracted metadata and all-target check passed with only the library and benchmark on both compilers. The deliberate checkout-only target warning remains. No files under `tests/`, scripts or lab records were packaged.
+
+Use the isolated rustup home `target/m8-apple-rustup` and target directories `target/m8-apple-$rust`. Both passed `cargo "+$rust" check --locked --all-targets --all-features --target aarch64-apple-darwin` and `cargo "+$rust" doc --locked --no-deps --all-features --target aarch64-apple-darwin`. Pinned `cargo +1.100.1 clippy --locked --all-targets --all-features --target aarch64-apple-darwin -- -D warnings` passed. Cross-compilation gives no native test result.
+
+`pwsh -NoProfile -File scripts/m8-baseline.ps1 -SelfTest` passed, including digest drift, bounds and linked-parent rejection. In a new ignored scratch directory, `& ./scripts/m8-baseline.ps1 -SavedList $path` on four synthetic UTF-8 files compared the hashes of `synthetic-A`, `synthetic-B`, `synthetic-` and a separate `synthetic-A`. Only the exact copy matched. Wrong extension, alternate stream, traversal, reserved name and UNC controls failed closed. These are byte tests only. The offline authorization suite exercised all 117 profile/form combinations. Four trial cases stopped locally. All 39 live forms per profile remain withheld.
+
+### Bounded campaigns and external sampling
+
+The [exact campaign and profile commands](TESTING.md#bounded-synthetic-campaigns) passed on each toolchain at the ten-path input tree. Each of the two offline campaigns completed 100,000 generated cases. Both five-child profiles completed on the Windows desktop, Core i5-12400F, 12 logical processors, with no control over background activity. Sizes are sampled bytes. CPU sums all threads and may exceed elapsed time.
+
+| Rust | Class | Samples | Wall ms | CPU ms | Private max | Working set max | Handles max | Threads max |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1.100.1 | scalar | 14 | 279 | 265.625 | 925696 | 5304320 | 71 | 5 |
+| 1.100.1 | xml | 27 | 727 | 703.125 | 1925120 | 6152192 | 71 | 5 |
+| 1.100.1 | text | 62 | 994 | 968.75 | 34570240 | 38866944 | 71 | 5 |
+| 1.100.1 | queue | 23 | 369 | 343.75 | 1871872 | 6537216 | 71 | 5 |
+| 1.100.1 | pipe | 49 | 843 | 968.75 | 1941504 | 6971392 | 80 | 7 |
+| 1.88.0 | scalar | 14 | 257 | 234.375 | 970752 | 5349376 | 71 | 5 |
+| 1.88.0 | xml | 52 | 819 | 750 | 1937408 | 6148096 | 71 | 4 |
+| 1.88.0 | text | 61 | 964 | 921.875 | 34598912 | 38916096 | 71 | 5 |
+| 1.88.0 | queue | 23 | 376 | 359.375 | 2142208 | 6881280 | 71 | 5 |
+| 1.88.0 | pipe | 51 | 813 | 937.5 | 1945600 | 6856704 | 80 | 7 |
+
+These are process observations. Per-allocation and retained-memory attribution, longer task and resource qualification, controlled p95 findings and approved nightly coverage-guided runs remain open. This Windows host lacks a provisioned Unix nightly fuzz runner. The deterministic campaigns add no dependency or license exception. Retain the historical M7 findings, previous p95 review and all acceptance obligations.
+
+### Increment review
+
+The independent reviewer found a path check performed too late, P10 cross-flag membership and icon evidence gaps, a P02 cleanup path that could hide the first failure and a stale historical benchmark reference. Fixes validate components before descending, check the image before reading version data, reject spurious or changing membership before the next direct query, classify absent, empty and nonempty icons, report the original open result before cleanup and bind the earlier benchmark to its exact blob. Regression tests include inactive-session checks, category drift and P02 certainty, stage and Win32 codes. Fake missing, denied and busy connections asserted 2, 5 and 231 respectively. No live unavailable window was induced. The reviewer approved the code increment for the draft. A final documentation pass identified the need to guard the temporary index and distinguish the two sessions. The guarded script reproduced both tree IDs without changing the real index. Full M8 and release review remain separate.

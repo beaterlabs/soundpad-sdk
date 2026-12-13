@@ -17,6 +17,8 @@ Use a separate case record for the profile, exact build, RC, revision, ID, argum
 
 ## Case register
 
+The [offline guard](../tests/lab/authorization.rs) rehearses all 117 form/profile combinations against the independent matrix. It requires an effect observer, sync isolation and successful restoration rehearsal for every case. Save adds destination verification and a safe modal exit. Capture adds an enforced time bound. These conditions are synthetic inputs. No test verifies actual operator authority, devices or rollback. A [saved list](M8_LAB.md#saved-list-drill) by itself satisfies none of the snapshot-dependent prerequisites. Preserve a separate private record for each variant, including rejected or interrupted ones.
+
 Use the first three clips in manifest order as A, B and C. The nested category contains C then A. Never infer indexes from display order. Resolve selectors immediately before use and stop on drift. Each cell describing several variants represents separate attempts subject to fresh preflight.
 
 | Case | Group | Starting condition and action | Independent check |

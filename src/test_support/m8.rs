@@ -312,9 +312,14 @@ async fn disposable(client: &Client, expected: usize, clips: Option<&str>) -> Re
         "I-23 list count or order",
     )?;
     let status = client.play_status().await?;
+    require(
+        status == crate::PlayStatus::Stopped,
+        "P07 playback not stopped",
+    )?;
     let position = client.playback_position().await?;
     let duration = client.playback_duration().await?;
     let recording = client.recording_position().await?;
+    require(recording.as_duration().is_zero(), "P07 recording not idle")?;
     let peak = client.recording_peak().await?;
     let volume = client.volume().await?;
     let muted = client.is_muted().await?;
@@ -342,6 +347,10 @@ async fn disposable(client: &Client, expected: usize, clips: Option<&str>) -> Re
         )?;
     }
     let mut selected = None;
+    let mut root_count = None;
+    let mut selected_identity = None;
+    let mut selected_icon = None;
+    let mut selected_members = None;
     for fields in [
         CategoryFields::METADATA_ONLY,
         CategoryFields::WITH_SOUNDS,
@@ -351,6 +360,10 @@ async fn disposable(client: &Client, expected: usize, clips: Option<&str>) -> Re
         let tree = client.categories(fields).await?;
         let mut roots = tree.categories();
         let count = roots.len();
+        require(
+            *root_count.get_or_insert(count) == count,
+            "P10 changed root count",
+        )?;
         let root = if clips.is_some() && expected >= 3 {
             nested_child(&tree, fields, all)?
         } else {
@@ -360,6 +373,43 @@ async fn disposable(client: &Client, expected: usize, clips: Option<&str>) -> Re
         };
         let index = *selected.get_or_insert(root.index());
         require(root.index() == index, "I-53 unstable root")?;
+        let identity = selected_identity.get_or_insert_with(|| {
+            (
+                root.name().map(str::to_owned),
+                root.category_type_raw(),
+                root.hidden(),
+            )
+        });
+        require(
+            (identity.0.as_deref(), identity.1, identity.2)
+                == (root.name(), root.category_type_raw(), root.hidden()),
+            "P10 changed category metadata",
+        )?;
+        if expected <= 1 {
+            let members = root.sounds().present();
+            require(
+                members.is_none_or(|sounds| sounds.is_empty() || sounds == all),
+                "P10 unexpected membership",
+            )?;
+            // With at most one verified sound, presence and length identify the full slice.
+            if fields.with_sounds() {
+                let shape = members.map(<[_]>::len);
+                require(
+                    *selected_members.get_or_insert(shape) == shape,
+                    "P10 changed membership",
+                )?;
+            }
+        }
+        if fields.with_icons() {
+            let icon = root.icon_text().present();
+            require(
+                selected_icon
+                    .get_or_insert_with(|| icon.map(str::to_owned))
+                    .as_deref()
+                    == icon,
+                "P10 changed icon",
+            )?;
+        }
         let single = client.category(index, fields).await?;
         let category = single.as_view();
         require(
@@ -382,11 +432,16 @@ async fn disposable(client: &Client, expected: usize, clips: Option<&str>) -> Re
             "P10 inconsistent category fields",
         )?;
         println!(
-            "P10 roots={count} sounds_requested={} icon_requested={} sounds_present={} icon_present={}",
+            "P10 roots={count} sounds_requested={} icon_requested={} sounds_present={} icon_present={} icon_state={}",
             fields.with_sounds(),
             fields.with_icons(),
             root.sounds().present().is_some(),
-            root.icon_text().present().is_some()
+            root.icon_text().present().is_some(),
+            match root.icon_text().present() {
+                None => "absent",
+                Some("") => "empty",
+                Some(_) => "nonempty",
+            }
         );
     }
     client.ping().await?;
@@ -422,6 +477,37 @@ pub(crate) fn verify_manifest_order(
             "P03/P04 manifest path, title or order",
         )?;
     }
+    // Aggregate only. Never print vendor text, dates or URL values.
+    for (name, field) in [
+        (
+            "artist",
+            crate::Sound::artist as fn(&crate::Sound) -> Option<&str>,
+        ),
+        ("tag", crate::Sound::tag_text),
+        ("duration", crate::Sound::duration_text),
+        ("added", crate::Sound::added_on_text),
+        ("last_played", crate::Sound::last_played_on_text),
+        ("color", crate::Sound::color_text),
+    ] {
+        let mut totals = [0; 3];
+        for sound in all {
+            totals[match field(sound) {
+                None => 0,
+                Some("") => 1,
+                Some(_) => 2,
+            }] += 1;
+        }
+        println!("P10 {name} absent_empty_nonempty={totals:?}");
+    }
+    let mut plays = [0; 3];
+    for sound in all {
+        plays[match sound.play_count() {
+            None => 0,
+            Some(0) => 1,
+            Some(_) => 2,
+        }] += 1;
+    }
+    println!("P10 play_count absent_zero_positive={plays:?}");
     Ok(())
 }
 

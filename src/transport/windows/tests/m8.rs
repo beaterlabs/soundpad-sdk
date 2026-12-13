@@ -3,13 +3,96 @@
 
 use std::time::{Duration, Instant};
 
-use crate::error::{AvailabilityKind, TransportError};
+use crate::error::{AvailabilityKind, TransportError, TransportStage};
 use crate::protocol::command::{Command, SideEffect};
 use crate::protocol::response::ParsedResponse;
 use crate::test_support::m8::{Plan, Scope};
 use crate::transport::policy::TransportConfig;
 use crate::transport::windows::engine::PipeConnection;
 use crate::{DeliveryCertainty, RemoteControlVersion, SessionEdition};
+
+fn unavailable_case(value: Option<&str>) -> Option<(AvailabilityKind, u32)> {
+    // Independent expected Win32 outcomes for an operator-provisioned condition.
+    match value? {
+        "absent" => Some((AvailabilityKind::Absent, 2)),
+        "denied" => Some((AvailabilityKind::AccessDenied, 5)),
+        "busy" => Some((AvailabilityKind::Busy, 231)),
+        _ => None,
+    }
+}
+
+fn unavailable_result(error: TransportError) -> Option<(AvailabilityKind, u32)> {
+    match error {
+        TransportError::Unavailable {
+            kind,
+            stage: TransportStage::Connect,
+            certainty: DeliveryCertainty::NotSent,
+            win32_code: Some(code),
+        } => Some((kind, code)),
+        _ => None,
+    }
+}
+
+#[test]
+fn unavailable_classification_requires_an_exact_open_failure() {
+    for invalid in [None, Some(""), Some("busy "), Some("unknown")] {
+        assert!(unavailable_case(invalid).is_none());
+    }
+    for name in ["absent", "busy", "denied"] {
+        let (kind, code) = unavailable_case(Some(name)).unwrap();
+        let failure = |stage, win32_code| TransportError::Unavailable {
+            kind,
+            stage,
+            win32_code,
+            certainty: DeliveryCertainty::NotSent,
+        };
+        let expected = Some((kind, code));
+        assert_eq!(
+            unavailable_result(failure(TransportStage::Connect, Some(code))),
+            expected
+        );
+        assert_ne!(
+            unavailable_result(failure(TransportStage::Connect, Some(0))),
+            expected
+        );
+        assert!(unavailable_result(failure(TransportStage::Connect, None)).is_none());
+        assert!(unavailable_result(failure(TransportStage::Read, Some(code))).is_none());
+        assert!(
+            unavailable_result(TransportError::Unavailable {
+                kind,
+                stage: TransportStage::Connect,
+                win32_code: Some(code),
+                certainty: DeliveryCertainty::MayHaveExecuted,
+            })
+            .is_none()
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires a separately provisioned unavailable endpoint"]
+fn unavailable_open_only() {
+    let plan = Plan::from_settings(|name| std::env::var_os(name)).unwrap();
+    assert_eq!(plan.scope, Scope::Identity);
+    let expected = unavailable_case(std::env::var("SOUNDPAD_M8_P02").ok().as_deref())
+        .expect("explicit P02 selection required");
+    let start = Instant::now();
+    let result = PipeConnection::connect_default(TransportConfig::default_provisional());
+    let micros = start.elapsed().as_micros();
+    match result {
+        Ok(connection) => {
+            eprintln!("P02 open_us={micros} unexpected open, no request sent");
+            if let Err(error) = connection.shutdown() {
+                eprintln!("P02 shutdown also failed {error:?}");
+            }
+            panic!("P02 unexpected open, no request sent");
+        }
+        Err(error) => {
+            println!("P02 open_us={micros} error={error:?}");
+            assert_eq!(unavailable_result(error), Some(expected));
+        }
+    }
+}
 
 #[test]
 #[ignore = "requires an independently identified Soundpad profile with an empty disposable list"]

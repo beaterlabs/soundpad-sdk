@@ -196,3 +196,58 @@ fn m7_bench_samples() {
             pipe().await;
         });
 }
+
+// One workload per child so process-wide counters have an unambiguous scope.
+#[cfg(windows)]
+#[test]
+#[ignore = "synthetic Windows child for scripts/m8-profile.ps1"]
+fn m8_profile() {
+    let workload = std::env::var("SOUNDPAD_M8_WORKLOAD").unwrap();
+    let parse = |id, frame: &[u8], count| {
+        let limits = ProtocolLimits::default();
+        for _ in 0..count {
+            black_box(parse_response(id, black_box(frame), &limits).unwrap());
+        }
+    };
+    match workload.as_str() {
+        "scalar" => parse(CommandId::Rc18, b"12345", 10_000_000),
+        "xml" => {
+            let mut xml = String::from("<Soundlist>");
+            for i in 1..=1200 {
+                use std::fmt::Write;
+                write!(
+                    xml,
+                    r#"<Sound index="{i}" title="café 日本語 🎵" artist="" tag="x &amp; y"/>"#
+                )
+                .unwrap();
+            }
+            xml.push_str("</Soundlist>");
+            assert!(xml.len() > 65_536);
+            parse(CommandId::Rc23, xml.as_bytes(), 1000);
+        }
+        "text" => parse(
+            CommandId::Rc26,
+            &vec![b'x'; ProtocolLimits::DEFAULT_MAX_RESPONSE_BYTES - 1],
+            250,
+        ),
+        "queue" | "pipe" => {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(async {
+                    if workload == "queue" {
+                        for _ in 0..50 {
+                            queue().await;
+                        }
+                    } else {
+                        for _ in 0..5 {
+                            pipe().await;
+                        }
+                    }
+                });
+        }
+        _ => panic!("unrecognized synthetic workload"),
+    }
+    println!("M8 completed {workload}");
+}

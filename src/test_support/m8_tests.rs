@@ -187,6 +187,90 @@ fn populated_oracle_checks_paths_order_nested_fields_and_first_failure() {
 }
 
 #[test]
+fn changing_root_count_metadata_or_icon_stops_before_the_next_direct_query() {
+    use CommandId::*;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    for (change, reason) in [
+        (
+            r#"<Category index="7" name="private marker" icon="YWJj"><Sound index="1"/></Category>"#,
+            "P10 unexpected membership",
+        ),
+        (
+            r#"<Category index="7"/><Category index="8"/>"#,
+            "P10 changed root count",
+        ),
+        (
+            r#"<Category index="7" name="changed"/>"#,
+            "P10 changed category metadata",
+        ),
+        (
+            r#"<Category index="7" name="private marker" icon="eHl6"/>"#,
+            "P10 changed icon",
+        ),
+    ] {
+        let backend = Arc::new(MockTransport::new().with_responder(move |id, wire| {
+            if id == Rc53 && wire.ends_with(b"(true, true)") {
+                let xml = format!("<Categories>{change}</Categories>");
+                parse_response(id, xml.as_bytes(), &ProtocolLimits::default()).unwrap()
+            } else {
+                reply(id, wire, 0)
+            }
+        }));
+        let plan = Plan::parse("steam-paid", "4.0.35", "disposable", Some("0")).unwrap();
+        runtime.block_on(async {
+            let client = Client::connect_with_backend(ClientConfig::default(), backend.clone())
+                .await
+                .unwrap();
+            assert_eq!(run(client, &plan).await.unwrap_err().to_string(), reason);
+        });
+        let state = backend.snapshot();
+        assert_eq!(state.live_or_retiring_sessions, 0);
+        assert_eq!(state.sent_commands.last().unwrap().0, Rc53);
+        assert_eq!(
+            state
+                .sent_commands
+                .iter()
+                .filter(|(id, _)| *id == Rc54)
+                .count(),
+            3
+        );
+    }
+}
+
+#[test]
+fn singleton_membership_must_survive_an_icon_flag_change() {
+    use CommandId::*;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let backend = Arc::new(MockTransport::new().with_responder(|id, wire| {
+        if id == Rc53 && wire.ends_with(b"(true, true)") {
+            let xml = format!(r#"<Categories><Category index="7" name="private marker" icon="YWJj">{}</Category></Categories>"#, sound_xml(1));
+            parse_response(id, xml.as_bytes(), &ProtocolLimits::default()).unwrap()
+        } else {
+            populated(id, wire, 1, None)
+        }
+    }));
+    let plan = corpus_plan("1", Some(CORPUS), "steam-paid").unwrap();
+    runtime.block_on(async {
+        let client = Client::connect_with_backend(ClientConfig::default(), backend.clone())
+            .await
+            .unwrap();
+        assert_eq!(
+            run(client, &plan).await.unwrap_err().to_string(),
+            "P10 changed membership"
+        );
+    });
+    let state = backend.snapshot();
+    assert_eq!(state.live_or_retiring_sessions, 0);
+    assert_eq!(state.sent_commands.last().unwrap().0, Rc53);
+}
+
+#[test]
 fn pacing_uses_one_session_and_preserves_reply_attribution() {
     use CommandId::{Rc29, Rc30};
     assert!(Plan::from_settings(|_| None).is_err());
@@ -264,6 +348,8 @@ fn fails_closed_on_older_rc_changed_count_or_wrong_range() {
     for (bad, last, reason) in [
         (Rc30, Rc29, "P12 incomplete identity"),
         (Rc18, Rc18, "I-18 fixture count"),
+        (Rc28, Rc28, "P07 playback not stopped"),
+        (Rc21, Rc21, "P07 recording not idle"),
         (Rc25, Rc25, "I-25 inclusive range"),
     ] {
         let backend = Arc::new(MockTransport::new().with_responder(move |id, wire| {
@@ -273,6 +359,8 @@ fn fails_closed_on_older_rc_changed_count_or_wrong_range() {
                         1, 1, 1,
                     )),
                     Rc18 => ParsedResponse::UnsignedU64(2),
+                    Rc28 => ParsedResponse::PlayStatus(crate::PlayStatus::Playing),
+                    Rc21 => parse_response(id, b"1", &ProtocolLimits::default()).unwrap(),
                     Rc25 => reply(id, b"GetSoundlist(2,3)", 3),
                     _ => unreachable!(),
                 };

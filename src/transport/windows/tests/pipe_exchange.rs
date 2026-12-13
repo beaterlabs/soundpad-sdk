@@ -429,6 +429,7 @@ fn t07_absent_pipe_returns_not_sent_and_t08_busy_pipe_recovers_or_times_out() {
         TransportError::Unavailable {
             kind: AvailabilityKind::Absent,
             certainty: DeliveryCertainty::NotSent,
+            win32_code: Some(2),
             ..
         }
     ));
@@ -471,6 +472,7 @@ fn t07_absent_pipe_returns_not_sent_and_t08_busy_pipe_recovers_or_times_out() {
             TransportError::Unavailable {
                 kind: AvailabilityKind::Busy,
                 certainty: DeliveryCertainty::NotSent,
+                win32_code: Some(231),
                 ..
             }
         ),
@@ -557,6 +559,7 @@ fn t09_deterministic_access_denied_fixture_without_privilege_escalation() {
         TransportError::Unavailable {
             kind: AvailabilityKind::AccessDenied,
             certainty: DeliveryCertainty::NotSent,
+            win32_code: Some(5),
             ..
         }
     ));
