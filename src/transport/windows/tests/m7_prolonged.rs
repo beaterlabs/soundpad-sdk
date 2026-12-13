@@ -18,6 +18,30 @@ use super::ffi::ServerPipeSpec;
 
 const WAIT: Duration = Duration::from_secs(3);
 
+/// Force the server to see the request before the owner submits its read.
+/// Call the returned function after checking the request and before teardown.
+fn pending_read_barrier() -> (TestOwnerHooks, impl FnOnce()) {
+    let (prepared, at_submit) = mpsc::sync_channel(1);
+    let (submit, permission) = mpsc::sync_channel(1);
+    let permission = Mutex::new(permission);
+    let (pending, observed) = mpsc::sync_channel(1);
+    let hooks = TestOwnerHooks {
+        on_after_prepare_before_read: Some(Arc::new(move |_| {
+            prepared.try_send(()).unwrap();
+            permission.lock().unwrap().recv_timeout(WAIT).unwrap();
+        })),
+        on_read_pending: Some(pending),
+        ..TestOwnerHooks::default()
+    };
+    let submit_and_wait = move || {
+        at_submit.recv_timeout(WAIT).expect("read prepared");
+        assert_eq!(observed.try_recv(), Err(mpsc::TryRecvError::Empty));
+        submit.send(()).unwrap();
+        observed.recv_timeout(WAIT).expect("native read pending");
+    };
+    (hooks, submit_and_wait)
+}
+
 #[test]
 fn m7_prolonged_owner_outlives_both_runtime_flavors() {
     const CHILD: &str = "SOUNDPAD_M7_ABANDONED_OWNER";
@@ -48,13 +72,14 @@ fn m7_prolonged_owner_outlives_both_runtime_flavors() {
         let writes = Arc::new(AtomicUsize::new(0));
         let (blocked, entered) = mpsc::sync_channel(1);
         let (release, drain) = mpsc::sync_channel(1);
+        let (hooks, submit_and_wait) = pending_read_barrier();
         let backend = TestPipeTransportBackend::new_with_hooks(
             server.pipe_name(),
             coordinator.clone(),
             TestOwnerHooks {
                 write_call_counter: Some(writes.clone()),
                 on_cancel_before_drain: Some((blocked, Arc::new(Mutex::new(drain)))),
-                ..TestOwnerHooks::default()
+                ..hooks
             },
         );
         let client = runtime
@@ -83,6 +108,7 @@ fn m7_prolonged_owner_outlives_both_runtime_flavors() {
             .unwrap();
             assert_eq!(bytes, b"IsAlive()");
         });
+        submit_and_wait();
         drop(runtime);
         entered.recv_timeout(WAIT).unwrap();
         let (active, retiring, poisoned) = coordinator.snapshot().unwrap();
@@ -169,13 +195,14 @@ fn m7_prolonged_native_cleanup_both_sides_of_deadline() {
         let (blocked, entered) = mpsc::sync_channel(1);
         let (release, drain) = mpsc::sync_channel(1);
         let writes = Arc::new(AtomicUsize::new(0));
+        let (hooks, submit_and_wait) = pending_read_barrier();
         let backend = TestPipeTransportBackend::new_with_hooks(
             server.pipe_name(),
             coordinator.clone(),
             TestOwnerHooks {
                 write_call_counter: Some(writes.clone()),
                 on_cancel_before_drain: Some((blocked, Arc::new(Mutex::new(drain)))),
-                ..TestOwnerHooks::default()
+                ..hooks
             },
         );
         let config = ClientConfig::default()
@@ -191,6 +218,7 @@ fn m7_prolonged_native_cleanup_both_sides_of_deadline() {
         let command = client.clone();
         let active = runtime.spawn(async move { command.ping().await });
         assert_eq!(seen.recv_timeout(WAIT).unwrap(), b"IsAlive()");
+        submit_and_wait();
         let caller = client.clone();
         let shutdown = runtime.spawn(async move { caller.shutdown().await });
         entered.recv_timeout(WAIT).unwrap();
