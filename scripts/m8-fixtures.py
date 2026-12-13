@@ -106,14 +106,21 @@ def identify_window(samples):
         return "silent"
     # Each reference completes an integer number of cycles. Project onto both
     # phases so a shift in the observation window does not change the answer.
+    candidate = "unknown"
+    detected = 0
     for name, cycles in (("A", 44), ("B", 66), ("C", 88)):
         step = math.tau * cycles / len(samples)
         sine = sum(x * math.sin(step * i) for i, x in enumerate(samples))
         cosine = sum(x * math.cos(step * i) for i, x in enumerate(samples))
         fraction = 2 * (sine * sine + cosine * cosine) / (len(samples) * energy)
+        # The three fundamental frequency bins are orthogonal over 1,600 samples.
+        # A dominant tone can mask a second, quieter reference. Reject a
+        # second fundamental at or above 0.1% of total window energy.
+        if fraction >= 0.001:
+            detected += 1
         if fraction >= 0.95:
-            return name
-    return "unknown"
+            candidate = name
+    return candidate if detected == 1 else "unknown"
 
 
 def verify_observer(root):
@@ -140,6 +147,14 @@ def verify_observer(root):
     quiet = (0,) * 1600
     a, b, c, _ = windows
     mixed = [x + y for x, y in zip(b, c)]
+    for i, source in enumerate((a, b, c)):
+        for j, other in enumerate((a, b, c)):
+            if i == j:
+                continue
+            for divisor in (10, 25):
+                contaminated = [x + y // divisor for x, y in zip(source, other)]
+                if identify_window(contaminated) != "unknown":
+                    raise ValueError("quiet second fixture missed")
     if any(identify_window(signal) != "unknown"
            for signal in (mixed, (1,) + quiet[1:], (100,) * 1600)):
         raise ValueError("ambiguous signal accepted")
@@ -159,7 +174,7 @@ def verify_observer(root):
     ):
         if (identify_window(speakers), identify_window(mic)) != expected:
             raise ValueError("unexpected synthetic route")
-    print("Offline observer verified A/B/C, alternate, gain, phase, ambiguous input and routes")
+    print("Offline observer verified A/B/C, alternate, gain, phase, mixed levels and routes")
 
 
 def controls(root, create):

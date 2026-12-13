@@ -28,6 +28,16 @@ Measure retained buffers under more simultaneous callers than there are permits.
 
 ## Real Soundpad qualification
 
+### I-36 read-only comparisons
+
+Run `pwsh -NoProfile -File scripts/m8-saved-list.ps1 -SelfTest` on synthetic data. The [comparator](../scripts/m8-saved-list.ps1) accepts only the observed XML shape for this fixture. It bounds local input, rejects DTDs, forbids external resolution and compares XML children ordinally. It does not establish file ownership, the active application, save authority or disk durability.
+
+On Windows, after a separate operator grant and [lab checks](M8_LAB.md#saved-copy-procedure), pass `-Original $copy -OriginalHash $pinnedHash -Destination $scratch -Phase Associated` to the script. Supply trusted, previously checked paths and a private uppercase SHA-256 of the pre-edit file. This compares the original, exact destination and persisted working copy at rest. `-Phase Saved` checks the disk delta only. It requires exactly one additional named empty category as the last root and identical remaining XML. The caller must separately enforce identity, ACLs, directory inventory, UI and process state, time, prior receipts and load evidence. Never resolve a returned URL or treat a content match as permission to accept a replacement.
+
+On each pin run `cargo "+$rust" test --locked --offline --lib w36_save_sound_list`, `cargo "+$rust" test --locked --offline --test soundpad_live` and the [retained layout controls](#retained-steam-projections). Checkout tests cover exact native path separators, grant binding to the saved destination and failure retention. There is no generic live I-36 selector.
+
+### Lab entry points
+
 Run opt-in suites on Windows 11 x64 for current Steam paid, standalone paid, and standalone trial. Record exact Soundpad and RC builds. Use ordinary operator actions to start and license each installation, disposable profiles or test lists, generated clips, and an isolated playback and capture route. Back up or isolate any list used for save/remove cases. Use a controlled device or a lab VM with sufficient audio support for meaningful output and input assertions.
 
 1. Prepare fixture libraries with distinct titles and indexes, plus empty and nested categories, Unicode filenames, a paid large-list fixture, and a standard trial fixture. Begin with `IsAlive`, product/RC version and trial checks, then run P01/P04 before committing the framing backend.
@@ -35,7 +45,7 @@ Run opt-in suites on Windows 11 x64 for current Steam paid, standalone paid, and
 3. Exercise Soundpad restart, a busy endpoint where available, lost replies, and recovery. Verify selected/output sound, timing, and capture with observable fixture behavior and test-run evidence. A command returning an acknowledgement alone is insufficient to assert its application side effect.
 4. Restore any separately authorized settings and follow the [profile cleanup plan](M8_LAB.md#independent-baseline-and-restoration). Retain the dedicated Steam corpus while referenced. Physical deletion requires separate approval. Retain versions, results by case, duration, evidence type and limitations in the qualification report. Mark any unavailable edition or audio route blocked with the missing prerequisite.
 
-The [integration target](../tests/soundpad_live.rs) has fourteen ordinary checks and three ignored programs. The general read-only program uses the settings below. The [Steam controls](M8_LIVE.md#commands-and-source-identity) have distinct settings for a read-only inventory and an explicitly authorized edit. Never select the whole ignored suite. The [current Steam stop](M8_LAB.md#current-authorization) takes precedence over these instructions. Check the [per-case register](M8_MUTATIONS.md) for the offline guard tests. Run `cargo test --locked --test soundpad_live` and `cargo test --locked --lib m8` first. Follow the [protocol probe register](PROTOCOL.md#open-questions-and-probes). Select one independently identified running profile. A false trial flag cannot distinguish Steam from standalone paid. Set these process-local variables in a dedicated shell and close it after the run.
+The [integration target](../tests/soundpad_live.rs) has sixteen ordinary checks and three ignored programs. The general read-only program uses the settings below. The [Steam controls](M8_LIVE.md#commands-and-source-identity) have distinct settings for a read-only inventory and an explicitly authorized edit. Never select the whole ignored suite. The [current Steam stop](M8_LAB.md#current-authorization) takes precedence over these instructions. Check the [per-case register](M8_MUTATIONS.md) for the offline guard tests. Run `cargo test --locked --test soundpad_live` and `cargo test --locked --lib m8` first. Follow the [protocol probe register](PROTOCOL.md#open-questions-and-probes). Select one independently identified running profile. A false trial flag cannot distinguish Steam from standalone paid. Set these process-local variables in a dedicated shell and close it after the run.
 
 | Variable | Required value |
 | --- | --- |

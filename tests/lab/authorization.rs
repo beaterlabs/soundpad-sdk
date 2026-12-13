@@ -517,7 +517,7 @@ fn all_profiles_enforce_trial_and_isolation_before_one_synthetic_effect() {
 #[test]
 fn remaining_steam_cases_stop_on_resource_or_activity_drift() {
     use Activity::*;
-    // Independent schedule for the 21 unattempted forms. I-06 has two starts.
+    // Independent schedule for the 20 unattempted audio forms plus saved-copy I-36. I-06 has two starts.
     let groups: &[(Activity, &[u8])] = &[
         (
             Stopped,
@@ -652,6 +652,47 @@ fn save_as_evidence_alone_cannot_authorize_sdk_save() {
             );
         });
     }
+}
+
+#[test]
+fn save_destination_drift_blocks_dispatch_and_effect_failure_spends_the_grant() {
+    let (terms, lab) = rehearsal(36);
+    let replacement = [6; 32];
+    with_journal(|dir| {
+        let grant = Grant {
+            directory: dir,
+            terms: &terms,
+        };
+        let mut observed = terms.case.clone();
+        observed.save_destination = Some(replacement);
+        assert_eq!(
+            attempt(dir, Some(&grant), &observed, 10, lab, || unreachable!()),
+            Err(Stop::Unauthorized)
+        );
+    });
+    with_journal(|dir| {
+        let grant = Grant {
+            directory: dir,
+            terms: &terms,
+        };
+        let mut submissions = 0;
+        let result = attempt(dir, Some(&grant), &terms.case, 10, lab, || {
+            submissions += 1;
+            // An acknowledged Save changed file identity. No replay or implicit Load.
+            Err(Stop::Effect)
+        });
+        assert_eq!(result, Err(Stop::Effect));
+        assert_eq!(submissions, 1);
+        assert_eq!(
+            attempt(dir, Some(&grant), &terms.case, 11, lab, || unreachable!()),
+            Err(Stop::Journal)
+        );
+        assert!(
+            std::fs::read_to_string(dir.join("attempt"))
+                .unwrap()
+                .ends_with("I-36 reserved once\nErr(Effect)\n")
+        );
+    });
 }
 
 #[test]

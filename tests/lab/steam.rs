@@ -162,6 +162,30 @@ const EXTENDED: [usize; 1202] = {
     rows
 };
 
+// Path equality can hide a mixed separator in the wire expectation on Windows.
+fn corpus_root(clips: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("target")
+        .join(clips)
+}
+
+#[test]
+fn retained_urls_use_exact_native_separators() {
+    let clips = "m8-clips-abcdefgh";
+    let root = corpus_root(clips);
+    let base = env!("CARGO_MANIFEST_DIR");
+    let sep = std::path::MAIN_SEPARATOR;
+    let expected = format!("{base}{sep}target{sep}{clips}");
+    assert!(root.to_str() == Some(expected.as_str()));
+    if cfg!(windows) {
+        let mixed = Path::new(base).join(format!("target/{clips}"));
+        assert!(mixed == root && mixed.as_os_str() != root.as_os_str());
+        let first = file(&root, latin::ALTERNATE[0]);
+        let exact = format!(r"{expected}\set 2\duplicate.wav");
+        assert!(first.to_str() == Some(exact.as_str()));
+    }
+}
+
 fn file(root: &Path, row: usize) -> PathBuf {
     if matches!(row, latin::LONG | latin::SHORT) {
         return latin::file_name(root, row);
@@ -818,7 +842,7 @@ fn disposable_step() -> Result<()> {
         session,
     } = authorize(|name| std::env::var_os(name))?;
     let target = Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
-    let root = target.join(&clips);
+    let root = corpus_root(&clips);
     let marker = |action| target.join(format!("m8-{clips}-{action:?}.journal"));
     let mut journal =
         File::create_new(marker(step)).map_err(|_| "spent step or unavailable journal")?;
@@ -1202,9 +1226,7 @@ fn control_inventory() -> Result<()> {
         }
     }
     verify_clips(&clips, pair)?;
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("target")
-        .join(clips);
+    let root = corpus_root(&clips);
     let plan = m8::Plan::parse("steam-paid", "4.0.35", "identity", None)?;
     tokio::runtime::Builder::new_current_thread()
         .enable_all()

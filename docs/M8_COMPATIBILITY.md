@@ -1,6 +1,6 @@
 # M8 compatibility qualification
 
-**In progress, 2026-12-13.** No build is fully qualified for release. The accepted baseline is [M7 main](https://github.com/beaterlabs/soundpad-sdk/commit/096dbd7ca2ec3b923a5cff7090f7718f52e325a7) at `096dbd7ca2ec3b923a5cff7090f7718f52e325a7`. The [checkpoint](https://github.com/beaterlabs/soundpad-sdk/pull/12) and later evidence are identified by revision below. Final-revision qualification remains open.
+**In progress, 2026-12-13 UTC.** No build is fully qualified for release. The accepted baseline is [M7 main](https://github.com/beaterlabs/soundpad-sdk/commit/096dbd7ca2ec3b923a5cff7090f7718f52e325a7) at `096dbd7ca2ec3b923a5cff7090f7718f52e325a7`. The [checkpoint](https://github.com/beaterlabs/soundpad-sdk/pull/12) and later evidence are identified by revision below. Final-revision qualification remains open.
 
 **Latest evidence** is in [the populated Steam report](M8_LIVE.md). Its [dedicated-profile authorization](M8_LAB.md#current-authorization) supersedes the earlier read-only and saved-list conditions for that session. The rest of this document preserves the earlier checkpoints, their original limitations and reusable commands.
 
@@ -11,9 +11,9 @@ The operator identified Steam paid and authorized read-only library and UI queri
 | Status | Evidence and outstanding work |
 | --- | --- |
 | Passed for the tested cases | [Steam paid 4.0.35, RC 1.1.2](M8_LIVE.md) including the 1,200-entry control, split UTF-8 response, nested projections, P02 absence and persistence of 1,202 entries after restart. The SDK child [returned to baseline](M8_LIVE.md#p08-resource-attribution) in ten synthetic sessions per pin. |
-| Failed or stopped | [Wrong file after acknowledgement](M8_LIVE.md#wrong-file-insertion), Unicode path rejections, category corruption and truncation, initial order and timing assumptions, unverified search effect, live interruption attempts, [handle cutoff](M8_LIVE.md#scratch-copy-and-handle-stop) and [Windows filter failure](M8_LIVE.md#windows-filter-failure-and-capture-correction). Preserve the earlier [hosted failures](M8_LIVE.md#windows-first-failures-at-5e16d73). |
-| Pending | Steam attempted 19/19 queries and 18/39 mutations. [21 forms](M8_MUTATIONS.md#remaining-steam-qualification) await live qualification. Reconcile failed variants, finish P02–P14 and final-revision checks, resolve resource and p95 findings, qualify builds and close ADR 0002. |
-| Externally blocked | Standalone paid and trial each 0/58. Need independently provisioned sessions, safe isolated audio routes, explicit permissions for the remaining actions, a Unix nightly fuzz runner and native macOS ARM64 CI. Registry sources remain disabled. |
+| Failed or stopped | [Wrong file after acknowledgement](M8_LIVE.md#wrong-file-insertion), Unicode path rejections, category corruption and truncation, initial order and timing assumptions, unverified search effect, live interruption attempts, [handle cutoff](M8_LIVE.md#scratch-copy-and-handle-stop) and [Windows filter failure](M8_LIVE.md#windows-filter-failure-and-capture-correction). The [I-36 comparison](M8_LIVE.md#load-verification) matched the marked inventory. File replacement and the guard stop after the first Load leave reopening unresolved. Preserve the earlier [hosted failures](M8_LIVE.md#windows-first-failures-at-5e16d73). |
+| Pending | Steam attempted 19/19 queries and 19/39 mutations, including [I-36](M8_LIVE.md#saved-list-trial). [20 audio forms](M8_MUTATIONS.md#isolated-audio-qualification) await live qualification. Keep never-saved and modal variants separate. Reconcile failed variants, finish P02–P14 and final-revision checks, resolve resource and p95 findings, qualify builds and close ADR 0002. |
+| Externally blocked | Standalone paid and trial each 0/58. Need independently provisioned sessions, safe isolated audio routes, explicit permissions for the remaining actions, and a Unix nightly fuzz runner. [Native macOS ARM64](https://github.com/beaterlabs/soundpad-sdk/actions/runs/49173277245/job/151268825947) passed at 77323ea and remains required for the final revision. Registry sources remain disabled. |
 
 ## Live form coverage
 
