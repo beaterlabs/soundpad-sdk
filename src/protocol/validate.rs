@@ -198,13 +198,20 @@ pub(crate) fn validate_audio_path_str<'a>(
     Ok(raw)
 }
 
-pub(crate) fn is_dos_reserved_device(component: &str) -> bool {
-    let trimmed = component.trim_end_matches([' ', '.']);
-    let stem = trimmed.split('.').next().unwrap_or(trimmed);
+pub(super) fn is_dos_reserved_device(component: &str) -> bool {
+    // Apply discovery's conservative alias policy to every insertion form.
+    let stem = component
+        .split('.')
+        .next()
+        .unwrap_or(component)
+        .trim_end_matches(' ');
     matches_ascii_ci(stem, "CON")
+        || matches_ascii_ci(stem, "CONIN$")
+        || matches_ascii_ci(stem, "CONOUT$")
         || matches_ascii_ci(stem, "PRN")
         || matches_ascii_ci(stem, "AUX")
         || matches_ascii_ci(stem, "NUL")
+        || matches_ascii_ci(stem, "COM0")
         || matches_ascii_ci(stem, "COM1")
         || matches_ascii_ci(stem, "COM2")
         || matches_ascii_ci(stem, "COM3")
@@ -217,6 +224,7 @@ pub(crate) fn is_dos_reserved_device(component: &str) -> bool {
         || matches_ascii_ci(stem, "COM\u{00B9}")
         || matches_ascii_ci(stem, "COM\u{00B2}")
         || matches_ascii_ci(stem, "COM\u{00B3}")
+        || matches_ascii_ci(stem, "LPT0")
         || matches_ascii_ci(stem, "LPT1")
         || matches_ascii_ci(stem, "LPT2")
         || matches_ascii_ci(stem, "LPT3")

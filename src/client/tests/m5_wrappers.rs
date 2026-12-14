@@ -430,6 +430,9 @@ fn borrowed_validation_precedes_reservation_and_abandonment_releases_capacity() 
         for path in [
             Path::new(r"C:\private-fixture\M8-é.wav"),
             Path::new(r"C:\private-fixture\日本語\M8.wav"),
+            Path::new(r"C:\private-fixture\nUl .wav"),
+            Path::new(r"C:\COM1 .txt\sound.wav"),
+            Path::new(r"C:\private-fixture\CONOUT$"),
         ] {
             for (id, error) in [
                 (CommandId::Rc31, client.add_sound(path).await.unwrap_err()),

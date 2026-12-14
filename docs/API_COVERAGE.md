@@ -18,7 +18,7 @@ RC-11 and RC-45 retain the UTF-8 defaults of W-11 and W-45. The supplemental [te
 
 The [retained Steam checks](M8_LIVE.md#retained-range-and-subtree-checks) extend I-23–25 and I-53–54 with a full-width range, tail clipping, empty results beyond the end, a wrapped parent with two children and icon consistency under both sound flags. Keep these observations specific to this fixture.
 
-RC-31, RC-32 and RC-46 require an ASCII path by default. The private encoder still emits UTF-8. W-32 explicitly enables verified UTF-8 paths on a scripted peer. All three wrappers also check the default and opt-in policies, including trial restrictions. The [P03 wrong-file observation](M8_LIVE.md#wrong-file-insertion) concerns RC-46. Earlier non-ASCII RC-31 and RC-32 requests returned R-204. Keep their Unicode integration cases open.
+RC-31, RC-32 and RC-46 require an ASCII path by default. All three reject [device aliases](PROTOCOL.md#p03-file-insertion-policy) even with a full queue. The private encoder still emits UTF-8. W-32 explicitly enables verified UTF-8 paths on a scripted peer. All three wrappers also check the default and opt-in policies, including trial restrictions. The [P03 wrong-file observation](M8_LIVE.md#wrong-file-insertion) concerns RC-46. Earlier non-ASCII RC-31 and RC-32 requests returned R-204. Keep their Unicode integration cases open.
 
 | ID | Min RC | Wire form and types | Purpose | Client method and success | Reply and errors | State/retry | Trial | Upstream | Tests | Integration scenario |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |

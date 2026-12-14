@@ -908,6 +908,12 @@ fn additional_encoding_boundaries_and_dos_device_components() {
         r"C:\dir\LPT1.ogg",
         r"C:\dir\com¹.mp3",
         r"C:\dir\lpt³.mp3",
+        r"C:\dir\NUL .wav",
+        r"C:\dir\lPt²  .txt\sound.mp3",
+        r"C:\conin$\sound.mp3",
+        r"C:\dir\ConOut$.wav",
+        r"C:\dir\cOm0",
+        r"C:\lpt0\sound.wav",
     ] {
         assert_eq!(
             encode_command(
@@ -921,6 +927,22 @@ fn additional_encoding_boundaries_and_dos_device_components() {
                 command: "DoAddSound",
                 parameter: "path",
             })
+        );
+    }
+
+    for path in [
+        r"C:\COM10\NUL mix.wav",
+        r"C:\auxiliary\LPT01.wav",
+        r"C:\dir\.con.mp3",
+    ] {
+        assert!(
+            encode_command(
+                &Command::AddSound {
+                    path: Path::new(path)
+                },
+                &limits
+            )
+            .is_ok()
         );
     }
 
