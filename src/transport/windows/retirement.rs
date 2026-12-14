@@ -105,6 +105,19 @@ impl CoordinatorState {
         }
     }
 
+    // A reservation fences replacement even before a native owner exists.
+    // Record its release under the same lock as the deadline check.
+    fn release_generation(&mut self, gen_id: u64) {
+        if self.active_gen == Some(gen_id) {
+            self.active_gen = None;
+        } else if self.retiring_gen == Some(gen_id) {
+            self.retiring_gen = None;
+        } else {
+            return;
+        }
+        self.last_settled_at = Some(Instant::now());
+    }
+
     fn take_async_waiters(&mut self) -> Vec<Waker> {
         self.async_waiters.drain(..).map(|(_, w)| w).collect()
     }
@@ -564,12 +577,7 @@ impl RetirementCoordinator {
     fn release_pre_spawn(&self, gen_id: u64) {
         let waiters = match self.state.lock() {
             Ok(mut guard) => {
-                if guard.active_gen == Some(gen_id) {
-                    guard.active_gen = None;
-                }
-                if guard.retiring_gen == Some(gen_id) {
-                    guard.retiring_gen = None;
-                }
+                guard.release_generation(gen_id);
                 self.settled_cvar.notify_all();
                 guard.take_async_waiters()
             }
@@ -596,32 +604,17 @@ impl RetirementCoordinator {
 
         let waiters = match self.state.lock() {
             Ok(mut guard) => {
-                let owned = guard.active_gen == Some(gen_id) || guard.retiring_gen == Some(gen_id);
-                if guard.active_gen == Some(gen_id) {
-                    guard.active_gen = None;
-                }
-                if guard.retiring_gen == Some(gen_id) {
-                    guard.retiring_gen = None;
-                }
+                guard.release_generation(gen_id);
                 if !settled_cleanly {
                     // Sticky fail-closed poison: never cleared by any subsequent operation.
                     guard.poisoned_unsettled = true;
-                }
-                if owned {
-                    guard.last_settled_at = Some(Instant::now());
                 }
                 self.settled_cvar.notify_all();
                 guard.take_async_waiters()
             }
             Err(poisoned) => {
                 let mut guard = poisoned.into_inner();
-                if guard.active_gen == Some(gen_id) {
-                    guard.active_gen = None;
-                }
-                if guard.retiring_gen == Some(gen_id) {
-                    guard.retiring_gen = None;
-                }
-                guard.last_settled_at = Some(Instant::now());
+                guard.release_generation(gen_id);
                 guard.poisoned_unsettled = true;
                 self.settled_cvar.notify_all();
                 guard.take_async_waiters()
@@ -649,6 +642,35 @@ fn cleanup_error(kind: FramingFailureKind) -> TransportError {
         win32_code: None,
         certainty: DeliveryCertainty::MayHaveExecuted,
     }
+}
+
+#[test]
+fn pre_spawn_release_preserves_cleanup_deadline_on_late_poll() {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap()
+        .block_on(async {
+            for retiring in [false, true] {
+                let coordinator = RetirementCoordinator::new();
+                let reservation = coordinator
+                    .reserve_generation_async(Instant::now() + Duration::from_secs(5), None)
+                    .await
+                    .unwrap();
+                if retiring {
+                    coordinator.begin_retire(reservation.gen_id());
+                }
+                let expired = Instant::now() - Duration::from_millis(1);
+                let timeout = Err(cleanup_error(FramingFailureKind::CleanupTimedOut));
+                assert_eq!(coordinator.wait_until_settled_by(expired).await, timeout);
+                drop(reservation);
+                assert_eq!(coordinator.wait_until_settled_by(expired).await, timeout);
+                coordinator
+                    .wait_until_settled_by(Instant::now())
+                    .await
+                    .unwrap();
+            }
+        });
 }
 
 struct AsyncWaiterGuard<'a> {

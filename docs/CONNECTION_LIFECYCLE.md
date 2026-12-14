@@ -28,6 +28,10 @@ After commitment, if the caller drops the future, let the worker consume a respo
 
 ## Shutdown
 
+On Windows, a generation reservation fences replacement before its owner thread starts. Dropping an untransferred reservation records settlement under the coordinator mutex, including after retirement begins. The same deadline rule applies to that release and to owner exit.
+
+The generation cancellation flag is sticky. The cancelling thread sets it before signaling the event used to interrupt native waits. Each cooperative parser checkpoint reads that flag and checks the monotonic deadline while work continues. Parsing needs no kernel wait. The owner checks cancellation including the event before parsing and at the result boundary. Shutdown and delivery arbitration remain separate.
+
 Each pending shutdown poll registers a forwarding waker owned by that waiter. Notify each receiver independently even if a shutdown waker unwinds during worker teardown. Startup error delivery in the worker guard uses the same isolation. With unwinding enabled, drop a caught panic payload under a second guard. If its destructor also panics, abandon only that second panic payload to avoid recursive unwinding. This exceptional retention is confined to hostile caller code.
 
 Expiry, shutdown and worker-loss drains detach bounded batches. Each interrupted request commits under its slot lock, then sends outside the locks. Isolate an unwinding receiver wake at that send so subsequent callers cannot retain their own unanswered senders. This does not contain aborts or guarantee progress for a blocking waker. Ordinary active reply publication retains the L61 fail-closed worker-loss path.

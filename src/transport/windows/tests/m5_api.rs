@@ -468,9 +468,9 @@ fn m8_native_large_sound_list_preserves_structured_fields() {
     check_multi_chunk_list::<1200>();
 }
 
-fn check_multi_chunk_list<const ENTRIES: u32>() {
+fn synthetic_list(entries: u32) -> String {
     let mut xml = String::from("<Soundlist>");
-    for index in 1..=ENTRIES {
+    for index in 1..=entries {
         write!(
             xml,
             r#"<Sound index="{index}" title="synthetic-clip-{index:03}" artist="" url="C:\Synthetic\clip-{index:03}.wav" playCount="{index}" duration="00:02"/>"#,
@@ -478,6 +478,73 @@ fn check_multi_chunk_list<const ENTRIES: u32>() {
         .unwrap();
     }
     xml.push_str("</Soundlist>");
+    xml
+}
+
+#[test]
+#[ignore = "synthetic Windows XML latency measurement, release builds only"]
+fn native_xml_round_trip_samples() {
+    const WARMUP: usize = 12;
+    const N: usize = 100;
+    let xml = synthetic_list(1200);
+    let bytes = xml.len();
+    let server = spawn_fake_server(
+        "xml_round_trip",
+        ServerPipeSpec::default(),
+        move |pipe, cancel, _, observations| {
+            assert!(pipe.accept_overlapped(cancel, WATCHDOG_MS).unwrap());
+            for _ in 0..WARMUP + N {
+                assert_eq!(
+                    record_request(pipe, cancel, observations),
+                    b"GetSoundlist()"
+                );
+                pipe.write_single_message(cancel, xml.as_bytes(), WATCHDOG_MS)
+                    .unwrap();
+            }
+            let _ = cancel.wait_bounded(WATCHDOG_MS);
+        },
+    )
+    .unwrap();
+    let retirement = RetirementCoordinator::new();
+    let backend = TestPipeTransportBackend::new_with_hooks(
+        server.pipe_name(),
+        retirement.clone(),
+        TestOwnerHooks::default(),
+    );
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let mut samples = Vec::with_capacity(N);
+    runtime.block_on(async {
+        let client = Client::connect_with_backend(ClientConfig::default(), Arc::new(backend))
+            .await
+            .unwrap();
+        let generation = retirement.snapshot().unwrap();
+        for i in 0..WARMUP + N {
+            let start = std::time::Instant::now();
+            let list = client.sound_list().await.unwrap();
+            let elapsed = start.elapsed().as_nanos();
+            assert_eq!(list.sounds().len(), 1200);
+            assert_eq!(list.sounds()[1199].index().get(), 1200);
+            if i >= WARMUP {
+                samples.push(elapsed);
+            }
+        }
+        assert_eq!(retirement.snapshot().unwrap(), generation);
+        client.shutdown().await.unwrap();
+    });
+    server.stop_and_join();
+    assert_eq!(retirement.snapshot().unwrap(), (None, None, false));
+    samples.sort_unstable();
+    println!(
+        "native_xml bytes={bytes} n={N} p50_ns={} p95_ns={} p99_ns={}",
+        samples[49], samples[94], samples[98]
+    );
+}
+
+fn check_multi_chunk_list<const ENTRIES: u32>() {
+    let xml = synthetic_list(ENTRIES);
     assert_eq!(DEFAULT_READ_CHUNK_BYTES, 4096);
     assert!(xml.len() > DEFAULT_READ_CHUNK_BYTES);
     if ENTRIES == 1200 {

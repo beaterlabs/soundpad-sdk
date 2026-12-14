@@ -1998,11 +1998,11 @@ fn run_single_exchange(
             });
         }
 
+        // cancel() stores the sticky flag before signaling the I/O wake event.
+        // Parsing never waits on I/O. Poll the flag at every checkpoint and
+        // retain the event checks on both sides of the parser.
         let mut parse_ctrl = FnControl(|| {
-            if cancel_token.is_canceled()
-                || cancel_token.ctrl_event_signaled().unwrap_or(false)
-                || Instant::now() >= deadline
-            {
+            if cancel_token.is_canceled() || Instant::now() >= deadline {
                 ControlFlow::Break(())
             } else {
                 ControlFlow::Continue(())

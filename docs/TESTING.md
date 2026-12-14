@@ -111,6 +111,10 @@ The [P08 regression](../src/transport/windows/tests/m8/resource_ownership.rs) cr
 
 ### Retained Steam projections
 
+Before live work, run the 56 Windows transport tests, including `pre_spawn_release_preserves_cleanup_deadline_on_late_poll`. It exercises active and retiring reservations without creating a native owner. The protocol test `additional_encoding_boundaries_and_dos_device_components` checks reserved and adjacent valid spellings. The wrapper test `borrowed_validation_precedes_reservation_and_abandonment_releases_capacity` checks all three insertion forms with a full FIFO.
+
+For a separate synthetic Windows latency sample, run `cargo "+$rust" test --locked --offline --release --lib transport::windows::tests::m5_api::native_xml_round_trip_samples -- --exact --ignored --nocapture --test-threads=1`. This uses the same 1,200-row fixture as the large-message test, one fake pipe, 12 warmups and 100 timed public list calls. It measures through receipt of the model and excludes the subsequent assertions and drop. Keep the original portable parser and queue benchmarks separate.
+
 The [read-only inventory](M8_LAB.md#retained-range-and-category-checks) exercises the same [range and parent checks](../src/test_support/m8/retained.rs) as the [scripted regression](../src/test_support/m8_tests/retained.rs). Run the following separately on both Windows toolchains. Require exactly one passing selection each.
 
 ```powershell
