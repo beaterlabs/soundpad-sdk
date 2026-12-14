@@ -213,6 +213,7 @@ fn parse_xml_document(
 
     let mut element_count = 0usize;
     let mut outside_root_text_bytes = 0usize;
+    let mut outside_reference = None;
     let mut seen_decl = false;
     let mut seen_root = false;
     let mut finished_root = false;
@@ -225,6 +226,16 @@ fn parse_xml_document(
             .read_event()
             .map_err(|err| map_quick_xml_error(command, err, reader.error_position()))?;
         ctx.events_processed = ctx.events_processed.saturating_add(1);
+
+        // A reference cannot supply prolog/epilog whitespace. Finish charging
+        // the fragmented text run first so the cumulative field cap still wins.
+        if !matches!(
+            event,
+            Event::Text(_) | Event::GeneralRef(_) | Event::Comment(_)
+        ) && let Some(error) = outside_reference
+        {
+            return Err(error);
+        }
 
         match event {
             Event::Decl(decl) => {
@@ -370,6 +381,13 @@ fn parse_xml_document(
                     limits.max_xml_field_bytes,
                 )?;
 
+                if is_ws && open_stack.is_empty() {
+                    outside_reference.get_or_insert(ProtocolError::InvalidXml {
+                        command,
+                        kind: XmlErrorKind::Syntax,
+                        offset: event_start,
+                    });
+                }
                 if !is_ws {
                     let kind = if finished_root {
                         XmlErrorKind::TrailingContent
@@ -542,7 +560,7 @@ fn validate_xml_decl(
         ctx.check_deadline()?;
         let attr = attr_res.map_err(|err| map_attr_error(command, err, offset))?;
         let key: &str = attr.key.as_ref();
-        attr_count = check_attr_count_and_key(command, attr_count, key, ctx.limits, offset)?;
+        attr_count = check_attr_count_and_key(command, attr_count, raw, key, ctx.limits, offset)?;
 
         let raw_len = attr.value.len();
         if attr.value.contains('&') {
@@ -698,16 +716,16 @@ fn open_element_for_tag(
     match open_stack.last() {
         None => match (ctx.expected_root, tag_name) {
             (XmlExpectedRoot::SoundList, "Soundlist") => {
-                validate_container_attributes(ctx, tag.attributes(), offset)?;
+                validate_container_attributes(ctx, tag.attributes_raw(), offset)?;
                 Ok(OpenElement::SoundlistRoot { text_bytes: 0 })
             }
             (XmlExpectedRoot::CategoryTree, "Categories")
             | (XmlExpectedRoot::SingleCategory, "Categories") => {
-                validate_container_attributes(ctx, tag.attributes(), offset)?;
+                validate_container_attributes(ctx, tag.attributes_raw(), offset)?;
                 Ok(OpenElement::CategoriesRoot { text_bytes: 0 })
             }
             (XmlExpectedRoot::SingleCategory, "Category") => {
-                let category = parse_category_attributes(ctx, tag.attributes(), offset)?;
+                let category = parse_category_attributes(ctx, tag.attributes_raw(), offset)?;
                 Ok(OpenElement::Category {
                     category,
                     text_bytes: 0,
@@ -721,7 +739,7 @@ fn open_element_for_tag(
         },
         Some(OpenElement::SoundlistRoot { .. }) => {
             if tag_name == "Sound" {
-                let sound = parse_sound_attributes(ctx, tag.attributes(), offset)?;
+                let sound = parse_sound_attributes(ctx, tag.attributes_raw(), offset)?;
                 Ok(OpenElement::Sound {
                     sound,
                     text_bytes: 0,
@@ -744,7 +762,7 @@ fn open_element_for_tag(
                         offset,
                     });
                 }
-                let category = parse_category_attributes(ctx, tag.attributes(), offset)?;
+                let category = parse_category_attributes(ctx, tag.attributes_raw(), offset)?;
                 Ok(OpenElement::Category {
                     category,
                     text_bytes: 0,
@@ -759,14 +777,14 @@ fn open_element_for_tag(
         }
         Some(OpenElement::Category { .. }) => match tag_name {
             "Category" => {
-                let category = parse_category_attributes(ctx, tag.attributes(), offset)?;
+                let category = parse_category_attributes(ctx, tag.attributes_raw(), offset)?;
                 Ok(OpenElement::Category {
                     category,
                     text_bytes: 0,
                 })
             }
             "Sound" => {
-                let sound = parse_sound_attributes(ctx, tag.attributes(), offset)?;
+                let sound = parse_sound_attributes(ctx, tag.attributes_raw(), offset)?;
                 Ok(OpenElement::Sound {
                     sound,
                     text_bytes: 0,
@@ -839,9 +857,10 @@ fn commit_completed_element(
 
 fn validate_container_attributes(
     ctx: &mut ParseCtx<'_>,
-    mut attrs: Attributes<'_>,
+    raw: &str,
     offset: Option<usize>,
 ) -> Result<(), ProtocolError> {
+    let mut attrs = Attributes::new(raw, 0);
     attrs.with_checks(true);
     let mut attr_count = 0usize;
     for attr_res in attrs {
@@ -850,6 +869,7 @@ fn validate_container_attributes(
         attr_count = check_attr_count_and_key(
             ctx.command,
             attr_count,
+            raw,
             attr.key.as_ref(),
             ctx.limits,
             offset,
@@ -871,10 +891,11 @@ fn validate_container_attributes(
 
 fn parse_sound_attributes(
     ctx: &mut ParseCtx<'_>,
-    mut attrs: Attributes<'_>,
+    raw: &str,
     offset: Option<usize>,
 ) -> Result<Sound, ProtocolError> {
     let command = ctx.command;
+    let mut attrs = Attributes::new(raw, 0);
     attrs.with_checks(true);
     let mut attr_count = 0usize;
     let mut index: Option<SoundIndex> = None;
@@ -892,7 +913,7 @@ fn parse_sound_attributes(
         ctx.check_deadline()?;
         let attr = attr_res.map_err(|err| map_attr_error(command, err, offset))?;
         let key: &str = attr.key.as_ref();
-        attr_count = check_attr_count_and_key(command, attr_count, key, ctx.limits, offset)?;
+        attr_count = check_attr_count_and_key(command, attr_count, raw, key, ctx.limits, offset)?;
 
         let raw_len = attr.value.len();
         let decoded = decode_attr_bounded(
@@ -975,10 +996,11 @@ fn parse_sound_attributes(
 
 fn parse_category_attributes(
     ctx: &mut ParseCtx<'_>,
-    mut attrs: Attributes<'_>,
+    raw: &str,
     offset: Option<usize>,
 ) -> Result<CategoryNode, ProtocolError> {
     let command = ctx.command;
+    let mut attrs = Attributes::new(raw, 0);
     attrs.with_checks(true);
     let mut attr_count = 0usize;
     let mut index: Option<CategoryIndex> = None;
@@ -991,7 +1013,7 @@ fn parse_category_attributes(
         ctx.check_deadline()?;
         let attr = attr_res.map_err(|err| map_attr_error(command, err, offset))?;
         let key: &str = attr.key.as_ref();
-        attr_count = check_attr_count_and_key(command, attr_count, key, ctx.limits, offset)?;
+        attr_count = check_attr_count_and_key(command, attr_count, raw, key, ctx.limits, offset)?;
 
         let (field_limit, limit_kind) = if key == "icon" {
             (ctx.limits.max_xml_icon_bytes, XmlLimitKind::IconBytes)
@@ -1069,6 +1091,7 @@ fn parse_category_attributes(
 fn check_attr_count_and_key(
     command: &'static str,
     attr_count: usize,
+    raw: &str,
     key: &str,
     limits: &ProtocolLimits,
     offset: Option<usize>,
@@ -1090,7 +1113,17 @@ fn check_attr_count_and_key(
             observed: Some(key.len()),
         });
     }
-    if !is_valid_xml_name(key) {
+    // quick-xml borrows each key from the same input passed to Attributes::new.
+    // Check the one byte before that key instead of rescanning the whole tag.
+    // Only a checked slice lookup reads data. Fail closed on an unrelated key.
+    let separator = key
+        .as_ptr()
+        .addr()
+        .checked_sub(raw.as_ptr().addr())
+        .filter(|&start| start <= raw.len().saturating_sub(key.len()))
+        .and_then(|start| start.checked_sub(1))
+        .and_then(|i| raw.as_bytes().get(i));
+    if !matches!(separator, Some(b' ' | b'\t' | b'\r' | b'\n')) || !is_valid_xml_name(key) {
         return Err(ProtocolError::InvalidXml {
             command,
             kind: XmlErrorKind::Syntax,
@@ -1157,6 +1190,16 @@ fn decode_attr_bounded<'a>(
             kind: limit_kind,
             limit: field_limit,
             observed: Some(raw_len),
+        });
+    }
+
+    // An escaped less-than sign is legal. Check the bounded raw bytes before
+    // normalization would lose that distinction, even for unmodeled attributes.
+    if attr.value.as_bytes().contains(&b'<') {
+        return Err(ProtocolError::InvalidXml {
+            command,
+            kind: XmlErrorKind::Syntax,
+            offset,
         });
     }
 

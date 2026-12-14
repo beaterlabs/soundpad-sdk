@@ -26,6 +26,10 @@ In worker tests, synchronize just before dispatch, just after write submission, 
 
 Measure retained buffers under more simultaneous callers than there are permits. Use a caller that stops polling past its deadline and verify the worker skips expired dispatch. On Windows, hold a fake-pipe read pending, destroy the disposable application runtime, and wait on a native cleanup observation outside it. Repeat for worker abort and a controlled panic. Check completion status, buffer lifetime, handle release, and rejection of replacement I/O before cleanup.
 
+### XML reply regressions
+
+Run `cargo "+$rust" test --locked --offline --lib -- protocol::tests::xml m5_native_mixed_calls` with the [Windows configuration](#p08-process-isolation). The two [portable M8 tests](../src/protocol/tests/xml.rs) cover literal versus escaped less-than, adjacent attributes, outer character references, XML whitespace, emoji, composed and decomposed text and both quote styles. Preserve the original cumulative cap and deadline tests. The [native fake pipe](../src/transport/windows/tests/m5_api.rs) requires a redacted parse failure with possible execution, the exact next title and index on the original generation, the original oversized-response retirement and exact request ledger. No peer restart or command replay. Expect 12 focused passes on Windows and 11 portable passes. The two new portable checks increase the Windows protocol and M8 filters to 45 and 26.
+
 ## Real Soundpad qualification
 
 ### Windows lab controls
@@ -44,7 +48,7 @@ python -I scripts/m8-fixtures.py --verify-observer $basename
 if ($LASTEXITCODE) { throw 'Fixture controls failed' }
 ```
 
-After separate permission for a metadata check, invoke the reviewed executable once under a deadline. It enumerates only active endpoints twice, with a 64-device cap per direction, and reads each default role. A change between passes, unexpected label, nonunique ID, missing default, additional endpoint or query error blocks the preflight. Exit 1 indicates invalid or unavailable evidence. Exit 2 means a measured mismatch. Zero only permits review of the candidate [audio setup](M8_WINDOWS_AUDIO.md). Friendly names can be forged. No streams are opened. Keep results private.
+The following metadata example documents the original A+B assessment. The [operator decision](M8_WINDOWS_AUDIO.md) defers all audio work on this PC. Do not repeat the check here. It enumerates only active endpoints twice, with a 64-device cap per direction, and reads each default role. A change between passes, unexpected label, nonunique ID, missing default, additional endpoint or query error blocks the preflight. Exit 1 indicates invalid or unavailable evidence. Exit 2 means a measured mismatch. Zero would indicate a candidate label and role match only. Friendly names can be forged. No streams are opened. Keep results private.
 
 ```powershell
 $ErrorActionPreference = 'Stop'
@@ -103,7 +107,7 @@ cargo "+$rust" test --locked --offline --test soundpad_live authorization:: -- -
 
 The [filter runner](../scripts/m8-windows-filters.ps1) checks 16 Windows filters on a prebuilt executable. Keep the private log in ignored `target`. It records the binary digest, selectors, counts and both output streams before evaluating exit status. Require one matching summary per selection and zero exit code. The recovery filter includes captured success output. `-RecoveryOnly` selects only that diagnostic. The runner adds no retries or time limits to the existing watchdog. Preserve failures before any investigation.
 
-The [P08 regression](../src/transport/windows/tests/m8/resource_ownership.rs) creates ten distinct synthetic pipes in the parent. Numeric tokens identify only generated test names. The supervised child uses the private test backend. Every session runs the same four callers as the live steady workload for 250 batches with no added gap or live identity prelude. Each peer checks all four distinct requests once per batch and remains in the parent until child exit. The child verifies typed responses, write-call count, unchanged generation, shutdown, worker join, queue accounting, settlement and exact handle baseline. Trace events 110–114 give initial handles, session number, connected handles, writes and settled handles. Require one exact pass, ten session records and six separate authorization tests. Run the [offline signal controls](M8_MUTATIONS.md#approval-groups-and-order) separately. None of these checks needs the Soundpad process.
+The [P08 regression](../src/transport/windows/tests/m8/resource_ownership.rs) creates ten distinct synthetic pipes in the parent. Numeric tokens identify only generated test names. The supervised child uses the private test backend. Every session runs the same four callers as the live steady workload for 250 batches with no added gap or live identity prelude. Each peer checks all four distinct requests once per batch and remains in the parent until child exit. The child verifies typed responses, write-call count, unchanged generation, shutdown, worker join, queue accounting, settlement and exact handle baseline. Trace events 110–114 give initial handles, session number, connected handles, writes and settled handles. Require one exact pass, ten session records and eight separate authorization tests. Run the [offline signal controls](M8_MUTATIONS.md#approval-groups-and-order) separately. None of these checks needs the Soundpad process.
 
 ### Retained Steam projections
 

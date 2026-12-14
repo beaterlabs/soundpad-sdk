@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Reject malformed XML replies containing adjacent attributes, literal `<` in attribute values or character references outside the root. Valid Unicode metadata and escaped characters remain supported.
+
 - **Behavior change** for `add_sound`, `insert_sound` and `insert_sound_in_category`. Reject non-ASCII paths by default before sending. A Steam paid 4.0.35 installation acknowledged one insertion but listed a different file. Callers who have independently verified UTF-8 request handling for every possible peer can explicitly use `ClientConfig::with_verified_utf8_audio_paths()`. The wire encoding and reply decoding are unchanged.
 
 - Add synchronous Windows explicit-path installation discovery, with advisory metadata, redacted provenance and a portable unsupported-platform error. The four fixture-backed association slots remain unqualified pending P14.

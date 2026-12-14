@@ -97,6 +97,8 @@ fn m5_native_mixed_calls_use_message_framing_and_bounded_structured_parsing() {
                 b"R-200",
                 b"<Soundlist><Sound index=\"x\"/></Soundlist>",
                 b"37",
+                "<Soundlist><Sound index='1' title='private-fixture < 🎵'/></Soundlist>".as_bytes(),
+                "<Soundlist><Sound index='2' title='café &lt; 🎵'/></Soundlist>".as_bytes(),
                 &[b'x'; 129],
             ] {
                 let Ok(Some(command)) = pipe.read_single_message(cancel, 4096, 3000) else {
@@ -152,6 +154,27 @@ fn m5_native_mixed_calls_use_message_framing_and_bounded_structured_parsing() {
             DeliveryCertainty::MayHaveExecuted
         );
         assert_eq!(client.volume().await.unwrap().get(), 37);
+        // A malformed attribute in a complete message must not consume, replay
+        // or retire the next distinct reply. The escaped form remains valid.
+        let bad_title = client.sound_list().await.unwrap_err();
+        assert_eq!(
+            bad_title.kind(),
+            &ErrorKind::Protocol(ProtocolFailureKind::InvalidXml)
+        );
+        assert_eq!(bad_title.stage(), ErrorStage::Parse);
+        assert_eq!(
+            bad_title.delivery_certainty(),
+            DeliveryCertainty::MayHaveExecuted
+        );
+        assert!(!format!("{bad_title:?} {bad_title}").contains("private-fixture"));
+        let valid = client.sound_list().await.unwrap();
+        assert_eq!(valid.sounds().len(), 1);
+        assert_eq!(valid.sounds()[0].index().get(), 2);
+        assert_eq!(valid.sounds()[0].title(), Some("café < 🎵"));
+        assert_eq!(
+            retirement.snapshot().unwrap(),
+            (Some(initial_generation), None, false)
+        );
         let oversized = client.sound_list().await.unwrap_err();
         assert_eq!(
             oversized.kind(),
@@ -181,6 +204,8 @@ fn m5_native_mixed_calls_use_message_framing_and_bounded_structured_parsing() {
             b"SetVolume(37)",
             b"GetSoundlist()",
             b"GetVolume()",
+            b"GetSoundlist()",
+            b"GetSoundlist()",
             b"GetSoundlist()",
             b"IsAlive()"
         ]

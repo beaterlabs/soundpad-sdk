@@ -85,6 +85,8 @@ Java `init`, `uninit`, exact-version `isCompatible`, the default list-only remov
 
 ## M2 implementation and test traceability
 
+U-23–25 and U-53–54 now exercise [XML attribute boundaries](TESTING.md#xml-reply-regressions) across all five structured getters. The Windows W-23 path also rejects a complete malformed message, then decodes a distinct escaped Unicode reply on the same connection. Synthetic evidence only. Keep the corresponding I cases open.
+
 M2 provides crate-private (`pub(crate)`) typed command variants (`Command`), static descriptors (`COMMAND_DESCRIPTORS`), zero-allocation preflight checks, bounded command encoding, and command-specific response parsing for all **58 wire forms** (`RC-01`..`RC-58`, **53 unique wire names**). This layer remains the source of command descriptors, encoding, parsing, and U-case fixtures used by the public wrappers.
 
 | Coverage slice | M2 evidence status | Pending real-Soundpad probe dependency |

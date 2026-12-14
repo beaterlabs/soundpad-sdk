@@ -95,7 +95,7 @@ The same frequency and rejection rules apply to standalone 100 ms stereo test wi
 
 ## Isolated audio qualification
 
-**Plan only.** These twenty forms are separate from I-36. No routing, volume, mute, playback or recording authorization follows from a saved-list grant. Keep the retained profile and the operator's backup out of the audio cases. Never test random playback on the retained library. Follow the [Windows setup and approval sequence](M8_WINDOWS_AUDIO.md).
+**Plan only.** These twenty forms are separate from I-36. No routing, volume, mute, playback or recording authorization follows from a saved-list grant. Keep the retained profile and the operator's backup out of the audio cases. Never test random playback on the retained library. [Audio qualification is deferred on this PC](M8_WINDOWS_AUDIO.md). Keep the following gates for any independently provisioned, separately authorized environment.
 
 ### Entry and evidence
 

@@ -1,6 +1,6 @@
 # M8 populated Steam qualification
 
-**Stopped after the first operator Load.** [I-36](#saved-list-trial) was acknowledged once. The scratch destination changed identity and contains one additional empty category. [Load verification](#load-verification) matched the marked state before the operator loaded the pre-edit copy. The title then matched that copy. Its live inventory remains unverified. A passive sample measured 983 handles. [Seven later samples](#passive-follow-up-after-load) remained above 845. [Audio setup](M8_WINDOWS_AUDIO.md) is pending. No further pipe opens, changes or Loads. Keep both private files, the earlier backup, all synthetic media and journals intact.
+**Stopped after the first operator Load.** [I-36](#saved-list-trial) was acknowledged once. The scratch destination changed identity and contains one additional empty category. [Load verification](#load-verification) matched the marked state before the operator loaded the pre-edit copy. The title then matched that copy. Its live inventory remains unverified. A passive sample measured 983 handles. [Seven later samples](#passive-follow-up-after-load) remained above 845. [Audio qualification](M8_WINDOWS_AUDIO.md) is deferred on this PC. No further pipe opens, changes or Loads. Keep both private files, the earlier backup, all synthetic media and journals intact.
 
 **Partial, 2026-12-13.** The operator identified this dedicated Steam paid 4.0.35 installation and visibly empty All sounds view before inspection. Prior to the stop the [grant](M8_LAB.md#current-authorization) permitted synthetic list edits, category creation and disposable UI changes. No backup drill is needed on this profile. No playback, recording, device, volume, license, registry, personal file or physical deletion changes were made. Both the [ping restart](#operator-recovery-windows) and the [later restoration](#operator-list-window) were separately authorized. The [single empty category removal](#scratch-category-and-stale-index) had separate approval, now spent. Keep the corpus, both controls and receipts in place. **Do not run `cargo clean` on their containing directory** while Soundpad references the media.
 
@@ -683,7 +683,7 @@ On the same PC at 23:29:50 UTC, the [metadata-only inventory](TESTING.md#windows
 | Endpoint executable | `fd7c4760109f1ff8488472715b350dd2e8c1f2cd2baca2552f85c2756814beaa` |
 | Aggregate inventory output | `86f4be6e8a5233665a396e3bd31cd1b211e3087cbeec54fe2353f53f6e1433d7` |
 
-Follow the [PC setup sequence](M8_WINDOWS_AUDIO.md) only after approval. All 20 audio forms remain unattempted. No new endpoint or document can authorize a command.
+The operator declined the proposed setup. See the [current audio decision](M8_WINDOWS_AUDIO.md). All 20 audio forms remain unattempted. No new endpoint or document can authorize a command.
 
 ### Windows preparation gates
 
