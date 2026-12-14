@@ -1,6 +1,20 @@
 # Windows audio qualification decision
 
-**Deferred on this PC, 2026-12-14 UTC.** No purchase, driver installation, Windows audio reconfiguration or reboot. No operator action is due. Keep the [resource stop](M8_LIVE.md#passive-follow-up-after-load) and all live audio restrictions in force. The [previous A+B proposal](https://github.com/beaterlabs/soundpad-sdk/blob/1743b29b33c57dca3751217d99f23842b9f7f389/docs/M8_WINDOWS_AUDIO.md) is historical. It was never executed and has been declined.
+## Proposal for existing hardware
+
+**Pending approval.** The current operator allows bounded synthetic tests with the existing microphone and headset, without audio isolation or installation. This changes permission, while the [mandatory evidence](M8_MUTATIONS.md#isolated-audio-qualification) stays in effect. On December 14 the read-only Windows PnP inventory found two present capture and two present render endpoints reporting OK. The labels indicated two microphones and a headphone or headset output. No distinct speaker endpoint was identified by that label check. Presence does not show the active role, routing or a protected signal path. The earlier A+B label test was not repeated.
+
+The offline endpoint self-test and synthetic signal controls passed. The fresh read-only window observed stopped playback and zero recording position. No audio stream was opened by the tests. No live playback, recording, level change, mute change, microphone signal, channel separation or restoration was tested. All 20 forms remain unqualified.
+
+- **Proposed limited level test.** Consider replacing the isolation prerequisite only for stopped, supervised UI observations of I-39 and I-40. First require a fresh approved window, no playback or recording, independent numeric level and mute readings, no simultaneous control or automatic start, and an independently verified way to restore the exact starting state. Use a single lower nonzero level or mute direction under the existing ten-second bound. Restore only after independently established effect and verify both controls. On ambiguity, keep playback stopped with automatic starts disabled, preserve the observations and wait for verified manual restoration. This cannot establish gain, silence or the boundary variants. Current UI evidence cannot reliably read both starting controls, so even this proposal is not ready to run.
+- **Playback.** Supervision could document transport controls, clock progression and a bounded low-level local render if independently proven safe. It cannot prevent mistaken microphone injection or prove the other route silent. Keep both routes and inherited playback modes blocked without simultaneous independent observation and protection against unintended transmission. [Leppsoft's manual](https://www.leppsoft.com/soundpad/en/help/manual/complete/) explicitly describes injection with a muted microphone.
+- **Capture.** Keep recording blocked without a synthetic-only input, private destination, independent hard cutoff within five seconds, stop confirmation and bounded output inspection. An open physical microphone could capture unrelated speech. A timer issuing an SDK stop cannot guarantee termination if the process stalls.
+
+An approved change would require revised case bindings and independent review before execution. Without that decision, retain the current gates and defer the affected release claims. No routing change or additional software is proposed.
+
+## Earlier decision
+
+**Deferred on this PC, 2026-12-14 UTC.** No purchase, driver installation, Windows audio reconfiguration or reboot. No operator action is due. The [previous resource stop](M8_LIVE.md#passive-follow-up-after-load) ended that session. All audio restrictions remain in force. The [previous A+B proposal](https://github.com/beaterlabs/soundpad-sdk/blob/1743b29b33c57dca3751217d99f23842b9f7f389/docs/M8_WINDOWS_AUDIO.md) is historical. It was never executed and has been declined.
 
 ## Can supervision alone cover playback?
 

@@ -1,6 +1,58 @@
 # M8 populated Steam qualification
 
-**Stopped after the first operator Load.** [I-36](#saved-list-trial) was acknowledged once. The scratch destination changed identity and contains one additional empty category. [Load verification](#load-verification) matched the marked state before the operator loaded the pre-edit copy. The title then matched that copy. Its live inventory remains unverified. A passive sample measured 983 handles. [Seven later samples](#passive-follow-up-after-load) remained above 845. [Audio qualification](M8_WINDOWS_AUDIO.md) is deferred on this PC. No further pipe opens, changes or Loads. Keep both private files, the earlier backup, all synthetic media and journals intact.
+## Fresh Steam baseline and handle classes
+
+**2026-12-14 UTC, Windows 11 x64 build 26300, Steam paid 4.0.35, RC 1.1.2.** The [reviewed procedure](M8_LAB.md#fresh-read-only-window) ran on clean [32a9142](https://github.com/beaterlabs/soundpad-sdk/commit/32a914242affef21bec0814579da43f6679b7a37). The consolidated grant and a different, later process allowed a separate comparison. Neither historical stop was released by a lower count. The earlier Load remains incomplete. No restart, file dialog, library edit, playback, capture, mute, volume or settings change.
+
+### Independent observations
+
+The single responsive window, session, path and binary pins and both version resources matched. The private pre-edit copy's exact clean title was visible with 0:00, no selection, the expected 1,200-member category and no prompt. The 1,202 global entries require independent inventory. The [file comparisons](TESTING.md#i-36-read-only-comparisons) checked the unmarked copy against the working association and the marked replacement against the pre-edit bytes. Both passed, including the expected marker delta. Checked the private directory, owner ACLs, both pinned file IDs and digests, window timestamps, spent receipts and all 1,204 media files before and after each connection. No original backup access.
+
+- At 07:54:56 an independent .NET message-mode reader with anonymous QoS checked the non-trial identity, stopped state and zero recording position before and after the comparison. All paths, titles, order, category structure, memberships, ranges and the four wrapped parent projections agreed with the retained alternate layout. The list was 257,383 bytes in 63 reads. The full category tree was 276,510 bytes in 68 reads. All twelve requested icons matched the prior PNG structural checks. The 274-byte last range split inside a UTF-8 scalar after byte 143, then decoded correctly. Later distinct replies matched.
+- The exact prebuilt `steam::control_inventory --exact --ignored --nocapture --test-threads=1` passed once per pin with the [five retained settings](M8_LAB.md#retained-range-and-category-checks), Rust 1.100.1 at 07:55:04 and 1.88.0 at 07:55:13. Each used one public client including shutdown. Both independently confirmed the 1,202-entry unmarked layout and twelve categories. The earlier alternate file and corrupt category spelling remain visible. This is fresh-session persistence evidence. The source of startup state and the effect at the failed Load checkpoint remain unknown.
+- A separate P14 consumer of each build used `discover_installations` with one independently pinned literal executable path. Both returned one matching validated candidate, process unverified and four unqualified registry sources. The stricter shared input check did not reject the actual path. No association was enabled or followed. Single-install results cannot settle ownership or precedence across installations.
+
+### P08 observations
+
+Counts belong to Soundpad. The endpoint observations in this table use a single type snapshot per indicated point. Totals from adjacent process samples can differ. File means the broad kernel object class, including non-disk uses.
+
+| Observation | Total | Thread handles | Event handles | File | Unclassified |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Start of passive window | 794 | 17 | 131 | 35 | 534 |
+| Before independent reader | 788 | 16 | 128 | 35 | 532 |
+| After reader | 791 | 17 | 130 | 35 | 532 |
+| After stable SDK | 794 | 18 | 132 | 35 | 532 |
+| After MSRV SDK | 797 | 19 | 134 | 35 | 532 |
+| End of passive window | 797 | 19 | 134 | 35 | 532 |
+
+Process, mutex and semaphore handle counts were 0, 50 and 27 throughout these snapshots. Before the SDK connections separate instantaneous type counts reached 792 and 796, including transient file-class changes. The first ordinary post-MSRV sample was 799. The seven initial five-second observations fell from 794 to 788. All seven final samples were 797, ending at 07:55:50. The live thread count fell from nine to seven across the latter window. A thread handle does not establish that the thread is still running. The largest observation was below 845.
+
+The type-only private x64 observer used query access to the pinned process, checked its creation time and bounded the reply to 845 entries. It calibrated six class indices against live handles in its own process on each invocation. No system-wide dump, duplication of target handles, object-name resolution or raw handle log. The [Windows function](https://learn.microsoft.com/en-us/windows/win32/api/winternl/nf-winternl-ntqueryinformationprocess) is subject to change. The [class 51 layout](https://ntdoc.m417z.com/process_handle_snapshot_information) and [entry fields](https://ntdoc.m417z.com/process_handle_table_entry_info) are implementation observations. Reject unknown sizes and failed controls. This observer is outside the SDK. Its self-test initially compared different time epochs, corrected to FILETIME before target access.
+
+The pattern appeared with both an unrelated client implementation and the SDK. Each completed inventory coincided with one additional thread handle and two event handles in the server. This reproduces short-term retention. It cannot establish unbounded growth, ownership by a specific internal component, the identity of objects between samples, or the cause of the much larger file-dialog spikes. Keep the original failures, 845 limit and independent SDK settlement gates.
+
+Private PowerShell 7 invocations used `pwsh -NoProfile -File target/stage-launch.ps1 <stage> <policy-digest>` in order idle, peer, dev, floor, tail. A ten-minute policy bound 19 inputs. Every stage passed with empty stderr. Review tightened expiry checks, XML structure limits, icon expectations and singleton comparisons before opening the pipe. SHA-256 prefixes for the four reviewed private helpers were `93c207f1` (guard), `ec6f4ee4` (reader), `d42ba03c` (types) and `99d20237` (launcher). Retain the private records and spent one-shot receipts.
+
+### Sustained comparison
+
+A new single passive observation at 08:05:52.912, over ten minutes after the tail, used the same pinned identity and type observer under a ten-second outer limit. Soundpad had 801 handles including 19 thread, 133 event and 34 file handles. Other classes changed too. This does not track the same objects across time.
+
+A separately reviewed P08 window on the same clean commit measured a thousand reads on each connection. A fresh five-minute policy pinned the previous baseline, observer and binaries. Required the same responsive session, idle visible pane, prior inventory checks, unmodified title, file associations, media and 1–845 checks. The private `p08-launch.ps1` used a 45-second outer limit per stage and the inner controller allowed 12 seconds for the test child. Sampled after each 800 ms wait while the child ran. Independent review tightened the deadline after exit and required a valid child observation before acceptance. Both cases passed once with no stderr. No retries.
+
+Use the verified profile and build with `SOUNDPAD_M8_SCOPE=sustained` only, no count, clips, layout or series. The stable integration selector was `read_only`. The MSRV library selector was `transport::windows::tests::m8::sustained_public_client_handles`. Each ran from the prebuilt test executable with `--exact --ignored --nocapture --test-threads=1`. Each used seven initial identity calls and 250 batches of four concurrent getters, checking the capability snapshot and shutdown.
+
+| UTC start | Pin | 1,000 calls in µs | Server before / four in-run samples / after | Server thread / event handles before → after | Client handles |
+| --- | --- | ---: | --- | --- | --- |
+| 08:06:31 | 1.100.1 | 4,034,397 | 805 / 809 each / 808 | 19 / 135 → 20 / 137 | 73 at all four samples, no internal baseline in this selector |
+| 08:06:50 | 1.88.0 | 4,079,601 | 808 / 812 each / 811 | 20 / 137 → 21 / 139 | 75 / 79 / 75 internally, 79 at all four samples |
+
+The table uses type snapshots. One adjacent pre-MSRV aggregate reading was 809. The file class changed from 35 to 36 while connected and back to 35 on each close. The server's live thread count went from nine to ten to nine each time. The post-close totals remained at 808 and 811 respectively after another five seconds. Both clients attributed every response correctly. No visible pane drift or disk or media discrepancy. Only idle UI and persisted files were rechecked here, without another full live XML query.
+
+This supports a per-connection retention hypothesis more strongly than growth proportional to the number of commands. Prefer one shared client and explicit shutdown. Do not introduce a pool, automatic retry, higher threshold or more connection churn. The unchanged ceiling leaves little headroom for unrelated activity. Both windows have ended. No dialog experiment followed because the earlier manual operations exceeded the limit, leaving inadequate evidence for safe file work. Preserve that distinct open question and the original stops.
+
+## Historical windows
+
+**Stopped after the first operator Load.** [I-36](#saved-list-trial) was acknowledged once. The scratch destination changed identity and contains one additional empty category. [Load verification](#load-verification) matched the marked state before the operator loaded the pre-edit copy. The title then matched that copy. The live inventory at that time was unverified. A passive sample measured 983 handles. [Seven later samples](#passive-follow-up-after-load) remained above 845. [Audio qualification](M8_WINDOWS_AUDIO.md) is deferred on this PC. The stop ended that session’s authorized work. Keep both private files, the earlier backup, all synthetic media and journals intact.
 
 **Partial, 2026-12-13.** The operator identified this dedicated Steam paid 4.0.35 installation and visibly empty All sounds view before inspection. Prior to the stop the [grant](M8_LAB.md#current-authorization) permitted synthetic list edits, category creation and disposable UI changes. No backup drill is needed on this profile. No playback, recording, device, volume, license, registry, personal file or physical deletion changes were made. Both the [ping restart](#operator-recovery-windows) and the [later restoration](#operator-list-window) were separately authorized. The [single empty category removal](#scratch-category-and-stale-index) had separate approval, now spent. Keep the corpus, both controls and receipts in place. **Do not run `cargo clean` on their containing directory** while Soundpad references the media.
 

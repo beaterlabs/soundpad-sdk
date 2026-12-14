@@ -1,6 +1,6 @@
 # M8 mutation cases
 
-The [dedicated Steam grant](M8_LAB.md#current-authorization) is suspended during the current stop. Its scope covers synthetic additions, list-only removals, creating test categories and disposable UI changes. Each ID names one form. Record each argument variant separately. All other profiles and operations remain withheld. [Live outcomes](M8_LIVE.md) distinguish effects, rejections and unverified observations. Never treat a row or an acknowledgement as authority or proof of an effect. See the [controlled lab procedure](M8_LAB.md) and the [wire and version matrix](API_COVERAGE.md).
+The [dedicated Steam grant](M8_LAB.md#current-authorization) now uses standing authorization within the approved safeguards. The reviewed read-only windows have ended. Its scope covers synthetic additions, list-only removals, creating test categories and disposable UI changes. Each ID names one form. Record each argument variant separately. All other profiles and operations remain withheld. [Live outcomes](M8_LIVE.md) distinguish effects, rejections and unverified observations. Never treat a row or an acknowledgement as authority or proof of an effect. See the [controlled lab procedure](M8_LAB.md) and the [wire and version matrix](API_COVERAGE.md).
 
 ## Prerequisites, risk and reversibility
 
@@ -69,11 +69,11 @@ Use the first three clips in manifest order as A, B and C. The nested category c
 
 ## Remaining Steam qualification
 
-Steam has 20 unattempted forms. The [I-36 trial](M8_LIVE.md#saved-list-trial) covered an associated copy only. Keep both the [resource stop](M8_LIVE.md#scratch-copy-and-handle-stop) and the separate file identity stop. The one-time Save As and SDK Save grants are spent. No further execution is authorized.
+Steam has 20 unattempted forms. The [I-36 trial](M8_LIVE.md#saved-list-trial) covered an associated copy only. Keep both the [resource stop](M8_LIVE.md#scratch-copy-and-handle-stop) and the separate file identity stop. The one-time Save As and SDK Save grants are spent. The [fresh-session result](M8_LIVE.md#fresh-steam-baseline-and-handle-classes) covers a separate read-only comparison. The file-dialog prerequisite and separate file decision remain.
 
 ### Common preflight and stop rules
 
-1. Obtain one itemized approval per applicable group below. List the exact revision, profile, cases, argument variants, setup actions, limits, recovery actions and expiry. Keep one receipt per variant. Approval of a group never authorizes a different command, extra run or automatic replay.
+1. Bind each group to the applicable standing grant or a separately approved change of scope. List the exact revision, profile, cases, argument variants, setup actions, limits, recovery actions and expiry. Keep one receipt per variant. Approval of a group never authorizes a different command, extra run or automatic replay.
 2. Before a new live window, reconcile the earlier stop and check a fresh independent session baseline, single responsive enabled window, image and edition. Verify a known handle count in 1–845 before connecting and between cases. Do not start a case if unavailable, above the ceiling, or still under a prior stop. Recheck identity, idle state, inventory, intended selection, private paths, hashes and observer before each setup. Require no unrelated writer, sync, prompt or pending action.
 3. Use only independently verified synthetic content in an authorized scratch scenario. Preserve the retained 1,202-entry layout. For the A/B/C scenarios use [manifest](M8_COMPATIBILITY.md#offline-audio-preparation) order with distinct paths and signals. Do not assume the current list has that order. A byte-identical ASCII control can stand in for A only in a separately identified control case. Preserve Unicode failures. Resolve fresh global indexes, local positions and selection separately.
 4. Record monotonic times for submission, reply, first observed effect and cessation. Compare independent UI, file or signal evidence to the specified getters. Bound observations by the approved case deadline without extending SDK deadlines. Halt the group on the first drift, missing evidence, timeout, ambiguous delivery, discrepancy or failed restoration. Preserve both primary and cleanup errors. Only separately agreed safety stops may proceed. Never issue a second command to find out whether the first ran.

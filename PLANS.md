@@ -1,5 +1,11 @@
 # Execution and evidence
 
+## M8 staged engineering proposal on 2026-12-14 UTC
+
+The user authorized reviewed improvements on draft [#12](https://github.com/beaterlabs/soundpad-sdk/pull/12), a fresh guarded Steam window and weekly monitoring with the user as Beaterlabs maintainer. The [engineering report](docs/reviews/evidence/m8/STAGE.md) records two reproduced SDK defects, independent review, measured XML latency, Windows gates and the first monitoring session at `32a9142`. The [Steam report](docs/M8_LIVE.md#fresh-steam-baseline-and-handle-classes) separates the new 1,202-entry comparison and 2,000 sustained reads from both earlier resource stops. Preserve all private evidence. No audio, dialog, library or process changes.
+
+The [staged proposal](docs/M8_ASSESSMENT.md#staged-engineering-decision) awaits approval. All mandatory gates remain. No merge, M9, publication or supported-edition change. Bind exact hosted results to the pushed head and synthetic merge on the draft.
+
 ## M8 engineering assessment on 2026-12-14 UTC
 
 Continued [draft #12](https://github.com/beaterlabs/soundpad-sdk/pull/12) from `ead8bab`. The draft workflow adds two bounded Linux nightly jobs for the synthetic codec campaigns. A separate [manifest correction](docs/reviews/evidence/m8/REVIEW.md#final-local-verification) at `f6fec7c` keeps the auxiliary targets buildable on stable. The [assessment](docs/M8_ASSESSMENT.md) accounts for all 58 forms and distinguishes defects, upstream observations, missing qualification and external blockers. The [engineering evidence](docs/reviews/evidence/m8/REVIEW.md) records regression failures, corrections, independent review, test commands and measurements on the executable inputs at `aa9ce84`. Record post-push results against the exact head and synthetic merge on the draft.
