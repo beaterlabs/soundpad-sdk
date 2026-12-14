@@ -1,5 +1,11 @@
 # Execution and evidence
 
+## M8 engineering assessment on 2026-12-14 UTC
+
+Continued [draft #12](https://github.com/beaterlabs/soundpad-sdk/pull/12) from `ead8bab`. The draft workflow adds two bounded Linux nightly jobs for the synthetic codec campaigns. A separate [manifest correction](docs/reviews/evidence/m8/REVIEW.md#final-local-verification) at `f6fec7c` keeps the auxiliary targets buildable on stable. The [assessment](docs/M8_ASSESSMENT.md) accounts for all 58 forms and distinguishes defects, upstream observations, missing qualification and external blockers. The [engineering evidence](docs/reviews/evidence/m8/REVIEW.md) records regression failures, corrections, independent review, test commands and measurements on the executable inputs at `aa9ce84`. Record post-push results against the exact head and synthetic merge on the draft.
+
+Hold M8. All live stop conditions, audio restrictions, distribution requirements, recovery and release criteria remain. A narrower release would require separate approval and fresh evidence. No M9 work, merge, publication, registry enablement, process control or audio change.
+
 ## M0 execution record
 
 1. Inspect the repository. Pin and review the vendor sources, Java examples, Node client, Windows IPC and Rust documentation, and relevant published libraries.

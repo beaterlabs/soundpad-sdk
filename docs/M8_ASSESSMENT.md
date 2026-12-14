@@ -19,6 +19,8 @@ Standalone paid and standalone trial each have **0/58** live observations. Three
 
 ## SDK defects and engineering findings
 
+The [engineering report](reviews/evidence/m8/REVIEW.md) binds the source, regressions, independent sign-off, historical investigation and paired performance checks. [Draft checks](https://github.com/beaterlabs/soundpad-sdk/pull/12/checks) supply the head-specific CI status. Use only results matching the reviewed head and merge tree.
+
 All entries here are **SDK defects** unless explicitly identified as test or documentation issues. Results refer to offline reproductions. No live failure is attributed to one of these changes without a matching trace.
 
 | Finding | Resolution and check |
