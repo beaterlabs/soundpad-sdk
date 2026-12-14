@@ -503,6 +503,7 @@ pub(super) enum ReadStep {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum WriteStep {
+    PreparationFailed(u32),
     Complete(usize),
     Pending,
     Aborted,
@@ -720,6 +721,8 @@ pub(super) struct NativeIoSession {
     test_force_uncertain_settlement: bool,
     #[cfg(test)]
     test_force_wait_failed: bool,
+    #[cfg(test)]
+    pub(super) test_write_prepare_error: Option<u32>,
 }
 
 impl NativeIoSession {
@@ -760,6 +763,8 @@ impl NativeIoSession {
             test_force_uncertain_settlement: false,
             #[cfg(test)]
             test_force_wait_failed: false,
+            #[cfg(test)]
+            test_write_prepare_error: None,
         })
     }
 
@@ -831,12 +836,20 @@ impl NativeIoSession {
         let Ok(raw_write) = RawWriteBuffer::from_vec(request) else {
             return WriteStep::RequestLengthInvalid;
         };
-        let (pipe_raw, ov_ptr) = match self.prepare_submission() {
+        #[cfg(test)]
+        let prepared = match self.test_write_prepare_error {
+            Some(code) => Err(code),
+            None => self.prepare_submission(),
+        };
+        #[cfg(not(test))]
+        let prepared = self.prepare_submission();
+        let (pipe_raw, ov_ptr) = match prepared {
             Ok(pair) => pair,
             Err(gle) => {
-                // SAFETY: Failed before submission (`NotSubmitted`).
+                // SAFETY: This new allocation has never been submitted, even
+                // if preparation rejected the state of an earlier operation.
                 unsafe { raw_write.reclaim_and_drop() };
-                return WriteStep::Failed(gle);
+                return WriteStep::PreparationFailed(gle);
             }
         };
 

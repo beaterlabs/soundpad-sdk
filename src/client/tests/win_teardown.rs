@@ -896,6 +896,86 @@ fn l53_worker_loss_at_native_submission_boundary_stays_not_sent() {
 }
 
 #[test]
+fn l65_busy_observation_survives_async_startup_timeout() {
+    let (srv, holder) = spawn_busy_connect_fake_server("l65_busy").unwrap();
+    let coordinator = RetirementCoordinator::new();
+    let backend = TestPipeTransportBackend::new_with_hooks(
+        srv.pipe_name(),
+        coordinator.clone(),
+        TestOwnerHooks {
+            on_busy_open: Some(Arc::new(|token| {
+                // Hold publication until the async deadline wins.
+                let stop = Instant::now() + Duration::from_secs(3);
+                while !token.is_canceled() && Instant::now() < stop {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            })),
+            ..Default::default()
+        },
+    );
+    let rt = Builder::new_current_thread().enable_all().build().unwrap();
+    let err = rt
+        .block_on(Client::connect_with_backend(
+            ClientConfig::new()
+                .with_connect_timeout(Duration::from_millis(500))
+                .unwrap(),
+            Arc::new(backend),
+        ))
+        .unwrap_err();
+    wait_native_settlement(&rt, &coordinator);
+    drop(holder);
+    srv.stop_and_join();
+    assert_eq!(err.kind(), &ErrorKind::PipeBusy);
+    assert_eq!(err.stage(), ErrorStage::Connect);
+    assert_eq!(err.win32_code(), Some(231));
+    assert_eq!(err.delivery_certainty(), DeliveryCertainty::NotSent);
+}
+
+#[test]
+fn l66_deadline_triggered_prewrite_cancellation_preserves_timeout() {
+    let (cancel_tx, cancel_rx) = mpsc::sync_channel(1);
+    let (server, _) = spawn_pending_read_fake_server("l66_timeout").unwrap();
+    let coordinator = RetirementCoordinator::new();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let backend = TestPipeTransportBackend::new_with_hooks(
+        server.pipe_name(),
+        coordinator.clone(),
+        TestOwnerHooks {
+            write_call_counter: Some(calls.clone()),
+            on_before_native_submission: Some(Arc::new(move |token| {
+                let stop = Instant::now() + Duration::from_secs(3);
+                while !token.is_canceled() && Instant::now() < stop {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                cancel_tx.send(token.is_canceled()).unwrap();
+            })),
+            ..Default::default()
+        },
+    );
+    let rt = Builder::new_current_thread().enable_all().build().unwrap();
+    let err = rt.block_on(async {
+        let client = Client::connect_with_backend(
+            ClientConfig::new()
+                .with_request_timeout(Duration::from_millis(500))
+                .unwrap(),
+            Arc::new(backend),
+        )
+        .await
+        .unwrap();
+        let err = client.ping().await.unwrap_err();
+        client.shutdown().await.unwrap();
+        err
+    });
+    wait_native_settlement(&rt, &coordinator);
+    server.stop_and_join();
+    assert_eq!(calls.load(Ordering::Acquire), 0);
+    assert!(cancel_rx.try_recv().unwrap());
+    assert_eq!(err.stage(), ErrorStage::Write);
+    assert_eq!(err.kind(), &ErrorKind::Timeout);
+    assert_eq!(err.delivery_certainty(), DeliveryCertainty::NotSent);
+}
+
+#[test]
 fn l56_late_native_exchange_poll_does_not_restart_delivery_grace() {
     let (server, _) = spawn_pending_read_fake_server("l56_delivery_grace").unwrap();
     let coordinator = RetirementCoordinator::new();

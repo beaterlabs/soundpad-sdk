@@ -1753,6 +1753,35 @@ fn t28_post_prepare_pre_submit_and_commit_boundary_enforcement() {
 
     let coord = RetirementCoordinator::new();
 
+    // A failed preparation never hands the request to WriteFile.
+    let calls = Arc::new(AtomicUsize::new(0));
+    let mut failed = PipeConnection::connect_for_test(
+        srv.pipe_name(),
+        TransportConfig::default_provisional(),
+        &coord,
+        None,
+        TestOwnerHooks {
+            write_prepare_error: Some(6),
+            write_call_counter: Some(calls.clone()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let err = failed.exchange(&Command::IsAlive).unwrap_err();
+    assert_eq!(calls.load(Ordering::Acquire), 0);
+    failed.shutdown().unwrap();
+    assert!(
+        matches!(
+            err,
+            TransportError::Io {
+                stage: TransportStage::Write,
+                win32_code: Some(6),
+                certainty: DeliveryCertainty::NotSent,
+            }
+        ),
+        "{err:?}"
+    );
+
     // 2. Cancel AFTER prepare_submission (ResetEvent + OVERLAPPED setup), strictly BEFORE WriteFile:
     let write_calls = Arc::new(AtomicUsize::new(0));
     let mut c_pre_write = PipeConnection::connect_for_test(

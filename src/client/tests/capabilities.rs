@@ -358,6 +358,18 @@ fn unknown_conflicting_and_cross_field_evidence() {
 
 #[test]
 fn support_denial_error_redaction() {
+    let raw = " 4.0.35-private-server-marker ";
+    let ParsedResponse::ProductVersion(version) = crate::protocol::response::parse_response(
+        CommandId::Rc29,
+        raw.as_bytes(),
+        &Default::default(),
+    )
+    .unwrap() else {
+        panic!("unexpected version response")
+    };
+    assert_eq!(version.as_str(), raw);
+    assert_eq!(version.to_string(), raw);
+    assert!(!format!("{version:?} {:?}", Ok::<_, crate::Error>(&version)).contains("private-"));
     run(async {
         let mock = Arc::new(MockTransport::new());
         let client = start(&mock).await;

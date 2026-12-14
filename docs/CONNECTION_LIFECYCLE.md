@@ -28,6 +28,10 @@ After commitment, if the caller drops the future, let the worker consume a respo
 
 ## Shutdown
 
+Each pending shutdown poll registers a forwarding waker owned by that waiter. Notify each receiver independently even if a shutdown waker unwinds during worker teardown. Startup error delivery in the worker guard uses the same isolation. With unwinding enabled, drop a caught panic payload under a second guard. If its destructor also panics, abandon only that second panic payload to avoid recursive unwinding. This exceptional retention is confined to hostile caller code.
+
+Expiry, shutdown and worker-loss drains detach bounded batches. Each interrupted request commits under its slot lock, then sends outside the locks. Isolate an unwinding receiver wake at that send so subsequent callers cannot retain their own unanswered senders. This does not contain aborts or guarantee progress for a blocking waker. Ordinary active reply publication retains the L61 fail-closed worker-loss path.
+
 Shutdown is idempotent for the shared client. Signal it over a control path independent of mailbox capacity. Reject new admission and fail queued work, cancel the active I/O, and wait for worker termination and native completion. Settle the active caller conservatively. If the cleanup deadline expires, report a cleanup timeout while a runtime-independent owner retains the native resources through completion. Caller runtime teardown, worker abort, or panic cannot free in-flight storage. Give a last-handle drop the same shutdown signal without blocking the dropping thread. Prevent reconnect from accumulating retired operations. [Framing ADR](adr/0002-response-framing.md) · [Async ownership ADR](adr/0004-async-client-ownership-and-commitment.md)
 
 ## M4 implementation contracts

@@ -243,6 +243,78 @@ fn runtime() -> tokio::runtime::Runtime {
 }
 
 #[test]
+fn m8_verified_text_is_strict_and_never_selects_a_file_encoding() {
+    runtime().block_on(async {
+        let default = ClientConfig::new();
+        assert!(!default.uses_windows_1252_text());
+        let config = default.with_verified_windows_1252_text();
+        assert!(config.uses_windows_1252_text());
+        assert!(!config.allows_non_ascii_audio_paths());
+        let mock = Arc::new(MockTransport::new());
+        let client = Client::connect_with_backend(config, mock.clone())
+            .await
+            .unwrap();
+        let path = Path::new(r"C:\private-fixture\M8-é.wav");
+        for (id, err) in [
+            (
+                CommandId::Rc11,
+                client.search("private-fixture🎵").await.unwrap_err(),
+            ),
+            (
+                CommandId::Rc45,
+                client
+                    .add_category("e\u{301}", CategoryParent::Root)
+                    .await
+                    .unwrap_err(),
+            ),
+            (CommandId::Rc31, client.add_sound(path).await.unwrap_err()),
+            (
+                CommandId::Rc32,
+                client.insert_sound(path, si(4)).await.unwrap_err(),
+            ),
+            (
+                CommandId::Rc46,
+                client
+                    .insert_sound_in_category(path, ci(6), pos(1))
+                    .await
+                    .unwrap_err(),
+            ),
+        ] {
+            assert_eq!(
+                err.kind(),
+                &ErrorKind::InvalidInput(InputFailureKind::UnsupportedRepresentation)
+            );
+            assert_error(&err, id, ErrorStage::Validation, DeliveryCertainty::NotSent);
+        }
+        assert!(mock.snapshot().sent_commands.is_empty());
+        for id in [CommandId::Rc45, CommandId::Rc11, CommandId::Rc54] {
+            let frame = if id == CommandId::Rc54 {
+                "<Category index=\"4\" name=\"M8 € café\"/>".as_bytes()
+            } else {
+                b"R-200"
+            };
+            mock.push_exchange(reply(id, frame));
+        }
+        client
+            .clone()
+            .add_category("M8 € café", CategoryParent::Root)
+            .await
+            .unwrap();
+        client.search("Œuvre — café").await.unwrap();
+        let category = client
+            .category(ci(4), CategoryFields::new(false, false))
+            .await
+            .unwrap();
+        assert_eq!(category.as_view().name(), Some("M8 € café"));
+        let sent = mock.snapshot().sent_commands;
+        assert_eq!(sent.len(), 3);
+        assert_eq!(sent[0].1, b"DoAddCategory(\"M8 \x80 caf\xe9\", -1)");
+        assert_eq!(sent[1].1, b"DoSearch(\"\x8cuvre \x97 caf\xe9\")");
+        client.shutdown().await.unwrap();
+    });
+}
+
+#[test]
 fn audio_path_policy_preserves_validation_and_exact_wire_bytes() {
     runtime().block_on(async {
         let path = Path::new(r"C:\private-fixture\M8-é.wav");

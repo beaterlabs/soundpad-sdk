@@ -4,7 +4,10 @@
 use crate::error::ProtocolError;
 use crate::model::CategoryParent;
 use crate::protocol::command::{COMMAND_DESCRIPTORS, Command, CommandId};
-use crate::protocol::encode::{encode_command, encode_command_into, preflight_encoded_len};
+use crate::protocol::encode::{
+    TextEncoding, encode_command, encode_command_into, encode_with_text, preflight_encoded_len,
+    preflight_with_text,
+};
 use crate::protocol::limits::ProtocolLimits;
 use crate::protocol::response::parse_response;
 
@@ -29,7 +32,19 @@ const SEEDS: &[&str] = &[
     "<!DOCTYPE x><Categories/>",
 ];
 
-fn encode_input(bytes: &[u8]) {
+// Independent oracle indexed by assigned code points only, omitting holes.
+fn reference_byte(ch: char) -> Option<u8> {
+    const SPECIAL: &str = "€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ";
+    if ch.is_ascii() || ('\u{a0}'..='ÿ').contains(&ch) {
+        return Some(ch as u8);
+    }
+    SPECIAL
+        .chars()
+        .zip((0x80..=0x9f).filter(|n| !matches!(n, 0x81 | 0x8d | 0x8f | 0x90 | 0x9d)))
+        .find_map(|(c, byte)| (c == ch).then_some(byte))
+}
+
+pub(crate) fn encode_input(bytes: &[u8]) {
     let text = String::from_utf8_lossy(bytes);
     let term = text.as_ref();
     let representable = !term.ends_with('\\')
@@ -51,6 +66,25 @@ fn encode_input(bytes: &[u8]) {
             representable && !term.is_empty(),
         ),
     ] {
+        let encoding = TextEncoding::Windows1252;
+        let reference: Option<Vec<_>> = expected.chars().map(reference_byte).collect();
+        let n = expected.chars().count();
+        for max_request_bytes in [(n - 1).min(65_536), n.min(65_536)] {
+            let limits = ProtocolLimits {
+                max_request_bytes,
+                ..Default::default()
+            };
+            let size = preflight_with_text(&command, &limits, encoding);
+            let encoded = encode_with_text(&command, &limits, encoding);
+            assert_eq!(size, encoded.as_ref().map(Vec::len).map_err(Clone::clone));
+            assert_eq!(
+                size.is_ok(),
+                valid && reference.is_some() && n <= max_request_bytes
+            );
+            if let Ok(bytes) = encoded {
+                assert!(Some(&bytes) == reference.as_ref());
+            }
+        }
         for max_request_bytes in [(expected.len() - 1).min(65_536), expected.len().min(65_536)] {
             let limits = ProtocolLimits {
                 max_request_bytes,
@@ -76,7 +110,7 @@ fn encode_input(bytes: &[u8]) {
     }
 }
 
-fn parse_input(id: CommandId, bytes: &[u8]) {
+pub(crate) fn parse_input(id: CommandId, bytes: &[u8]) {
     let limits = ProtocolLimits {
         max_response_bytes: bytes.len().max(1),
         ..Default::default()

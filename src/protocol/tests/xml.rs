@@ -213,6 +213,22 @@ fn m8_xml_preserves_escaped_unicode_and_whitespace_in_their_legal_contexts() {
 #[test]
 fn rejects_dtd_external_entities_pi_duplicate_attrs_roots_and_trailing_content() {
     let limits = ProtocolLimits::default_provisional();
+    for (id, xml) in [
+        (
+            CommandId::Rc23,
+            r#"<Soundlist><Sound index="1" title="&nbsp;"/></Soundlist>"#,
+        ),
+        (
+            CommandId::Rc53,
+            r#"<Categories><Category index="1" name="&copy;"/></Categories>"#,
+        ),
+        (CommandId::Rc54, r#"<Category index="1" unknown="&euro;"/>"#),
+    ] {
+        assert!(matches!(
+            parse_response(id, xml.as_bytes(), &limits),
+            Err(ProtocolError::InvalidXml { .. })
+        ));
+    }
 
     let cases: &[(&[u8], XmlErrorKind)] = &[
         (

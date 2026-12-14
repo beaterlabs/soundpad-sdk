@@ -1,0 +1,34 @@
+[package]
+name = "soundpad-sdk-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "MIT"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "=0.4.13"
+quick-xml = { version = "=0.42.0", default-features = false }
+
+[lib]
+path = "codec.rs"
+test = false
+doctest = false
+
+[[bin]]
+name = "encode_command"
+path = "fuzz_targets/encode_command.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "parse_response"
+path = "fuzz_targets/parse_response.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]

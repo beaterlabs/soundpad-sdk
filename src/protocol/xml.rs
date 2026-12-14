@@ -1203,20 +1203,23 @@ fn decode_attr_bounded<'a>(
         });
     }
 
-    // Reserve conservative decode buffer bytes BEFORE calling normalized_value().
+    // Charge before normalization. Feature unification can enable quick-xml's
+    // HTML entities downstream, so explicitly restrict names to XML.
     ctx.budget.reserve(raw_len, command)?;
 
-    let decoded = match attr.normalized_value(ctx.xml_version) {
-        Ok(val) => val,
-        Err(err) => {
-            ctx.budget.release(raw_len);
-            return Err(map_quick_xml_error(
-                command,
-                err,
-                offset.unwrap_or(0) as u64,
-            ));
-        }
-    };
+    let decoded =
+        match attr.normalized_value_with(ctx.xml_version, 1, quick_xml::escape::resolve_xml_entity)
+        {
+            Ok(val) => val,
+            Err(err) => {
+                ctx.budget.release(raw_len);
+                return Err(map_quick_xml_error(
+                    command,
+                    err,
+                    offset.unwrap_or(0) as u64,
+                ));
+            }
+        };
 
     if decoded.len() > field_limit {
         ctx.budget.release(raw_len);

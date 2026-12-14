@@ -70,10 +70,10 @@ if ($PSCmdlet.ParameterSetName -eq 'Check') {
 if (!$IsWindows) { throw 'Windows counts only' }
 if ($env:SOUNDPAD_M7_SUPERVISED) { throw 'Run outside a watchdog child' }
 $counts = [ordered]@{
-    protocol = 45; transport = 55; lifecycle = 55; m5_wrappers = 64; m5_native = 4
+    protocol = 46; transport = 55; lifecycle = 59; m5_wrappers = 65; m5_native = 4
     'discovery::tests::' = 11; 'discovery::windows::ffi::tests::' = 3
     'client::tests::capabilities::' = 22; 'm6_capabilities::' = 3; 'transport::audit::' = 2
-    m7_watchdog = 3; m7_limits = 5; m7_workload = 2; m7_recovery = 4; m7_prolonged = 3; m8 = 26
+    m7_watchdog = 3; m7_limits = 5; m7_workload = 2; m7_recovery = 4; m7_prolonged = 3; m8 = 28
 }
 $previous = $env:SOUNDPAD_M7_TRACE
 Push-Location (Join-Path $PSScriptRoot '..')

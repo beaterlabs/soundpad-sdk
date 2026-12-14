@@ -6,6 +6,8 @@ use core::time::Duration;
 
 use crate::error::{Error, InputArgumentKind, InputError};
 
+// Also compiled via #[path] by the checkout-only portable fuzz harness.
+#[path = "model/structured.rs"]
 mod structured;
 pub use structured::{Category, CategoryField, CategoryTree, CategoryView, Sound, SoundList};
 pub(crate) use structured::{CategoryNode, SoundParts};
@@ -645,15 +647,22 @@ impl core::fmt::Display for RemoteControlVersion {
 }
 
 /// Bounded Soundpad application product version string returned by `GetVersion()`.
-#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+/// `Debug` redacts it. `Display` and the text accessors expose peer-supplied text.
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub struct ProductVersion(String);
+
+impl core::fmt::Debug for ProductVersion {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("ProductVersion(<redacted>)")
+    }
+}
 
 impl ProductVersion {
     pub(crate) fn new(raw: String) -> Self {
         Self(raw)
     }
 
-    /// Returns the validated, trimmed product version text (for example `"4.0.35"`).
+    /// Returns the validated product version text with surrounding spaces preserved.
     pub fn as_str(&self) -> &str {
         &self.0
     }

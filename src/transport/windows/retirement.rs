@@ -4,7 +4,7 @@
 #![forbid(unsafe_code)]
 
 use core::future::poll_fn;
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use core::task::{Context, Poll, Waker};
 use std::future::Future;
 use std::sync::{Arc, Condvar, Mutex};
@@ -23,6 +23,9 @@ use crate::transport::windows::ffi::ManualResetEvent;
 pub(crate) struct GenerationCancelToken {
     gen_id: u64,
     canceled: AtomicBool,
+    // Latest open observation for this generation only. Zero means that
+    // the async deadline cannot be attributed to a busy endpoint.
+    busy_code: AtomicU32,
     ctrl_event: Arc<ManualResetEvent>,
 }
 
@@ -32,12 +35,22 @@ impl GenerationCancelToken {
         Ok(Arc::new(Self {
             gen_id,
             canceled: AtomicBool::new(false),
+            busy_code: AtomicU32::new(0),
             ctrl_event,
         }))
     }
 
     pub(crate) fn generation_id(&self) -> u64 {
         self.gen_id
+    }
+
+    pub(super) fn record_open_busy(&self, code: Option<u32>) {
+        self.busy_code.store(code.unwrap_or(0), Ordering::Release);
+    }
+
+    pub(super) fn open_busy_code(&self) -> Option<u32> {
+        let code = self.busy_code.load(Ordering::Acquire);
+        (code != 0).then_some(code)
     }
 
     pub(crate) fn is_canceled(&self) -> bool {

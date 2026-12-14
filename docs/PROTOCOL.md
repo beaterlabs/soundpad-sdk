@@ -52,6 +52,8 @@ These probes establish behavior at the tested versions and settings. Record gaps
 
 ## XML reply syntax
 
+Attribute normalization explicitly uses the XML resolver. Only the five predefined XML entity names and legal numeric references are accepted, including in discarded fields. A downstream `quick-xml/escape-html` feature must not expand this set.
+
 For RC-23–25 and RC-53–54 require XML whitespace before each attribute, including declaration fields. Reject literal `<` in quoted values, including unknown fields, before normalization. Escaped and numeric references for that scalar remain valid in element attributes. Character references are not legal outside the document element even when they resolve to whitespace. Retain the cumulative field limit across fragments. These rules follow [XML 1.0 document grammar](https://www.w3.org/TR/xml/#NT-document), [attributes](https://www.w3.org/TR/xml/#NT-AttValue) and [start tags](https://www.w3.org/TR/xml/#NT-STag). The SDK's existing restrictions on DTDs, processing instructions and unsupported shapes still apply.
 
 A [synthetic regression](TESTING.md#xml-reply-regressions) showed the SDK accepted malformed input in all three classes. There is no evidence Soundpad generated these examples. Decode strict UTF-8 without guessing a code page or repairing a stored name. The [wrong-file insertion](M8_LIVE.md#wrong-file-insertion) and corrupted category name concern requests and remain unresolved.
@@ -61,6 +63,8 @@ A [synthetic regression](TESTING.md#xml-reply-regressions) showed the SDK accept
 The [vendor API](https://www.leppsoft.com/soundpad/en/rc/) links to the [Java reference](https://www.leppsoft.com/soundpad/files/rc/SoundpadRemoteControl.java), which calls `request.getBytes()` using the runtime default and explicitly decodes replies as UTF-8. This does not specify server request decoding. The [Steam 4.0.35 observation](M8_LIVE.md#wrong-file-insertion) showed that RC-46 can acknowledge a request and list a different existing file. The spelling fits multiple decoders, including Windows-1252. There is no basis to switch encodings automatically.
 
 All three public `DoAddSound` forms share this risk. Only RC-46 demonstrated the substitution. Require ASCII by default throughout the validated path. The [explicit exception](PUBLIC_API.md#audio-paths) preserves exact UTF-8 for independently verified peers. No file access, code-page inference, normalization, fallback or replay. Continue strict UTF-8 response decoding. Discovery, category text and search keep their own contracts. P03 still requires independent evidence for each supported build and profile.
+
+The only alternative text encoding is an explicit, independently verified selection for RC-11 and RC-45. [Microsoft's Windows-1252 mapping](https://www.unicode.org/Public/MAPPINGS/VENDORS/MICSFT/WINDOWS/CP1252.TXT) defines the representable bytes. The [independent category observation](M8_LIVE.md#observations-and-first-failures) motivates testing this option, without establishing a general server encoding. The scripted fixture reproduces that request and a UTF-8 reply. No SDK live qualification for either form follows. Do not send alternate encodings to discover which worked.
 
 ## M6 read-only P12 and P14 qualification
 

@@ -50,6 +50,8 @@ pub(crate) type TestBoundaryHook = Arc<dyn Fn(&GenerationCancelToken) + Send + S
 #[cfg(test)]
 #[derive(Clone, Default)]
 pub(crate) struct TestOwnerHooks {
+    pub(crate) on_busy_open: Option<TestBoundaryHook>,
+    pub(crate) write_prepare_error: Option<u32>,
     pub(crate) force_fail_handshake: bool,
     pub(crate) panic_on_write: bool,
     pub(crate) panic_when_read_pending: bool,
@@ -784,6 +786,14 @@ impl AsyncPipeConnection {
             }
             AwaitOutcome::Value(Ok(())) if Instant::now() < connect_deadline => Ok(conn),
             AwaitOutcome::Value(Ok(())) | AwaitOutcome::TimedOut => {
+                if let Some(code) = conn.inner.cancel_token.open_busy_code() {
+                    return Err(TransportError::Unavailable {
+                        stage: TransportStage::Connect,
+                        kind: AvailabilityKind::Busy,
+                        win32_code: Some(code),
+                        certainty: DeliveryCertainty::NotSent,
+                    });
+                }
                 Err(TransportError::DeadlineExceeded {
                     stage: TransportStage::Connect,
                     certainty: DeliveryCertainty::NotSent,
@@ -943,6 +953,11 @@ impl AsyncPipeConnection {
                 if let AwaitOutcome::Value(Err(owner_err)) = late_owner
                     && owner_err.delivery_certainty() == DeliveryCertainty::NotSent
                 {
+                    // Our own deadline cancellation can be the reason the
+                    // owner stopped. Keep its stronger proof of non-delivery.
+                    if timed_out && let TransportError::Cancelled { stage, certainty } = owner_err {
+                        return Err(TransportError::DeadlineExceeded { stage, certainty });
+                    }
                     return Err(owner_err);
                 }
                 let certainty = submission.interruption_certainty();
@@ -1073,14 +1088,19 @@ fn owner_thread_entry(
         return;
     }
 
-    let (pipe, pipe_info) =
-        match connect_and_configure_pipe(&wide_name, config, &cancel_token, connect_deadline) {
-            Ok(pair) => pair,
-            Err(err) => {
-                let _ = startup_tx.send(Err(err));
-                return;
-            }
-        };
+    let (pipe, pipe_info) = match connect_and_configure_pipe(
+        &wide_name,
+        config,
+        &cancel_token,
+        connect_deadline,
+        &hooks,
+    ) {
+        Ok(pair) => pair,
+        Err(err) => {
+            let _ = startup_tx.send(Err(err));
+            return;
+        }
+    };
 
     let io_event = match ManualResetEvent::new_unsignaled() {
         Ok(ev) => ev,
@@ -1142,6 +1162,7 @@ fn owner_thread_entry(
     {
         session.set_test_force_uncertain_settlement(hooks.force_uncertain_settlement);
         session.set_test_force_wait_failed(hooks.force_wait_failed);
+        session.test_write_prepare_error = hooks.write_prepare_error;
         let write_hook = hooks.on_after_prepare_before_write.clone().map(|h| {
             let tok = cancel_token.clone();
             Arc::new(move || h(&tok)) as Arc<dyn Fn() + Send + Sync>
@@ -1209,6 +1230,7 @@ fn connect_and_configure_pipe(
     config: TransportConfig,
     cancel_token: &GenerationCancelToken,
     connect_deadline: Instant,
+    _hooks: &TestOwnerHooks,
 ) -> Result<(PipeHandle, PipeObservedInfo), TransportError> {
     let mut backoff_ms: u32 = 10;
     let mut last_busy_gle: Option<u32> = None;
@@ -1236,7 +1258,12 @@ fn connect_and_configure_pipe(
             });
         };
 
-        match PipeHandle::open(wide_name, config.qos) {
+        let opened = PipeHandle::open(wide_name, config.qos);
+        cancel_token.record_open_busy(match &opened {
+            Err(OpenPipeError::Busy(code)) => Some(*code),
+            _ => None,
+        });
+        match opened {
             Ok(p) => break p,
             Err(OpenPipeError::Absent(gle)) => {
                 return Err(TransportError::Unavailable {
@@ -1263,6 +1290,10 @@ fn connect_and_configure_pipe(
             }
             Err(OpenPipeError::Busy(busy_gle)) => {
                 last_busy_gle = Some(busy_gle);
+                #[cfg(test)]
+                if let Some(hook) = &_hooks.on_busy_open {
+                    hook(cancel_token);
+                }
                 let wait_slice = rem_ms.clamp(1, 50);
                 match wait_named_pipe(wide_name, wait_slice) {
                     Ok(()) => {
@@ -1562,6 +1593,13 @@ fn run_single_exchange(
                 stage: TransportStage::Write,
                 win32_code: Some(gle),
                 certainty: DeliveryCertainty::MayHaveExecuted,
+            });
+        }
+        WriteStep::PreparationFailed(gle) => {
+            return Err(TransportError::Io {
+                stage: TransportStage::Write,
+                win32_code: Some(gle),
+                certainty: DeliveryCertainty::NotSent,
             });
         }
         WriteStep::Failed(gle) => {

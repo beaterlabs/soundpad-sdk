@@ -17,7 +17,7 @@ try {
     $exe = $harness[0].executable
     $cases = @(
         @{ Name = 'l48_worker_abort_during_lazy_reconnect'; Runs = 100; Expected = 1 },
-        @{ Name = 'lifecycle'; Runs = 20; Expected = 55 },
+        @{ Name = 'lifecycle'; Runs = 20; Expected = 59 },
         @{ Name = 't17_isolated_subprocess_handle_count'; Runs = 10; Expected = 1 }
     )
     foreach ($case in $cases) {

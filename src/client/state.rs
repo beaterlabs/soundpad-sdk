@@ -76,6 +76,18 @@ enum DispatchDecision {
 }
 type PendingReply = (oneshot::Sender<RequestOutcome>, RequestOutcome);
 
+/// Protect independent waiters when notification runs in a drain or destructor.
+/// Drop the caller's panic payload under a second guard. If that destructor
+/// itself panics, do not invoke another arbitrary destructor during cleanup.
+pub(super) fn isolate_wake(wake: impl FnOnce()) {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+    if let Err(payload) = catch_unwind(AssertUnwindSafe(wake))
+        && let Err(second) = catch_unwind(AssertUnwindSafe(|| drop(payload)))
+    {
+        std::mem::forget(second);
+    }
+}
+
 fn deliver(reply: Option<PendingReply>) {
     if let Some((sender, outcome)) = reply {
         let _ = sender.send(outcome);
@@ -280,7 +292,12 @@ impl RequestSlot {
                 None,
             ))
         });
-        deliver(reply);
+        // Interrupted slots can belong to a detached batch (expiry, shutdown
+        // or worker loss). The caller also holds an Arc with its own sender.
+        // A receiver wake must not unwind past the remaining slots, including
+        // during WorkerGuard::drop. Only isolate the wake after commitment,
+        // outside both locks. Ordinary exchange publication still fails closed.
+        isolate_wake(|| deliver(reply));
     }
 
     pub(crate) fn interruption_certainty(&self) -> DeliveryCertainty {
@@ -640,7 +657,7 @@ impl ClientShared {
 
     /// Remove expired and abandoned entries in place. Only their slots can
     /// outlive the queue lock, so freed capacity cannot overlap freed payloads.
-    pub(crate) fn sweep_queued(&self, now: Instant) -> Vec<Arc<RequestSlot>> {
+    pub(crate) fn sweep_queued(&self, now: Instant) {
         let mut expired = Vec::new();
         if let Ok(mut guard) = self.state.lock() {
             guard.queued.retain_mut(|entry| {
@@ -654,7 +671,9 @@ impl ClientShared {
                 true
             });
         }
-        expired
+        for slot in expired {
+            slot.commit_interrupted(ErrorKind::Timeout, ErrorStage::Queue);
+        }
     }
 
     /// Atomically registers the one claimed request, including a reconnect

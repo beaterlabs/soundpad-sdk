@@ -6,10 +6,17 @@
 
 use core::fmt::Write as _;
 
-use crate::error::InputError;
+use crate::error::{InputError, UnsupportedInputKind};
 use crate::protocol::command::Command;
 use crate::protocol::limits::ProtocolLimits;
 use crate::protocol::validate::{validate_audio_path, validate_quoted_text};
+
+/// Only RC-11 and RC-45 accept configurable text. Paths never use this codec.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum TextEncoding {
+    Utf8,
+    Windows1252,
+}
 
 /// Validates a typed command and computes its exact UTF-8 wire byte length
 /// without allocating heap memory.
@@ -17,13 +24,21 @@ pub(crate) fn preflight_encoded_len(
     command: &Command<'_>,
     limits: &ProtocolLimits,
 ) -> Result<usize, InputError> {
+    preflight_with_text(command, limits, TextEncoding::Utf8)
+}
+
+pub(crate) fn preflight_with_text(
+    command: &Command<'_>,
+    limits: &ProtocolLimits,
+    encoding: TextEncoding,
+) -> Result<usize, InputError> {
     let wire_name = command.descriptor().wire_name;
     let mut counter = LengthSink {
         len: 0,
         command: wire_name,
         max_bytes: limits.max_request_bytes,
     };
-    visit_command(command, &mut counter)?;
+    visit_command(command, &mut counter, encoding)?;
     if counter.len > limits.max_request_bytes {
         return Err(InputError::RequestTooLarge {
             encoded_bytes: counter.len,
@@ -40,9 +55,23 @@ pub(crate) fn encode_command(
     command: &Command<'_>,
     limits: &ProtocolLimits,
 ) -> Result<Vec<u8>, InputError> {
-    let exact_len = preflight_encoded_len(command, limits)?;
+    encode_with_text(command, limits, TextEncoding::Utf8)
+}
+
+pub(crate) fn encode_with_text(
+    command: &Command<'_>,
+    limits: &ProtocolLimits,
+    encoding: TextEncoding,
+) -> Result<Vec<u8>, InputError> {
+    let exact_len = preflight_with_text(command, limits, encoding)?;
     let mut out = Vec::new();
-    encode_validated_into(command, exact_len, limits.max_request_bytes, &mut out)?;
+    encode_validated_into(
+        command,
+        exact_len,
+        limits.max_request_bytes,
+        &mut out,
+        encoding,
+    )?;
     Ok(out)
 }
 
@@ -65,7 +94,13 @@ pub(crate) fn encode_command_into(
         });
     }
     let exact_len = preflight_encoded_len(command, limits)?;
-    encode_validated_into(command, exact_len, limits.max_request_bytes, out)?;
+    encode_validated_into(
+        command,
+        exact_len,
+        limits.max_request_bytes,
+        out,
+        TextEncoding::Utf8,
+    )?;
     Ok(exact_len)
 }
 
@@ -74,6 +109,7 @@ fn encode_validated_into(
     exact_len: usize,
     max_bytes: usize,
     out: &mut Vec<u8>,
+    encoding: TextEncoding,
 ) -> Result<(), InputError> {
     let wire_name = command.descriptor().wire_name;
     if !out.is_empty() {
@@ -96,7 +132,7 @@ fn encode_validated_into(
         });
     }
     let mut writer = ByteSink { buf: out };
-    if let Err(err) = visit_command(command, &mut writer) {
+    if let Err(err) = visit_command(command, &mut writer, encoding) {
         out.clear();
         return Err(err);
     }
@@ -122,7 +158,7 @@ pub(super) fn test_encode_validated_into(
     max_bytes: usize,
     out: &mut Vec<u8>,
 ) -> Result<(), InputError> {
-    encode_validated_into(command, exact_len, max_bytes, out)
+    encode_validated_into(command, exact_len, max_bytes, out, TextEncoding::Utf8)
 }
 
 trait CommandSink {
@@ -131,6 +167,7 @@ trait CommandSink {
     fn push_i32(&mut self, value: i32) -> Result<(), InputError>;
     fn push_bool(&mut self, value: bool) -> Result<(), InputError>;
     fn push_quoted(&mut self, s: &str) -> Result<(), InputError>;
+    fn push_byte(&mut self, byte: u8) -> Result<(), InputError>;
 }
 
 struct LengthSink {
@@ -154,6 +191,10 @@ impl LengthSink {
 }
 
 impl CommandSink for LengthSink {
+    fn push_byte(&mut self, _: u8) -> Result<(), InputError> {
+        self.add(1)
+    }
+
     fn max_bytes(&self) -> Option<usize> {
         Some(self.max_bytes)
     }
@@ -186,6 +227,11 @@ struct ByteSink<'a> {
 }
 
 impl CommandSink for ByteSink<'_> {
+    fn push_byte(&mut self, byte: u8) -> Result<(), InputError> {
+        self.buf.push(byte);
+        Ok(())
+    }
+
     fn max_bytes(&self) -> Option<usize> {
         None
     }
@@ -295,7 +341,53 @@ fn check_path_budget(
     Ok(())
 }
 
-fn visit_command(command: &Command<'_>, sink: &mut impl CommandSink) -> Result<(), InputError> {
+// Unicode's Microsoft CP1252.TXT, bytes 80..9F. Undefined slots are
+// placeholders only. No best-fit substitutions or Unicode normalization.
+fn windows_1252(ch: char) -> Option<u8> {
+    match ch {
+        '\0'..='\u{7f}' | '\u{a0}'..='ÿ' => Some(ch as u8),
+        _ => "€\0‚ƒ„…†‡ˆ‰Š‹Œ\0Ž\0\0‘’“”•–—˜™š›œ\0žŸ"
+            .chars()
+            .position(|mapped| mapped == ch)
+            .map(|index| 0x80 + index as u8),
+    }
+}
+
+fn push_text(
+    sink: &mut impl CommandSink,
+    encoding: TextEncoding,
+    command: &'static str,
+    parameter: &'static str,
+    text: &str,
+    allow_empty: bool,
+    tail_len: usize,
+) -> Result<(), InputError> {
+    if encoding == TextEncoding::Utf8 {
+        check_quoted_budget(command, text.len(), tail_len, sink.max_bytes())?;
+        return sink.push_quoted(validate_quoted_text(text, command, parameter, allow_empty)?);
+    }
+
+    // At most three UTF-8 bytes per representable scalar. Bound both walks
+    // before scanning caller text, then charge exactly one byte per scalar.
+    check_quoted_budget(command, text.len().div_ceil(3), tail_len, sink.max_bytes())?;
+    validate_quoted_text(text, command, parameter, allow_empty)?;
+    sink.push_byte(b'"')?;
+    for ch in text.chars() {
+        let byte = windows_1252(ch).ok_or(InputError::UnsupportedRepresentation {
+            kind: UnsupportedInputKind::UnrepresentableText,
+            command,
+            parameter,
+        })?;
+        sink.push_byte(byte)?;
+    }
+    sink.push_byte(b'"')
+}
+
+fn visit_command(
+    command: &Command<'_>,
+    sink: &mut impl CommandSink,
+    encoding: TextEncoding,
+) -> Result<(), InputError> {
     let desc = command.descriptor();
     let sep = desc.multi_arg_separator;
     let name = desc.wire_name;
@@ -356,9 +448,7 @@ fn visit_command(command: &Command<'_>, sink: &mut impl CommandSink) -> Result<(
             sink.push_i32(position.as_millis())?;
         }
         Command::Search { term } => {
-            check_quoted_budget(name, term.len(), 0, sink.max_bytes())?;
-            let valid = validate_quoted_text(term, name, "term", true)?;
-            sink.push_quoted(valid)?;
+            push_text(sink, encoding, name, "term", term, true, 0)?;
         }
         Command::SelectRow(row) | Command::ScrollTo(row) => {
             sink.push_i32(row.get())?;
@@ -398,9 +488,7 @@ fn visit_command(command: &Command<'_>, sink: &mut impl CommandSink) -> Result<(
             parent,
         } => {
             let tail_len = sep.len() + decimal_i32_len(parent.as_wire_i32());
-            check_quoted_budget(name, cat_name.len(), tail_len, sink.max_bytes())?;
-            let valid = validate_quoted_text(cat_name, name, "name", false)?;
-            sink.push_quoted(valid)?;
+            push_text(sink, encoding, name, "name", cat_name, false, tail_len)?;
             sink.push_str(sep)?;
             sink.push_i32(parent.as_wire_i32())?;
         }

@@ -12,6 +12,46 @@ use crate::protocol::encode::{
 };
 use crate::protocol::limits::ProtocolLimits;
 
+#[test]
+fn m8_text_preflight_charges_exact_legacy_bytes() {
+    use crate::protocol::encode::{
+        TextEncoding::Windows1252, encode_with_text, preflight_with_text,
+    };
+    let limits = ProtocolLimits::default();
+    let text = "€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ\u{a0}ÿ";
+    let command = Command::Search { term: text };
+    let expected = b"DoSearch(\"\x80\x82\x83\x84\x85\x86\x87\x88\x89\x8a\x8b\x8c\x8e\x91\x92\x93\x94\x95\x96\x97\x98\x99\x9a\x9b\x9c\x9e\x9f\xa0\xff\")";
+    assert_eq!(
+        encode_with_text(&command, &limits, Windows1252).unwrap(),
+        expected
+    );
+    let count = limits.max_request_bytes - b"DoSearch(\"\")".len();
+    let exact = "€".repeat(count);
+    let command = Command::Search { term: &exact };
+    assert_eq!(
+        preflight_with_text(&command, &limits, Windows1252),
+        Ok(65_536)
+    );
+    assert_eq!(
+        encode_with_text(&command, &limits, Windows1252)
+            .unwrap()
+            .len(),
+        65_536
+    );
+    let excess = "é".repeat(count + 1);
+    assert!(matches!(
+        preflight_with_text(&Command::Search { term: &excess }, &limits, Windows1252),
+        Err(InputError::RequestTooLarge { .. })
+    ));
+    for term in ["\u{81}", "a\"", "b\\", "\0", "日本語", "Å", "\u{fffd}"] {
+        let cmd = Command::Search { term };
+        assert!(matches!(
+            encode_with_text(&cmd, &limits, Windows1252),
+            Err(InputError::UnsupportedRepresentation { .. })
+        ));
+    }
+}
+
 fn assert_wire(expected_id: CommandId, cmd: &Command<'_>, expected_wire: &str) {
     let limits = ProtocolLimits::default_provisional();
     assert_eq!(cmd.id(), expected_id);
