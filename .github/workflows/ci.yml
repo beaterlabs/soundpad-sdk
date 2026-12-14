@@ -86,6 +86,12 @@ jobs:
           cargo +1.100.1 check --locked --all-targets --all-features
           cargo +1.100.1 clippy --locked --all-targets --all-features -- -D warnings
 
+      - name: Compile all checkout-only codec targets
+        if: runner.os == 'Linux'
+        run: |
+          cargo +1.100.1 check --manifest-path fuzz/Cargo.toml --locked --all-targets
+          cargo +1.100.1 clippy --manifest-path fuzz/Cargo.toml --locked --all-targets -- -D warnings
+
       - name: Test and build documentation
         run: |
           cargo +1.100.1 test --locked lifecycle

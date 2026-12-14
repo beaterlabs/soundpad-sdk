@@ -16,6 +16,8 @@ quick-xml = { version = "=0.42.0", default-features = false }
 path = "codec.rs"
 test = false
 doctest = false
+# The SDK owns the benchmarks and the cfg(test) property-test dependencies.
+bench = false
 
 [[bin]]
 name = "encode_command"

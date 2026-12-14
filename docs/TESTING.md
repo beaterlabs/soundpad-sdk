@@ -126,6 +126,13 @@ The first selection is portable. It runs eighteen getter requests through the wo
 
 ## Bounded synthetic campaigns
 
+Check the auxiliary library and both binaries on stable before running the nightly campaigns. The library has no benchmark target of its own. The SDK workspace runs the property tests and the SDK benchmark. The Linux compilation job checks this separation even when the nightly jobs are skipped.
+
+```sh
+cargo +1.100.1 check --manifest-path fuzz/Cargo.toml --locked --all-targets
+cargo +1.100.1 clippy --manifest-path fuzz/Cargo.toml --locked --all-targets -- -D warnings
+```
+
 The [checkout-only fuzz crate](../fuzz/Cargo.toml) imports the private production modules and the portable seed oracles. The [M8 CI jobs](../.github/workflows/ci.yml) select Ubuntu 24.04 for this draft branch only. With nightly-2026-11-15 and cargo-fuzz 0.13.2, run from the root after seeding each target's separate corpus with the four synthetic literals from CI.
 
 ```sh
