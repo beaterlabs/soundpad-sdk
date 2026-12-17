@@ -5,6 +5,7 @@
 use core::time::Duration;
 
 use crate::error::{DeliveryCertainty, Error, ErrorKind, ErrorStage, InputError};
+use crate::protocol::encode::TextEncoding;
 use crate::protocol::limits::ProtocolLimits;
 use crate::transport::policy::{
     DEFAULT_ALLOC_CAPACITY_SLACK, DEFAULT_CLEANUP_TIMEOUT, DEFAULT_CONNECT_TIMEOUT,
@@ -23,7 +24,7 @@ pub(crate) const MAX_CONFIGURED_QUEUED_REQUESTS: usize = 256;
 /// real-Soundpad response payloads are justified by P04/P10 evidence.
 pub(crate) const MAX_CONFIGURED_RESPONSE_BYTES: usize = ProtocolLimits::DEFAULT_MAX_RESPONSE_BYTES;
 
-/// Immutable, validated resource and timeout settings for [`Client`](crate::Client).
+/// Immutable, validated client settings for [`Client`](crate::Client).
 ///
 /// Use [`ClientConfig::default()`] (or [`ClientConfig::new()`]) for documented
 /// provisional lab defaults:
@@ -33,6 +34,8 @@ pub(crate) const MAX_CONFIGURED_RESPONSE_BYTES: usize = ProtocolLimits::DEFAULT_
 /// - `max_queued_requests`: `32` (excluding `1` active exchange; combined max
 ///   retained encoded request payload of `33 * 64 KiB = 2,112 KiB`)
 /// - `max_response_bytes`: `16 MiB`
+/// - ASCII-only paths for audio file insertion
+/// - UTF-8 search terms and category names
 ///
 /// ```
 /// use core::time::Duration;
@@ -55,6 +58,8 @@ pub struct ClientConfig {
     cleanup_timeout: Duration,
     max_queued_requests: usize,
     max_response_bytes: usize,
+    allow_non_ascii_audio_paths: bool,
+    pub(super) text_encoding: TextEncoding,
 }
 
 impl ClientConfig {
@@ -66,6 +71,8 @@ impl ClientConfig {
             cleanup_timeout: DEFAULT_CLEANUP_TIMEOUT,
             max_queued_requests: DEFAULT_MAX_QUEUED_REQUESTS,
             max_response_bytes: ProtocolLimits::DEFAULT_MAX_RESPONSE_BYTES,
+            allow_non_ascii_audio_paths: false,
+            text_encoding: TextEncoding::Utf8,
         }
     }
 
@@ -121,6 +128,45 @@ impl ClientConfig {
         }
         self.max_response_bytes = max_bytes;
         Ok(self)
+    }
+
+    /// Send search terms and new category names in strict Windows-1252.
+    ///
+    /// Only opt in after independently verifying that encoding on every peer
+    /// this client and its clones may reach, including after reconnect. An
+    /// incorrect choice can corrupt names or change search results. Neither
+    /// the system locale nor a successful acknowledgement proves compatibility.
+    /// Unrepresentable text fails locally. No substitution or retry occurs.
+    /// This leaves audio paths and strict UTF-8 reply decoding unchanged.
+    #[must_use]
+    pub const fn with_verified_windows_1252_text(mut self) -> Self {
+        self.text_encoding = TextEncoding::Windows1252;
+        self
+    }
+
+    /// Whether search and category creation use Windows-1252. Defaults to false.
+    pub const fn uses_windows_1252_text(&self) -> bool {
+        matches!(self.text_encoding, TextEncoding::Windows1252)
+    }
+
+    /// Allow non-ASCII audio paths after independently verifying UTF-8 request handling.
+    ///
+    /// **Risk of adding the wrong file.** A peer can acknowledge a UTF-8 path
+    /// while selecting a different file. Only opt in if every possible peer
+    /// for this client, including after reconnect, has been verified. All clones
+    /// share the setting. Product versions and UTF-8 replies are insufficient.
+    ///
+    /// This disables only the ASCII check on the three file insertion methods.
+    /// The SDK still validates paths and sends UTF-8 without conversion or retry.
+    #[must_use]
+    pub const fn with_verified_utf8_audio_paths(mut self) -> Self {
+        self.allow_non_ascii_audio_paths = true;
+        self
+    }
+
+    /// Whether the caller opted in to non-ASCII audio paths. Defaults to false.
+    pub const fn allows_non_ascii_audio_paths(&self) -> bool {
+        self.allow_non_ascii_audio_paths
     }
 
     /// Returns the configured pipe connection establishment timeout.

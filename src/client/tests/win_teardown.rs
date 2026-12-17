@@ -530,15 +530,19 @@ fn l49_async_connect_timeout_and_cancellation_return_before_native_settlement() 
     let connect_deadline = tokio::time::Instant::now() + Duration::from_millis(150);
     let started = Instant::now();
     let connect = runtime.spawn(async move {
+        let polled = started.elapsed();
         let config = TransportConfig::default_provisional();
-        connect_backend
+        let result = connect_backend
             .connect_with_deadline(&config, connect_deadline, &connect_cancel)
-            .await
+            .await;
+        (result, polled, started.elapsed())
     });
     entered_rx
         .recv_timeout(Duration::from_secs(2))
         .expect("owner reached startup barrier");
-    let connect_result = runtime.block_on(connect).expect("connect task completed");
+    let barrier_observed = started.elapsed();
+    let (connect_result, polled, returned) =
+        runtime.block_on(connect).expect("connect task completed");
     let timeout_error = match connect_result {
         Err(err) => err,
         Ok(_) => panic!("connection must time out while startup reply is held"),
@@ -550,7 +554,12 @@ fn l49_async_connect_timeout_and_cancellation_return_before_native_settlement() 
             certainty: DeliveryCertainty::NotSent,
         }
     ));
-    assert!(started.elapsed() < Duration::from_millis(225));
+    // Keep the original end-to-end bound, including scheduling and join.
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed < Duration::from_millis(225),
+        "L49 first_poll={polled:?} caller_saw_barrier={barrier_observed:?} task_return={returned:?} caller_elapsed={elapsed:?}"
+    );
     assert!(matches!(
         coordinator.snapshot().unwrap(),
         (None, Some(1), false)
@@ -884,6 +893,86 @@ fn l53_worker_loss_at_native_submission_boundary_stays_not_sent() {
     drop(client);
     drop(runtime);
     server.stop_and_join();
+}
+
+#[test]
+fn l65_busy_observation_survives_async_startup_timeout() {
+    let (srv, holder) = spawn_busy_connect_fake_server("l65_busy").unwrap();
+    let coordinator = RetirementCoordinator::new();
+    let backend = TestPipeTransportBackend::new_with_hooks(
+        srv.pipe_name(),
+        coordinator.clone(),
+        TestOwnerHooks {
+            on_busy_open: Some(Arc::new(|token| {
+                // Hold publication until the async deadline wins.
+                let stop = Instant::now() + Duration::from_secs(3);
+                while !token.is_canceled() && Instant::now() < stop {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            })),
+            ..Default::default()
+        },
+    );
+    let rt = Builder::new_current_thread().enable_all().build().unwrap();
+    let err = rt
+        .block_on(Client::connect_with_backend(
+            ClientConfig::new()
+                .with_connect_timeout(Duration::from_millis(500))
+                .unwrap(),
+            Arc::new(backend),
+        ))
+        .unwrap_err();
+    wait_native_settlement(&rt, &coordinator);
+    drop(holder);
+    srv.stop_and_join();
+    assert_eq!(err.kind(), &ErrorKind::PipeBusy);
+    assert_eq!(err.stage(), ErrorStage::Connect);
+    assert_eq!(err.win32_code(), Some(231));
+    assert_eq!(err.delivery_certainty(), DeliveryCertainty::NotSent);
+}
+
+#[test]
+fn l66_deadline_triggered_prewrite_cancellation_preserves_timeout() {
+    let (cancel_tx, cancel_rx) = mpsc::sync_channel(1);
+    let (server, _) = spawn_pending_read_fake_server("l66_timeout").unwrap();
+    let coordinator = RetirementCoordinator::new();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let backend = TestPipeTransportBackend::new_with_hooks(
+        server.pipe_name(),
+        coordinator.clone(),
+        TestOwnerHooks {
+            write_call_counter: Some(calls.clone()),
+            on_before_native_submission: Some(Arc::new(move |token| {
+                let stop = Instant::now() + Duration::from_secs(3);
+                while !token.is_canceled() && Instant::now() < stop {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                cancel_tx.send(token.is_canceled()).unwrap();
+            })),
+            ..Default::default()
+        },
+    );
+    let rt = Builder::new_current_thread().enable_all().build().unwrap();
+    let err = rt.block_on(async {
+        let client = Client::connect_with_backend(
+            ClientConfig::new()
+                .with_request_timeout(Duration::from_millis(500))
+                .unwrap(),
+            Arc::new(backend),
+        )
+        .await
+        .unwrap();
+        let err = client.ping().await.unwrap_err();
+        client.shutdown().await.unwrap();
+        err
+    });
+    wait_native_settlement(&rt, &coordinator);
+    server.stop_and_join();
+    assert_eq!(calls.load(Ordering::Acquire), 0);
+    assert!(cancel_rx.try_recv().unwrap());
+    assert_eq!(err.stage(), ErrorStage::Write);
+    assert_eq!(err.kind(), &ErrorKind::Timeout);
+    assert_eq!(err.delivery_certainty(), DeliveryCertainty::NotSent);
 }
 
 #[test]

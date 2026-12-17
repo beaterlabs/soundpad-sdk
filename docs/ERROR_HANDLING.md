@@ -13,6 +13,10 @@ Proposed error categories are stable enough for callers to branch on without par
 
 ## Delivery and status handling
 
+During async connect, the latest busy open on that generation can establish `PipeBusy` even if its owner has not published the terminal error by the deadline. A subsequent non-busy open clears that evidence. Without a busy observation a timer expiry remains `Timeout`. Local queue invalidation can report `ServerClosed / NotSent` without a peer disconnect.
+
+Before native submission, a preparation failure reports `Io / Write / NotSent` with the OS code. A deadline that cancels the owner stays `Timeout` if the owner proves cancellation before submission within the original delivery grace. After possible submission, retain `MayHaveExecuted`. No automatic replay. Unsupported Windows-1252 text reports `InvalidInput(UnsupportedRepresentation)` at validation with `NotSent` within the input budget.
+
 Use two delivery outcomes on failures without an attributable valid reply, `NotSent` and `MayHaveExecuted`. The worker marks the dispatch boundary before issuing the OS write. A native result proving zero submission can justify `NotSent`. A timeout, cancellation, broken pipe, incomplete write, or malformed reply after dispatch is conservative until the transport can establish stronger evidence. Application errors retain the verified numeric code and a sanitized classification. Unknown codes retain a numeric indication when the envelope is valid and use an unknown application status.
 
 Parse a status only in a command-specific context with verified token boundaries from P07. Inputs such as unexpected numeric tails, invalid UTF-8, or future enum values must have deterministic results. A standalone `R-404` in a text field can be ambiguous. Let the probes define a safe public outcome. App messages, raw responses, paths, and XML snippets remain excluded from default `Debug`, `Display`, error chaining, and event output.
@@ -31,6 +35,10 @@ M2 implements the crate-private portable split in `src/error.rs` without externa
 - `ProtocolError`: `ResponseTooLarge`, `InvalidEncoding`, `MalformedResponse`, `InvalidStatus`, `AmbiguousResponse`, `UnknownValue`, `InvalidXml`, `XmlLimitExceeded`, `DeadlineExceeded`, and `ApplicationRejected` (with sanitized `ApplicationStatus` preserving the numeric code and `ApplicationStatusKind::Unknown` without unverified HTTP-style classifications).
 
 Both types implement manual `Debug`, `Display`, and `std::error::Error` and store only static `&'static str` identifiers, numeric metadata, and typed reason enums so raw paths, titles, category names, search terms, raw frames, XML snippets, and icon payloads cannot appear in diagnostics.
+
+## File insertion
+
+For a syntactically valid, in-budget path containing non-ASCII characters, the default client returns `InvalidInput(UnsupportedRepresentation)` at `Validation`, with `NotSent` and command `DoAddSound`. No path is included. A request size or lexical error still takes precedence. Preserve actual R-204 responses and wrong-file acknowledgements as separate historical observations. [P03](PROTOCOL.md#p03-file-insertion-policy)
 
 ## M3 transport error implementation
 

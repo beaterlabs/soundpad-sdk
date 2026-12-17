@@ -54,3 +54,19 @@ M4 adds `tokio` `1.54.1` with minimal non-networking features (`rt`, `sync`, `ti
 ## M6 dependency record
 
 Enable `Win32_System_Registry` on the existing Windows-only `windows-sys` 0.101.0 dependency. It uses the existing `Win32_System` parent and adds no package. Existing `Win32_Storage_FileSystem` and `Win32_Foundation` features supply file, drive and error APIs. A new `winreg` dependency would add a package while leaving the SDK's WOW64, payload and handle contracts to review. The lockfile and portable dependency graph are unchanged. [Bindings project](https://github.com/microsoft/windows-rs) · [Registry FFI contract](adr/0003-unsafe-win32-boundary.md#m6-read-only-discovery-boundary)
+
+## M8 offline fixture tooling
+
+### Checkout-only fuzz workspace
+
+The [separate manifest](../fuzz/Cargo.toml) and lock compile the same private codec and quick-xml 0.42.0 without a public test feature. [libfuzzer-sys 0.4.13](https://docs.rs/crate/libfuzzer-sys/0.4.13) provides the coverage-guided runner used by cargo-fuzz 0.13.2. This adds native C++ build tooling only to the harness. Neither its runtime nor generated corpora enter the SDK graph or archive.
+
+The initial policy check rejected the missing harness license and the NCSA term in `(MIT OR Apache-2.0) AND NCSA`. The harness declares MIT. Its [separate policy](../fuzz/deny.toml) permits the additional University of Illinois/NCSA license only for that exact libfuzzer-sys version. Retain upstream notices and license terms with any copies. No harness binaries are distributed. The SDK policy and lock are unchanged. Run both locked scans in CI.
+
+The optional [clip generator](../scripts/m8-fixtures.py) uses the Python standard library for PCM WAV writing, readback and SHA-256 manifests. This keeps audio file preparation outside the SDK and requires no third-party encoder or playback device. The same script verifies an existing corpus with `--verify` and an exact basename. Verified locally on Python 3.14.11. The optional Windows comparison driver uses PowerShell and the pinned Cargo harness. Ordinary Cargo builds, CI and the original `read_only` test require no Python installation. Populated Steam controls and the optional [operator controller](../scripts/m8-recovery.ps1) require Python for fixture verification. The controller uses a fresh local PowerShell 7.4+ process and the pinned Cargo harness. It adds no distributed executable. The Rust dependency graph and lockfile are unchanged.
+
+### Checkout-only Windows observations
+
+The [passive sampler](../scripts/m8-handle-window.ps1) uses PowerShell 7.4+, .NET and Windows system DLLs. Its two GUI queries borrow a non-inheritable, query-limited SafeProcessHandle, disposed on success and failure. It checks the process identity before use and checks exit again after reading. Zero or missing counters invalidate the observation. [GetGuiResources](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getguiresources)
+
+The [endpoint helper](../scripts/m8-endpoints.cpp) uses the local x64 MSVC C++20 compiler, Windows SDK headers and Ole32. COM references, property variants and returned device IDs have scoped cleanup before COM shutdown. Enumeration and default-role queries avoid activating an audio client. Neither helper changes the crate, build script, CI requirements or lockfile. No driver is bundled. Python's offline stereo controls use strict zip length checking (3.10+). [Build and test](TESTING.md#windows-lab-controls)

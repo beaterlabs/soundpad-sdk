@@ -45,13 +45,8 @@ fn safe_path_strategy() -> impl Strategy<Value = String> {
         "[a-zA-Z0-9][a-zA-Z0-9_-]{0,10}[a-zA-Z0-9]",
     )
         .prop_filter("avoid DOS reserved stems", |(_, dir, file)| {
-            !matches!(
-                dir.to_ascii_uppercase().as_str(),
-                "CON" | "PRN" | "AUX" | "NUL"
-            ) && !matches!(
-                file.to_ascii_uppercase().as_str(),
-                "CON" | "PRN" | "AUX" | "NUL"
-            )
+            use crate::protocol::validate::is_dos_reserved_device;
+            !is_dos_reserved_device(dir) && !is_dos_reserved_device(file)
         })
         .prop_map(|(drive, dir, file)| format!(r"{drive}:\{dir}\{file}.mp3"))
 }

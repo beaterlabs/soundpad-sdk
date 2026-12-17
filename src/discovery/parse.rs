@@ -190,19 +190,7 @@ fn validate_path(path: &str) -> Result<(), DiscoveryPathRejection> {
     if components.clone().count() > MAX_COMPONENTS {
         return Err(TooManyComponents);
     }
-    if path.contains('%')
-        || components.clone().any(|component| {
-            let stem = component
-                .split('.')
-                .next()
-                .unwrap_or(component)
-                .trim_end_matches(' ');
-            crate::protocol::validate::is_dos_reserved_device(stem)
-                || ["CONIN$", "CONOUT$", "COM0", "LPT0"]
-                    .iter()
-                    .any(|name| stem.eq_ignore_ascii_case(name))
-        })
-    {
+    if path.contains('%') {
         return Err(UnsupportedSyntax);
     }
     if !components

@@ -13,10 +13,10 @@ use crate::client::state::{
     ClientShared, ExchangeObservation, ExternalGuard, LifecycleStatus, RequestSlot,
 };
 use crate::client::worker::WorkerTaskFuture;
-use crate::error::{DeliveryCertainty, Error, ErrorKind, ErrorStage, InputError};
+use crate::error::{DeliveryCertainty, Error, ErrorKind, ErrorStage, InputError, InputFailureKind};
 use crate::model::{ProductVersion, RemoteControlVersion};
 use crate::protocol::command::Command;
-use crate::protocol::encode::{encode_command, preflight_encoded_len};
+use crate::protocol::encode::{encode_with_text, preflight_with_text};
 use crate::protocol::response::ParsedResponse;
 use crate::transport::{AsyncTransportBackend, DefaultTransportBackend};
 
@@ -37,6 +37,25 @@ mod volume;
 pub(crate) mod tests;
 
 pub use config::ClientConfig;
+
+// Each shutdown caller owns its registration. Keep a bad receiver wake from
+// unwinding through the watch broadcast and skipping other waiters.
+struct ShutdownWake(std::task::Waker);
+
+impl std::task::Wake for ShutdownWake {
+    fn wake(self: Arc<Self>) {
+        state::isolate_wake(|| self.0.wake_by_ref());
+    }
+}
+
+impl Drop for ShutdownWake {
+    fn drop(&mut self) {
+        // The caller's last reference may be released by the broadcasting
+        // worker, even if the wake itself already unwound.
+        let waker = std::mem::replace(&mut self.0, std::task::Waker::noop().clone());
+        state::isolate_wake(|| drop(waker));
+    }
+}
 
 enum RequestDeadline {
     Relative(core::time::Duration),
@@ -267,7 +286,17 @@ impl Client {
             return res;
         }
         loop {
-            if rx.changed().await.is_err() {
+            let changed = {
+                let mut changed = std::pin::pin!(rx.changed());
+                std::future::poll_fn(|cx| {
+                    let waker = std::task::Waker::from(Arc::new(ShutdownWake(cx.waker().clone())));
+                    changed
+                        .as_mut()
+                        .poll(&mut std::task::Context::from_waker(&waker))
+                })
+                .await
+            };
+            if changed.is_err() {
                 return Err(Error::new(
                     ErrorKind::WorkerLost,
                     DeliveryCertainty::NotSent,
@@ -313,8 +342,11 @@ impl Client {
     /// Queries whether Soundpad is running in trial mode via `IsTrial()` (`RC-58`, **min RC `1.1.2`**).
     ///
     /// # Version & capability caveat
-    /// `IsTrial()` was introduced in Remote Control `1.1.2`. On older Soundpad
-    /// builds (`< 1.1.2`) or failed connections, this method returns `Err(_)`.
+    /// This explicit query is sent even when a previously observed RC version
+    /// predates `1.1.2`. Older peers may reject it.
+    ///
+    /// # Errors
+    /// Returns a typed error on admission, transport or reply failure.
     /// Callers must treat any failure or rejection as **unknown / unverified**
     /// trial status and must never infer paid entitlement or paid capabilities
     /// from an unsuccessful `is_trial()` query.
@@ -386,8 +418,29 @@ impl Client {
         let transport_cfg = shared.config.to_transport_config()?;
 
         // 1. Zero-allocation input validation & exact wire length preflight.
-        let preflight_len = preflight_encoded_len(&command, &transport_cfg.limits)
-            .map_err(|err| Error::from_input(err, ErrorStage::Validation, Some(cmd_name)))?;
+        let preflight_len =
+            preflight_with_text(&command, &transport_cfg.limits, shared.config.text_encoding)
+                .map_err(|err| Error::from_input(err, ErrorStage::Validation, Some(cmd_name)))?;
+
+        // P03: a peer acknowledged a UTF-8 request but listed a different file.
+        // Check the whole bounded path before reservation, including directories.
+        if !shared.config.allows_non_ascii_audio_paths()
+            && matches!(
+                &command,
+                Command::AddSound { path }
+                    | Command::AddSoundAt { path, .. }
+                    | Command::AddSoundInCategory { path, .. }
+                    if !path.as_os_str().is_ascii()
+            )
+        {
+            return Err(Error::new(
+                ErrorKind::InvalidInput(InputFailureKind::UnsupportedRepresentation),
+                DeliveryCertainty::NotSent,
+                ErrorStage::Validation,
+                Some(cmd_name),
+                None,
+            ));
+        }
 
         // 2. Capture single monotonic deadline from capacity reservation point.
         let deadline = match deadline {
@@ -421,8 +474,9 @@ impl Client {
             })?;
 
         // 4. Single command allocation + wire encoding under held reservation.
-        let encoded = encode_command(&command, &transport_cfg.limits)
-            .map_err(|err| Error::from_input(err, ErrorStage::Validation, Some(cmd_name)))?;
+        let encoded =
+            encode_with_text(&command, &transport_cfg.limits, shared.config.text_encoding)
+                .map_err(|err| Error::from_input(err, ErrorStage::Validation, Some(cmd_name)))?;
 
         // 5. Linearize into bounded FIFO queue under matching generation epoch.
         let (reply_tx, reply_rx) = oneshot::channel();

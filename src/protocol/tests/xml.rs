@@ -136,8 +136,99 @@ fn u53_u54_categories_nested_and_single_category_forms() {
 }
 
 #[test]
+fn m8_xml_rejects_malformed_attribute_boundaries_and_outer_references() {
+    let limits = ProtocolLimits::default_provisional();
+    let reject = |id, input: &str| {
+        assert!(
+            matches!(
+                parse_response(id, input.as_bytes(), &limits),
+                Err(ProtocolError::InvalidXml {
+                    kind: XmlErrorKind::Syntax,
+                    offset: Some(_),
+                    ..
+                })
+            ),
+            "accepted or misclassified {input:?}"
+        );
+    };
+
+    for id in [CommandId::Rc23, CommandId::Rc24, CommandId::Rc25] {
+        for input in [
+            r#"<Soundlist><Sound index="1" title="café < 🎵"/></Soundlist>"#,
+            r#"<Soundlist><Sound index="1"title="日本語"/></Soundlist>"#,
+            r#"<Soundlist future='<x'/>"#,
+            r#"<Soundlist a='é'b="2"></Soundlist>"#,
+            r#"<?xml version="1.0"encoding="UTF-8"?><Soundlist/>"#,
+            r#"<?xml version='1.0'standalone='yes'?><Soundlist/>"#,
+            "&#32;<Soundlist/>",
+            "<Soundlist/>&#x20;",
+            "\n<!--a-->&#x9; \t<!--b--><Soundlist/>",
+            "<Soundlist></Soundlist> &#13;\n<!--a-->",
+        ] {
+            reject(id, input);
+        }
+    }
+    for id in [CommandId::Rc53, CommandId::Rc54] {
+        for input in [
+            r#"<Categories extra="x<"><Category index="1"/></Categories>"#,
+            r#"<Categories><Category index="1"name='日本語'/></Categories>"#,
+            r#"<Categories><Category index="1" icon='a<b'/></Categories>"#,
+            r#"<Categories><Category index="1"><Sound index="2"artist="a"/></Category></Categories>"#,
+        ] {
+            reject(id, input);
+        }
+    }
+    reject(CommandId::Rc54, r#"<Category index="1" name='foo<bar'/>"#);
+}
+
+#[test]
+fn m8_xml_preserves_escaped_unicode_and_whitespace_in_their_legal_contexts() {
+    let limits = ProtocolLimits::default_provisional();
+    for sep in [" ", "\r", "\n", "\t", "\r\n \t"] {
+        let xml = format!(
+            "<?xml version='1.0'{sep}encoding=\"UTF-8\"?>\n<!--ok--><Soundlist>\
+            &#x20;<Sound index='1'{sep}title=\"café 🎵 &lt; &#60; &#x3C; > '\"\
+            {sep}artist='e\u{301} \"日本語\"'{sep}tag='&amp;lt;'/>&#9;</Soundlist>\r\n"
+        );
+        let ParsedResponse::SoundList(list) =
+            parse_response(CommandId::Rc23, xml.as_bytes(), &limits).unwrap()
+        else {
+            panic!("expected sound list");
+        };
+        let sound = &list.sounds()[0];
+        assert_eq!(sound.title(), Some("café 🎵 < < < > '"));
+        assert_eq!(sound.artist(), Some("e\u{301} \"日本語\""));
+        assert_eq!(sound.tag_text(), Some("&lt;"));
+    }
+    let xml = r#"<Category index="1" name="日本語 &#x1F3B5; &lt;" icon='a"b'/>"#;
+    let ParsedResponse::Category(node) =
+        parse_response(CommandId::Rc54, xml.as_bytes(), &limits).unwrap()
+    else {
+        panic!("expected category");
+    };
+    assert_eq!(node.name.as_deref(), Some("日本語 🎵 <"));
+    assert_eq!(node.icon.as_deref(), Some("a\"b"));
+}
+
+#[test]
 fn rejects_dtd_external_entities_pi_duplicate_attrs_roots_and_trailing_content() {
     let limits = ProtocolLimits::default_provisional();
+    for (id, xml) in [
+        (
+            CommandId::Rc23,
+            r#"<Soundlist><Sound index="1" title="&nbsp;"/></Soundlist>"#,
+        ),
+        (
+            CommandId::Rc53,
+            r#"<Categories><Category index="1" name="&copy;"/></Categories>"#,
+        ),
+        (CommandId::Rc54, r#"<Category index="1" unknown="&euro;"/>"#),
+    ] {
+        assert!(matches!(
+            parse_response(id, xml.as_bytes(), &limits),
+            Err(ProtocolError::InvalidXml { .. })
+        ));
+    }
 
     let cases: &[(&[u8], XmlErrorKind)] = &[
         (

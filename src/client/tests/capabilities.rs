@@ -158,6 +158,54 @@ fn rc_minimum_below_at_above() {
 }
 
 #[test]
+fn verified_utf8_audio_paths_preserve_trial_restrictions() {
+    run(async {
+        let mock = Arc::new(MockTransport::new());
+        let config = ClientConfig::new().with_verified_utf8_audio_paths();
+        let client = Client::connect_with_backend(config, mock.clone())
+            .await
+            .unwrap();
+        script_modern_trial(&mock, true);
+        client.refresh_capabilities().await.unwrap();
+        let before = bytes(&mock);
+        let path = Path::new(r"C:\private-path\M8-é.wav");
+        for (form, error) in [
+            (CommandForm::Rc31, client.add_sound(path).await.unwrap_err()),
+            (
+                CommandForm::Rc32,
+                client
+                    .insert_sound(path, crate::SoundIndex::try_new(1).unwrap())
+                    .await
+                    .unwrap_err(),
+            ),
+            (
+                CommandForm::Rc46,
+                client
+                    .insert_sound_in_category(
+                        path,
+                        crate::CategoryIndex::try_new(6).unwrap(),
+                        crate::CategoryPosition::try_new(1).unwrap(),
+                    )
+                    .await
+                    .unwrap_err(),
+            ),
+        ] {
+            assert_eq!(
+                *error.kind(),
+                ErrorKind::UnsupportedCapability {
+                    form,
+                    reason: UnsupportedCapability::TrialRestriction
+                }
+            );
+            assert_eq!(error.stage(), ErrorStage::CapabilityCheck);
+            assert!(error.is_definitely_not_sent());
+        }
+        assert_eq!(bytes(&mock), before);
+        client.shutdown().await.unwrap();
+    });
+}
+
+#[test]
 fn all_trial_restrictions_and_query_exemptions() {
     run(async {
         let mock = Arc::new(MockTransport::new());
@@ -310,6 +358,18 @@ fn unknown_conflicting_and_cross_field_evidence() {
 
 #[test]
 fn support_denial_error_redaction() {
+    let raw = " 4.0.35-private-server-marker ";
+    let ParsedResponse::ProductVersion(version) = crate::protocol::response::parse_response(
+        CommandId::Rc29,
+        raw.as_bytes(),
+        &Default::default(),
+    )
+    .unwrap() else {
+        panic!("unexpected version response")
+    };
+    assert_eq!(version.as_str(), raw);
+    assert_eq!(version.to_string(), raw);
+    assert!(!format!("{version:?} {:?}", Ok::<_, crate::Error>(&version)).contains("private-"));
     run(async {
         let mock = Arc::new(MockTransport::new());
         let client = start(&mock).await;

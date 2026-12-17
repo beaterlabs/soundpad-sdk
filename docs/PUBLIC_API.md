@@ -9,6 +9,20 @@ M5 locally implements 58 documented argument forms on one `Client`. The [API mat
 - Expose an async `shutdown` operation that closes the shared client for all clones and waits for owned work to stop according to the [shutdown contract](CONNECTION_LIFECYCLE.md#shutdown). The last client handle triggers cleanup on drop. Call shutdown before tearing down the application's runtime to observe a cleanup result. Native ownership must still make runtime teardown safe. Connect contacts the pipe, and capability queries are explicit.
 - `ping`, `product_version`, `remote_control_version`, and `is_trial` retain their M4 contracts. Ordinary queries issue only their own request and leave the M6 capability cache unchanged. A failed trial query leaves the attempt's edition unverified.
 
+## Search terms and category names
+
+The default is UTF-8. `ClientConfig::with_verified_windows_1252_text()` selects strict Windows-1252 for `search` and `add_category` only. `uses_windows_1252_text()` reports that choice. All clones and later connections share it. Use it only with independent evidence for each operation and every reachable peer. Neither locale nor a successful response establishes the encoding. Incorrect selection can corrupt stored names or search results. Verify actual effects. [Evidence and limits](PROTOCOL.md#p03-file-insertion-policy)
+
+The encoder rejects unrepresentable text, including decomposed sequences with unmappable combining marks, before reservation. It makes no substitutions, normalization, fallback or second attempt. The wire byte cap still applies. Replies always require strict UTF-8. The setting supplies no evidence for enabling Unicode file paths.
+
+## Audio paths
+
+All three insertion methods reject device aliases in any path component before queue admission. This includes a stem followed by spaces before an extension, such as `NUL .wav`, and the [additional aliases excluded by discovery](PROTOCOL.md#p03-file-insertion-policy). Valid names such as `NUL mix.wav` retain their exact spelling. A lexical check cannot establish which file a peer opens.
+
+`add_sound`, `insert_sound` and `insert_sound_in_category` require an ASCII path by default, including directory names. Existing callers supplying other paths now get a [local validation error](ERROR_HANDLING.md#file-insertion). This limits the [risk of adding a different file](M8_LIVE.md#wrong-file-insertion). No file checks or extra requests occur.
+
+`ClientConfig::with_verified_utf8_audio_paths()` returns a configuration allowing non-ASCII paths. Use it only if the caller has independently verified UTF-8 request handling for every peer the client may encounter. The setting applies to all clones and survives session replacement. Leave the default in place when that guarantee is unavailable. `allows_non_ascii_audio_paths()` reports the caller's choice. No client capability, edition or response proves request encoding. All other validation and trial checks remain in effect.
+
 ## Models and intent
 
 | Types | Contract and open points |
@@ -46,7 +60,7 @@ Structured models redact payloads in `Debug`. Their accessors intentionally expo
 
 ## Mutation and edition behavior
 
-Every call uses one shared worker, one deadline and one request/reply exchange. A mutation acknowledgement establishes a recognized successful server response. Modal dialog completion and playback, capture, UI or filesystem effects require independent observation. After a failure with `MayHaveExecuted`, reconcile the outcome before explicitly reissuing. The SDK automatically replays no commands. Running action or effect validation is tracked in P11. [Connection lifecycle](CONNECTION_LIFECYCLE.md) · [Error handling](ERROR_HANDLING.md)
+Ordinary dispatched commands use one shared worker and a single deadline for one exchange. Local rejection sends nothing. A capability refresh can send up to three queries under its shared deadline. A mutation acknowledgement establishes a recognized successful server response. Modal dialog completion and playback, capture, UI or filesystem effects require independent observation. After a failure with `MayHaveExecuted`, reconcile the outcome before explicitly reissuing. The SDK automatically replays no commands. Running action or effect validation is tracked in P11. [Connection lifecycle](CONNECTION_LIFECYCLE.md) · [Error handling](ERROR_HANDLING.md)
 
 Leppsoft documents that the trial edition rejects all `DoAddSound` forms and `DoRemoveSelectedEntries`. P12 will verify edition- and build-specific outcomes, including relevant play limits. The SDK preserves server rejection codes and performs no edition override. [Vendor Remote Control manual](https://www.leppsoft.com/soundpad/help/manual/tutorial/rc/)
 

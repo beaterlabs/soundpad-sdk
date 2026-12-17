@@ -59,13 +59,15 @@ impl Drop for WorkerGuard {
                 .and_then(|mut sender| sender.take());
             self.shared.fail_closed_on_worker_loss();
             if let Some(tx) = startup {
-                let _ = tx.send(Err(Error::new(
-                    ErrorKind::RuntimeUnavailable,
-                    DeliveryCertainty::NotSent,
-                    ErrorStage::Platform,
-                    None,
-                    None,
-                )));
+                super::state::isolate_wake(|| {
+                    let _ = tx.send(Err(Error::new(
+                        ErrorKind::RuntimeUnavailable,
+                        DeliveryCertainty::NotSent,
+                        ErrorStage::Platform,
+                        None,
+                        None,
+                    )));
+                });
             }
         }
     }
@@ -323,10 +325,7 @@ async fn run_multiplexed_loop(
             }
 
             // Always sweep expired and abandoned queued entries independently of active pipe state.
-            let expired_queued = shared.sweep_queued(now);
-            for slot in expired_queued {
-                slot.commit_interrupted(ErrorKind::Timeout, ErrorStage::Queue);
-            }
+            shared.sweep_queued(now);
 
             // Progress active transport state future BEFORE checking `shutdown_deadline`
             // so settled completions / retirements win ties cleanly while still

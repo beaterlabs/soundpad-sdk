@@ -12,6 +12,46 @@ use crate::protocol::encode::{
 };
 use crate::protocol::limits::ProtocolLimits;
 
+#[test]
+fn m8_text_preflight_charges_exact_legacy_bytes() {
+    use crate::protocol::encode::{
+        TextEncoding::Windows1252, encode_with_text, preflight_with_text,
+    };
+    let limits = ProtocolLimits::default();
+    let text = "€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ\u{a0}ÿ";
+    let command = Command::Search { term: text };
+    let expected = b"DoSearch(\"\x80\x82\x83\x84\x85\x86\x87\x88\x89\x8a\x8b\x8c\x8e\x91\x92\x93\x94\x95\x96\x97\x98\x99\x9a\x9b\x9c\x9e\x9f\xa0\xff\")";
+    assert_eq!(
+        encode_with_text(&command, &limits, Windows1252).unwrap(),
+        expected
+    );
+    let count = limits.max_request_bytes - b"DoSearch(\"\")".len();
+    let exact = "€".repeat(count);
+    let command = Command::Search { term: &exact };
+    assert_eq!(
+        preflight_with_text(&command, &limits, Windows1252),
+        Ok(65_536)
+    );
+    assert_eq!(
+        encode_with_text(&command, &limits, Windows1252)
+            .unwrap()
+            .len(),
+        65_536
+    );
+    let excess = "é".repeat(count + 1);
+    assert!(matches!(
+        preflight_with_text(&Command::Search { term: &excess }, &limits, Windows1252),
+        Err(InputError::RequestTooLarge { .. })
+    ));
+    for term in ["\u{81}", "a\"", "b\\", "\0", "日本語", "Å", "\u{fffd}"] {
+        let cmd = Command::Search { term };
+        assert!(matches!(
+            encode_with_text(&cmd, &limits, Windows1252),
+            Err(InputError::UnsupportedRepresentation { .. })
+        ));
+    }
+}
+
 fn assert_wire(expected_id: CommandId, cmd: &Command<'_>, expected_wire: &str) {
     let limits = ProtocolLimits::default_provisional();
     assert_eq!(cmd.id(), expected_id);
@@ -45,6 +85,30 @@ fn assert_wire(expected_id: CommandId, cmd: &Command<'_>, expected_wire: &str) {
         .expect("encode_command_into must succeed on cleared reusable buffer");
     assert_eq!(rewritten, encoded.len());
     assert_eq!(single_cmd_buf, encoded);
+}
+
+#[test]
+fn m8_category_insert_keeps_distinct_latin_paths_in_utf8() {
+    for (path, wire) in [
+        (
+            r"C:\Lab\M8-é.wav",
+            &b"DoAddSound(\"C:\\Lab\\M8-\xc3\xa9.wav\", 6, 1)"[..],
+        ),
+        (
+            r"C:\Lab\M8-Ã©.wav",
+            &b"DoAddSound(\"C:\\Lab\\M8-\xc3\x83\xc2\xa9.wav\", 6, 1)"[..],
+        ),
+    ] {
+        assert_wire(
+            CommandId::Rc46,
+            &Command::AddSoundInCategory {
+                path: Path::new(path),
+                category: CategoryIndex::new(6).unwrap(),
+                position: CategoryPosition::new(1).unwrap(),
+            },
+            std::str::from_utf8(wire).unwrap(),
+        );
+    }
 }
 
 #[test]
@@ -844,6 +908,12 @@ fn additional_encoding_boundaries_and_dos_device_components() {
         r"C:\dir\LPT1.ogg",
         r"C:\dir\com¹.mp3",
         r"C:\dir\lpt³.mp3",
+        r"C:\dir\NUL .wav",
+        r"C:\dir\lPt²  .txt\sound.mp3",
+        r"C:\conin$\sound.mp3",
+        r"C:\dir\ConOut$.wav",
+        r"C:\dir\cOm0",
+        r"C:\lpt0\sound.wav",
     ] {
         assert_eq!(
             encode_command(
@@ -857,6 +927,22 @@ fn additional_encoding_boundaries_and_dos_device_components() {
                 command: "DoAddSound",
                 parameter: "path",
             })
+        );
+    }
+
+    for path in [
+        r"C:\COM10\NUL mix.wav",
+        r"C:\auxiliary\LPT01.wav",
+        r"C:\dir\.con.mp3",
+    ] {
+        assert!(
+            encode_command(
+                &Command::AddSound {
+                    path: Path::new(path)
+                },
+                &limits
+            )
+            .is_ok()
         );
     }
 

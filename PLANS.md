@@ -1,5 +1,33 @@
 # Execution and evidence
 
+## M8 offline recovery regression on 2026-12-17 UTC
+
+Local Windows x64 work on `feat/m8-compatibility` at `4824966` plus the [recovery tests](src/test_support/m8_tests/recovery.rs) (Git blob `38dec93`) and [filter count](scripts/m8-windows-filters.ps1) (`74da3b7`). The [new P09 regression](docs/TESTING.md#offline-recovery-check) checks four conflicting replacement replies after a matching product getter. It asserts the failure reason, exact request sequence, a single reconnect and completed retirement. No runtime or live guard changed.
+
+**Verified negative control.** In an isolated copy under ignored `target`, replace only the edition comparison in `verify` with `true`. Run `cargo +1.100.1 test --manifest-path <copy>/Cargo.toml --locked --offline --lib <selector> -- --exact` for each selector in `test_support::m8_tests::recovery`. The existing `scripted_interruption_requires_read_loss_fresh_identity_and_one_reconnect` passed. The new `replacement_identity_mismatch_stops_recovery` failed as intended with 16 writes instead of 12. The unmodified comparison passed the new test on both compilers.
+
+**Verified locally.** Rust 1.100.1 and 1.88.0 used separate `target/m8-dev-$rust` directories with Rust and Rustdoc warnings denied. For each pin, `cargo "+$rust" check --locked --offline --all-targets --all-features`, `test --locked --offline --all-targets --all-features`, `test --locked --offline --doc --all-features` and `doc --locked --offline --no-deps --all-features` passed. Results were 279 library, 17 integration and three doc tests per pin, with 19 library and three integration tests ignored. All 16 [Windows filters](docs/TESTING.md#p08-process-isolation) passed, including 29 M8 cases. The pinned `cargo fmt --all -- --check` and `cargo clippy --locked --offline --all-targets --all-features -- -D warnings` passed.
+
+Both pins also passed `cargo "+$rust" test --locked --offline --lib interrupted_list -- --test-threads=1` (four passes, two ignored), the focused P09 selector, `--lib --features quick-xml/escape-html rejects_dtd_external` and `cargo "+$rust" package --locked --offline --allow-dirty` with and without `--list`. Each unpacked build passed with the expected warning excluding the checkout-only integration target. Python checked 87 files including 80 matching Rust sources and both publication guards.
+
+The `-SelfTest` modes of `scripts/m8-recovery.ps1` and `scripts/m8-windows-filters.ps1`, `actionlint` 1.7.12, `cargo +1.100.1 deny --locked --offline check` and the same scan with `--manifest-path fuzz/Cargo.toml --config fuzz/deny.toml` passed. A Python check reconciled all 19 query and 39 mutation IDs with the matrix and checked changed local links and table rows. `git diff --check` passed.
+
+**Verified hosted baseline.** [CI run 49241697693](https://github.com/beaterlabs/soundpad-sdk/actions/runs/49241697693) passed all six jobs on attempt six on 2026-12-17 UTC. The [previous macOS job](https://github.com/beaterlabs/soundpad-sdk/actions/runs/49241697693/job/151590322205) was cancelled without a runner. The [successful macOS 15 ARM64 job](https://github.com/beaterlabs/soundpad-sdk/actions/runs/49241697693/job/154615301392) ran both toolchains against test merge `e3be706` and passed 211 library, 17 integration and three doc tests per toolchain. The merge parents were main `096dbd7` and PR head `4824966`. Its tree `55ce13c` matched that head.
+
+**Pending.** The new recovery regression requires its own hosted run. Track the exact head and test merge on [draft #12](https://github.com/beaterlabs/soundpad-sdk/pull/12). The [maintainer decisions](docs/M8_ASSESSMENT.md#staged-engineering-decision) keep M8 open. Live interruption, further monitoring and integration approval remain outstanding.
+
+## M8 staged engineering proposal on 2026-12-14 UTC
+
+The user authorized reviewed improvements on draft [#12](https://github.com/beaterlabs/soundpad-sdk/pull/12), a fresh guarded Steam window and weekly monitoring with the user as Beaterlabs maintainer. The [engineering report](docs/reviews/evidence/m8/STAGE.md) records two reproduced SDK defects, independent review, measured XML latency, Windows gates and the first monitoring session at `32a9142`. The [Steam report](docs/M8_LIVE.md#fresh-steam-baseline-and-handle-classes) separates the new 1,202-entry comparison and 2,000 sustained reads from both earlier resource stops. Preserve all private evidence. No audio, dialog, library or process changes.
+
+The [staged proposal](docs/M8_ASSESSMENT.md#staged-engineering-decision) awaits approval. All mandatory gates remain. No merge, M9, publication or supported-edition change. Bind exact hosted results to the pushed head and synthetic merge on the draft.
+
+## M8 engineering assessment on 2026-12-14 UTC
+
+Continued [draft #12](https://github.com/beaterlabs/soundpad-sdk/pull/12) from `ead8bab`. The draft workflow adds two bounded Linux nightly jobs for the synthetic codec campaigns. A separate [manifest correction](docs/reviews/evidence/m8/REVIEW.md#final-local-verification) at `f6fec7c` keeps the auxiliary targets buildable on stable. The [assessment](docs/M8_ASSESSMENT.md) accounts for all 58 forms and distinguishes defects, upstream observations, missing qualification and external blockers. The [engineering evidence](docs/reviews/evidence/m8/REVIEW.md) records regression failures, corrections, independent review, test commands and measurements on the executable inputs at `aa9ce84`. Record post-push results against the exact head and synthetic merge on the draft.
+
+Hold M8. All live stop conditions, audio restrictions, distribution requirements, recovery and release criteria remain. A narrower release would require separate approval and fresh evidence. No M9 work, merge, publication, registry enablement, process control or audio change.
+
 ## M0 execution record
 
 1. Inspect the repository. Pin and review the vendor sources, Java examples, Node client, Windows IPC and Rust documentation, and relevant published libraries.
@@ -440,3 +468,78 @@ Windows 11 Pro 10.0.26300, `x86_64-pc-windows-msvc`. For each version (`$rust = 
 | `cargo package --locked --list --allow-dirty`, `cargo package --locked --allow-dirty --offline`, `git diff --check a4ca805`, `git diff --stat a4ca805`, `git diff --no-ext-diff a4ca805` | Pinned package build and archive inventory passed with 76 members including 69 Rust files. The complete diff covers only this record, `docs/TESTING.md`, the test hook in `engine.rs`, the fixture comment in `fake_server.rs` and the two tests in `m7_prolonged.rs`. Whitespace check passed. |
 
 These synthetic checks establish the fixture race and correction within the tested schedules. Historical CI attribution remains open. A long scheduling delay can still exhaust the unchanged deadlines. Hosted results belong to the PR for the exact revision. Live Soundpad, broader M7 monitoring and release obligations remain separate.
+
+## M7 follow-up acceptance on 2026-12-13
+
+[PR #11](https://github.com/beaterlabs/soundpad-sdk/pull/11) was rechecked against the accepted main `a4ca8056328bd850dac25a0a79a1d36fa823dcd4`. The head matched the approved `0831f91f5a2cab4b00204aa2190125b030cd487d`, mergeability was clean and the four [PR CI jobs](https://github.com/beaterlabs/soundpad-sdk/actions/runs/49116305171) passed on the prospective merge `580d3c814ca773aa8a7cda38d45ec2c0632bde09`. The separate reviewer had no unresolved findings on the five-file change. The local commands, reproduction and review are recorded immediately above.
+
+```powershell
+gh api --method PUT repos/beaterlabs/soundpad-sdk/pulls/11/merge -f sha=0831f91f5a2cab4b00204aa2190125b030cd487d -f merge_method=merge
+git fetch --no-tags origin main
+git switch main
+git merge --ff-only origin/main
+git show -s --format='%H %P %T' 096dbd7
+git diff --exit-code 0831f91 096dbd7
+gh run watch 49117097191 --repo beaterlabs/soundpad-sdk --exit-status --interval 15 --compact
+gh run view 49117097191 --repo beaterlabs/soundpad-sdk --log
+```
+
+The regular merge `096dbd7ca2ec3b923a5cff7090f7718f52e325a7` retained the accepted main and reviewed head as parents in that order. Local main fast-forwarded to the merge. The reviewed head, prospective merge and actual merge shared tree `e7103899c1c22f164c8e6161625aa197a40f1e2d`. The diff was empty.
+
+[Main CI 49117097191](https://github.com/beaterlabs/soundpad-sdk/actions/runs/49117097191) passed on attempt one. All four logs verified checkout of the actual merge. On each of Rust 1.100.1 and 1.88.0, [Windows](https://github.com/beaterlabs/soundpad-sdk/actions/runs/49117097191/job/151089757470) passed 242 tests with five ignored, including both corrected schedules and the idle control among the passes. The lifecycle filter passed 55 with one ignored. [macOS](https://github.com/beaterlabs/soundpad-sdk/actions/runs/49117097191/job/151089757508) and [Ubuntu](https://github.com/beaterlabs/soundpad-sdk/actions/runs/49117097191/job/151089757524) each passed 189 with one ignored and 40 lifecycle cases. All platforms passed three doctests per toolchain. [Dependency policy](https://github.com/beaterlabs/soundpad-sdk/actions/runs/49117097191/job/151089757125) passed all four categories. These results match the PR. This accepts the test correction only. All historical investigations, monitoring and release gates remain in force.
+
+## M8 compatibility work in progress
+
+The [Windows decision](docs/M8_WINDOWS_AUDIO.md) defers the 20 untested audio forms. No changes to the PC or application. [Hosted CI](https://github.com/beaterlabs/soundpad-sdk/actions/runs/49179974897) passed at 1743b29. The following [XML correction and qualification](docs/reviews/evidence/m8/XML.md) is synthetic. Keep the demonstrated P03 request failures, incomplete I-36 reopen, P08 and P09 findings and prior timing results open.
+
+The [hosted Save checkpoint](docs/M8_LIVE.md#hosted-save-checkpoint) passed at ec1da12. A [bounded passive window](docs/M8_LIVE.md#passive-follow-up-after-load) found 939 handles throughout. Keep the 845 cutoff, both stops and incomplete reopen. No new SDK defect established. The [Windows setup guide](docs/M8_WINDOWS_AUDIO.md) groups two level, fourteen playback and four recorder forms. [Endpoint inventory](docs/M8_LIVE.md#windows-audio-readiness) blocked setup. Neither active pair matched the expected labels. All further live work is withheld.
+
+At 77323ea the [saved-copy I-36 run](docs/M8_LIVE.md#saved-list-trial) produced a single acknowledged Save and the intended marker on disk. A changed file ID stopped the trial. [Separate Load verification](docs/M8_LIVE.md#load-verification) verified the marked inventory before the first operator Load only. The next guard stopped before connecting and a passive sample measured 983 handles. No further actions. Coverage is 38/58 Steam forms attempted. Keep both standalone profiles, the [20 audio cases](docs/M8_MUTATIONS.md#isolated-audio-qualification), never-saved and modal variants, historical failures and all release gates open. [Native CI](docs/M8_LIVE.md#hosted-resource-checkpoint) passed at 77323ea.
+
+The [resource investigation](docs/M8_LIVE.md#p08-resource-attribution) ended after seven passive observations above the 845-handle cutoff. The isolated SDK child returned to baseline on both compilers. Preserve the spent operator Save As, missing immediate post-Save As inventory and [MSRV recovery filter failure](docs/M8_LIVE.md#windows-filter-failure-and-capture-correction). Follow the [completion checklist](docs/M8_COMPATIBILITY.md#completion-checklist) and [remaining Steam procedures](docs/M8_MUTATIONS.md#remaining-steam-qualification). No new live window is authorized by these checks.
+
+The [P02 closed-endpoint check](docs/M8_LIVE.md#closed-endpoint-and-restart) passed on both compilers at `960674252f200e882ff289a80171f65d34206c0d`. The operator exited and restarted the dedicated Steam installation once. Fresh readers confirmed the retained 1,202 entries including the P03 failure. That grant is spent. Preserve P09 interruption, P02 transition, busy and denied gaps, the separate [read-only volume observation](docs/M8_LIVE.md#displayed-volume) and the audio restrictions. Only Steam paid is available in this lab.
+
+The [read-only P04/P10 extension](docs/M8_LIVE.md#retained-range-and-subtree-checks) verified range boundaries and a wrapped nested parent on the retained 1,202-entry Steam library. Preserve the first observer's failed bare-root comparison, the prior wrong-file insertion and every spent receipt. No new mutation form was attempted. Native macOS remains mandatory.
+
+The latest [P03 qualification](docs/M8_LIVE.md#wrong-file-insertion) identified a wrong-file insertion after acknowledgement and retained all 1,202 entries. The [client policy](docs/PROTOCOL.md#p03-file-insertion-policy) now rejects non-ASCII audio paths by default. The P03 checkpoint recorded 37/58 Steam attempts. Keep both untested standalone profiles, previous failures, blocked variants and all release gates. Draft #12 remains open.
+
+After post-merge verification, `git switch --no-track -c feat/m8-compatibility 096dbd7ca2ec3b923a5cff7090f7718f52e325a7` established the local baseline. The [M8 qualification record](docs/M8_COMPATIBILITY.md) separates vendor contracts, synthetic fixtures, read-only observations, profile gaps and work requiring authorization. Keep production discovery and protocol behavior unchanged until the corresponding evidence and review exist. No subsequent merge, live state change or release action is covered by PR #11 approval.
+
+Local M8 evidence covers the seven test paths recorded in the qualification report, the offline clip generator and seven documentation files. On Windows x64 the final all-target rerun passed 248 library and two ordinary integration tests per toolchain, with eight opt-in cases ignored. Three doctests passed per toolchain. Manual opt-in runs covered the 19 queries on Steam paid 4.0.35 and the two M8 native probes. The report retains the package exclusion warning and the limitations of the temporary diagnostic copy.
+
+With an alternate index initialized by `git read-tree 096dbd7`, the 15 changed paths including new files passed `git diff --cached --check 096dbd7`, `git diff --cached --stat 096dbd7` and inspection of `git diff --cached --no-ext-diff 096dbd7`. The production SDK, FFI, dependencies and CI workflow match the merge. The profile table accounts for 58 distinct cases with the same Q/M partition as the API matrix. All P01–P14 identifiers and new local Markdown links were checked. The real index remains unchanged.
+
+### M8 draft checkpoint
+
+The [independent review and corrected reruns](docs/M8_COMPATIBILITY.md#independent-checkpoint-review) close three findings on the original 15 files. The reviewer approved a draft. Both toolchains passed the corrected local suites, including 249 library and two integration passes each. The 79-member archive excludes the checkout-only integration test. Live observations remain limited to read-only checks on the identified Steam paid profile. No mutation authorization is implied.
+
+### M8 controlled lab and follow-up
+
+[Draft #12](https://github.com/beaterlabs/soundpad-sdk/pull/12) opened at `ee0cb621c22973455c93a6b810bed1f1f6696912`. Four jobs passed on the [first run](https://github.com/beaterlabs/soundpad-sdk/actions/runs/49123062499) with the same Git tree as the checkpoint. The [follow-up record](docs/M8_COMPATIBILITY.md#draft-and-additional-compatibility-work) binds local tests and review to `82849a4862314232871081d49fc1a02941a58590`. It covers the [lab procedure](docs/M8_LAB.md), [39 withheld mutation cases](docs/M8_MUTATIONS.md), replay protection in offline rehearsals, populated XML controls, native disconnect classification, extended read-only sessions and disabled-source comparisons. The [matched benchmark report](docs/reviews/evidence/m8/README.md) retains all p95 samples. Both pinned compilers passed 254 Windows library cases, five integration cases and three doctests. The archive has 80 entries, including 73 Rust sources and no checkout-only tests under `tests/`.
+
+At that checkpoint live work remained read-only pending restoration evidence and authorization. No imports, state changes, recording, playback, process control, registry enablement, M8 acceptance or release action occurred. The exact pushed revision and hosted results belong on the draft PR.
+
+### M8 empty baseline and saved-list procedure
+
+[Verification and review](docs/M8_COMPATIBILITY.md#empty-baseline-and-bounded-qualification-on-2026-12-13) record the independently visible zero count, private working-copy checks, three-profile rehearsals, stronger P02/P07/P10 controls, bounded synthetic campaigns and child process measurements. Both compilers passed 258 library, six integration and three doc tests. The historical [saved-list drill](docs/M8_LAB.md#saved-list-drill) required separate permissions and recovery evidence before populated runs. No snapshot or live rollback has been verified. Keep the existing draft open, preserve hosted ARM64 capacity failures alongside successful jobs and Apple Silicon cross-checks, and require native macOS and the outstanding live and release gates.
+
+### M8 dedicated Steam qualification
+
+The operator confirmed the development library and UI history are disposable. The [narrow grant and baseline](docs/M8_LAB.md) supersede the earlier saved-list and snapshot requirements on this profile. Keep generated media and one-use receipts intact. [Live evidence](docs/M8_LIVE.md) initially covered the synthetic controls, 17 attempted mutation forms, first failures, independent observations and exact revision bindings. No authorization for audio, restarts, disk deletion, merging or release. Keep [draft #12](https://github.com/beaterlabs/soundpad-sdk/pull/12) open.
+
+### M8 recovery follow-up
+
+At `2b9002b3e90a4056e31437be2edbd300ebeb0c62`, the first ping window elapsed without an exit. A new, separately authorized local window observed an operator restart and a preflight loss before the next ping. A fresh client verified all 1,201 entries. Both grants are spent. The [record](docs/M8_LIVE.md#operator-recovery-windows) retains both failures and separates the synthetic continuation test from live qualification. Keep process control external, use the [one-shot controller](docs/M8_LAB.md#partial-list-recovery) only after fresh approval and leave PR #12 as a draft.
+
+At `7c8a8a7a54d7c71f640061c1b8a9e07a551489bd`, the [third operator window](docs/M8_LIVE.md#operator-list-window) ended with a complete reply after exit and failed the interruption requirement. The operator restored the same installation once. The [new synthetic regression](docs/M8_LIVE.md#buffered-reply-regression) checks recovery following this distinct sequence. All three P09 grants are spent. The dedicated synthetic list and UI authorization remains in effect. Preserve the live failure and the separate fresh-client persistence result.
+
+### M8 retained library and limit recovery
+
+The [retained inventory follow-up](docs/M8_LIVE.md#retained-inventory-follow-up) brought Steam paid attempts to 19/19 queries and 18/39 mutations. The separately authorized empty test category was removed once. Independent comparison matched the original 1,201 entries and twelve categories. A stale category lookup returned R-204. Same-client recovery from a local response limit passed. Process interruption remains open. The punctuation search stopped without a verified UI effect. The operator's corrected observation supersedes the initial reply. Do not continue from that receipt.
+
+The [review and gates](docs/M8_LIVE.md#follow-up-verification) cover both compilers, boundary sizes, one-use controls and package inventory. Retain prior failures, all release obligations, both standalone profiles, native macOS and final-revision live qualification. Keep PR #12 in draft.
+
+### M8 hosted Windows investigation
+
+At `5e16d7359578d6be1794fa808f90adbc84d5c49a` [two Windows cases failed](docs/M8_LIVE.md#windows-first-failures-at-5e16d73) after local success. Keep both unresolved. [Test-only instrumentation](docs/TESTING.md#windows-failure-diagnostics) records the caller timing and numeric recovery evidence missing from the first attempt. The original timing, retirement and ledger assertions remain required. Preserve the [supplemental MSRV measurements](docs/reviews/evidence/m8/README.md#supplemental-msrv-investigation), prior findings and all release gates. A new passing run cannot attribute a past failure.

@@ -21,6 +21,38 @@ env:
   RUSTDOCFLAGS: "-D warnings"
 
 jobs:
+  fuzz:
+    name: M8 fuzz (${{ matrix.target }})
+    if: github.event_name == 'pull_request' && github.head_ref == 'feat/m8-compatibility'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [encode_command, parse_response]
+    env:
+      TOOLCHAIN: nightly-2026-11-15
+      FUZZ_TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install pinned fuzz tools
+        run: |
+          rustup toolchain install "$TOOLCHAIN" --profile minimal
+          cargo "+$TOOLCHAIN" install cargo-fuzz --version 0.13.2 --locked
+          cargo "+$TOOLCHAIN" fetch --locked --manifest-path fuzz/Cargo.toml
+      - name: Exercise the portable codec with synthetic seeds
+        run: |
+          dir="fuzz/corpus/$FUZZ_TARGET"
+          mkdir -p "$dir"
+          printf '%s' 'M8 € café 日本語 🎵' > "$dir/text"
+          printf '%s' '<Soundlist><Sound index="1" title="café &amp; 🎵"/></Soundlist>' > "$dir/list"
+          printf '%s' '<Categories><Category index="1" icon="YWJj"/></Categories>' > "$dir/tree"
+          printf '%s' ')R-200' > "$dir/status"
+          cargo "+$TOOLCHAIN" fuzz run "$FUZZ_TARGET" -- -max_total_time=300 -max_len=65536 -rss_limit_mb=2048 -timeout=10 -print_final_stats=1
+          git diff --exit-code -- fuzz/Cargo.lock
+
   rust:
     name: Rust (${{ matrix.runner }})
     runs-on: ${{ matrix.runner }}
@@ -54,12 +86,22 @@ jobs:
           cargo +1.100.1 check --locked --all-targets --all-features
           cargo +1.100.1 clippy --locked --all-targets --all-features -- -D warnings
 
+      - name: Compile all checkout-only codec targets
+        if: runner.os == 'Linux'
+        run: |
+          cargo +1.100.1 check --manifest-path fuzz/Cargo.toml --locked --all-targets
+          cargo +1.100.1 clippy --manifest-path fuzz/Cargo.toml --locked --all-targets -- -D warnings
+
       - name: Test and build documentation
         run: |
           cargo +1.100.1 test --locked lifecycle
           cargo +1.100.1 test --locked --all-targets --all-features
           cargo +1.100.1 test --locked --doc --all-features
           cargo +1.100.1 doc --locked --no-deps --all-features
+
+      - name: Check downstream XML feature unification
+        if: runner.os == 'Linux'
+        run: cargo +1.100.1 test --locked --lib --features quick-xml/escape-html rejects_dtd_external
 
       - name: Verify Rust 1.88.0 MSRV
         run: |
@@ -94,3 +136,4 @@ jobs:
           export PATH="$scanner_dir:$PATH"
           cargo deny --version
           cargo +1.100.1 deny --locked check
+          cargo +1.100.1 deny --manifest-path fuzz/Cargo.toml --config fuzz/deny.toml --locked check

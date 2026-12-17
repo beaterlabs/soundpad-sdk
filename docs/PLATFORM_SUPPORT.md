@@ -2,7 +2,7 @@
 
 | Platform | Initial target and evidence |
 | --- | --- |
-| Windows 11 x64 | Native IPC and real-Soundpad compatibility matrix for the current Steam paid, standalone paid, and standalone trial builds. This is the proposed stable-release baseline. |
+| Windows 11 x64 | The [first release target](M8_ASSESSMENT.md#staged-engineering-decision) is one paid Steam 4.x build. No build has qualified yet. Standalone paid and trial are deferred. |
 | Windows ARM64 | Candidate for native verification. Compile when a runner/toolchain is available. Claim runtime support only after a qualified Soundpad run. |
 | Windows 10 and older Windows releases | Record any opportunistic evidence. Release support requires a maintained CI/lab target and qualified results. |
 | Recent macOS and Linux | Models, codec, portable client surface, and tests compile on native CI runners. Native connect and discovery return `UnsupportedPlatform` without a runtime or OS access. |
@@ -17,6 +17,8 @@ Record standalone and Steam as independently supplied distribution evidence. Pro
 
 
 ## Installation discovery and paths
+
+Installation discovery accepts its own platform paths. The [ASCII default for audio insertion](PROTOCOL.md#p03-file-insertion-policy) concerns only paths sent to Soundpad. It does not restrict discovery or the decoding of filenames in structured replies.
 
 The Windows scan reports explicit inputs in caller order, then four logical association observations. This order expresses no preference. Deduplicate only exact decoded path spellings and retain every observation. Different declared distributions on a single spelling conflict. Different association spellings remain distinct, including stale observations. A missing registration means its key or value was absent. An observed path with missing metadata is stale. Access-limited observations are distinct.
 

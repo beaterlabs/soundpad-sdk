@@ -74,3 +74,7 @@ Retain all M5 gates and current CI platforms. Run the [named M6 filters](TESTING
 ## M7 synthetic engineering gates
 
 Retain the full M6 gates. Execute the five M7 filters on their supported platforms and both accepted toolchains. Require all three 1,000-call mixes with exact reply and write ledgers, successful 100-cycle recovery and exact owned lifecycle quiescence and native process-handle baseline before replacement. Preserve every L48, `t17`, L31 and L57–L63 assertion. Run the historical stress script and confirm each suite and iteration count. Review sanitizer and profiling evidence separately when those tools receive authorization. Retain the existing performance threshold and all live release gates. [M7 test commands](TESTING.md#m7-synthetic-qualification)
+
+## M8 compatibility qualification
+
+Retain all M7 and earlier gates. Run the offline M8 library and integration targets on both toolchains. Check every query ID and each mutation group against the [matrix](API_COVERAGE.md). Verify package contents and build the extracted package separately from repository-only integration tests. Keep Python fixtures and live probes out of ordinary CI. Verify the offline manifest and the [independent baseline and cleanup plan for the authorized profile](M8_LAB.md) before any authorized populated run. Bind each observation to its exact source and profile. Stop on the first unexpected result. Hosted draft CI, synthetic controls and the [limited Steam observations](M8_COMPATIBILITY.md) do not establish full M8 or release acceptance.

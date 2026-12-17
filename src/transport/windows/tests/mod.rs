@@ -9,6 +9,8 @@ mod m6_capabilities;
 mod m7_prolonged;
 mod m7_recovery;
 mod m7_workload;
+mod m8;
 mod pipe_exchange;
 mod policy_audit;
 mod probes;
+mod recovery_trace;

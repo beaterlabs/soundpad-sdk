@@ -4,6 +4,7 @@
 
 mod descriptors;
 mod encoding;
+mod m8_corpus;
 mod properties;
 mod redaction;
 mod response;

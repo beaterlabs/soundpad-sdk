@@ -15,6 +15,103 @@ struct Fixture {
     checked: usize,
 }
 
+#[cfg(windows)]
+mod m8 {
+    use super::*;
+    use crate::test_support::m8::{Plan, Scope};
+
+    // This checks one lab registration shape independently of the production
+    // parser. No executable is resolved from the untrusted registration.
+    fn observed_command(raw: &[u8], known: &str) -> bool {
+        let (units, tail) = raw.as_chunks::<2>();
+        if !tail.is_empty() || raw.len() > REGISTRY_BYTES || units.last() != Some(&[0, 0]) {
+            return false;
+        }
+        let values: Vec<_> = units[..units.len() - 1]
+            .iter()
+            .copied()
+            .map(u16::from_le_bytes)
+            .collect();
+        let Ok(command) = String::from_utf16(&values) else {
+            return false;
+        };
+        command
+            .strip_prefix(&format!("\"{known}\" "))
+            .and_then(|s| s.strip_suffix(" \"%1\""))
+            .and_then(|s| s.strip_prefix(['/', '-']))
+            .is_some_and(|s| {
+                s.bytes().any(|b| b.is_ascii_alphanumeric())
+                    && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            })
+    }
+
+    #[test]
+    fn command_shape_preserves_exact_token_and_rejects_ambiguous_suffixes() {
+        let path = r"C:\café 🎵\Soundpad.exe";
+        let valid = wide(&format!("\"{path}\" -example \"%1\""));
+        assert!(observed_command(&valid, path));
+        assert!(!observed_command(&valid, "Soundpad.exe"));
+        assert!(!observed_command(&valid[..valid.len() - 1], path));
+        for suffix in [
+            "-open %1",
+            "-- \"%1\"",
+            "/- \"%1\"",
+            "-open \"%1\" extra",
+            "-open\0 \"%1\"",
+            "-open \"%2\"",
+        ] {
+            assert!(!observed_command(
+                &wide(&format!("\"{path}\" {suffix}")),
+                path
+            ));
+        }
+    }
+
+    #[test]
+    #[ignore = "requires separately authorized Steam 4.0.35 P14 inspection and independently known image"]
+    fn steam_registration_comparison() {
+        let plan = Plan::from_settings(|key| std::env::var_os(key)).unwrap();
+        assert_eq!(plan.scope, Scope::Identity);
+        assert_eq!(plan.build, "4.0.35");
+        assert!(std::env::var("SOUNDPAD_M8_PROFILE").as_deref() == Ok("steam-paid"));
+        assert!(std::env::var("SOUNDPAD_M8_P14").as_deref() == Ok("compare-only"));
+        let Ok(expected) = std::env::var("SOUNDPAD_M8_IMAGE") else {
+            panic!("known image required");
+        };
+        let path = Path::new(&expected);
+        let input =
+            ExplicitInstallation::new(path).with_distribution(InstallationDistribution::Steam);
+        let report = discover_installations(&[input]).unwrap();
+        assert_eq!(report.process_status(), ProcessStatus::Unverified);
+        assert_eq!(report.candidates().len(), 1);
+        let candidate = &report.candidates()[0];
+        assert!(candidate.path() == path);
+        assert_eq!(candidate.validation(), InstallationValidation::Validated);
+        assert_eq!(report.observations().len(), 5);
+        assert!(
+            report.observations()[1..]
+                .iter()
+                .all(|o| o.outcome() == DiscoveryOutcome::SourceUnqualified)
+        );
+        for hive in [AssociationHive::CurrentUser, AssociationHive::LocalMachine] {
+            for view in [RegistryView::View32, RegistryView::View64] {
+                let mut raw = [0; REGISTRY_BYTES];
+                let result = windows::WindowsDiscovery.registry(hive, view, &mut raw);
+                if hive == AssociationHive::CurrentUser {
+                    let size = result.unwrap();
+                    assert!(observed_command(&raw[..size], &expected));
+                    println!(
+                        "P14 {hive:?} {view:?} REG_SZ bytes={size} exact=true quoted=true switch=true quoted_placeholder=true"
+                    );
+                } else {
+                    assert_eq!(result, Err(DiscoveryOutcome::MissingRegistration));
+                    println!("P14 {hive:?} {view:?} MissingRegistration");
+                }
+            }
+        }
+    }
+}
+
 impl DiscoveryIo for Fixture {
     fn registry(
         &mut self,

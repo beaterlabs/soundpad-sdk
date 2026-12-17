@@ -14,6 +14,12 @@ Inventory verified against the vendor-linked Java RC 1.1.2 source on 2026-12-05.
 
 ## Wire forms
 
+RC-11 and RC-45 retain the UTF-8 defaults of W-11 and W-45. The supplemental [text test](../src/client/tests/m5_wrappers.rs) covers explicit Windows-1252, strict rejection and independent audio-path policy. I-11 and I-45 still require actual effect and encoding evidence. RC-29 redacts debug output while preserving returned text. RC-23–25 and RC-53–54 share feature-independent XML entity validation.
+
+The [retained Steam checks](M8_LIVE.md#retained-range-and-subtree-checks) extend I-23–25 and I-53–54 with a full-width range, tail clipping, empty results beyond the end, a wrapped parent with two children and icon consistency under both sound flags. Keep these observations specific to this fixture.
+
+RC-31, RC-32 and RC-46 require an ASCII path by default. All three reject [device aliases](PROTOCOL.md#p03-file-insertion-policy) even with a full queue. The private encoder still emits UTF-8. W-32 explicitly enables verified UTF-8 paths on a scripted peer. All three wrappers also check the default and opt-in policies, including trial restrictions. The [P03 wrong-file observation](M8_LIVE.md#wrong-file-insertion) concerns RC-46. Earlier non-ASCII RC-31 and RC-32 requests returned R-204. Keep their Unicode integration cases open.
+
 | ID | Min RC | Wire form and types | Purpose | Client method and success | Reply and errors | State/retry | Trial | Upstream | Tests | Integration scenario |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | RC-01 | 1.0.0 | `DoPlaySound(index: i32)` | Play by global index with default routing | `play_sound(SoundIndex) → ()` | ack, I | M | P | L, p | U-01, W-01, I-01 | P10/P12 play distinct global index 2 |
@@ -81,6 +87,8 @@ Java `init`, `uninit`, exact-version `isCompatible`, the default list-only remov
 
 ## M2 implementation and test traceability
 
+U-23–25 and U-53–54 now exercise [XML attribute boundaries](TESTING.md#xml-reply-regressions) across all five structured getters. The Windows W-23 path also rejects a complete malformed message, then decodes a distinct escaped Unicode reply on the same connection. Synthetic evidence only. Keep the corresponding I cases open.
+
 M2 provides crate-private (`pub(crate)`) typed command variants (`Command`), static descriptors (`COMMAND_DESCRIPTORS`), zero-allocation preflight checks, bounded command encoding, and command-specific response parsing for all **58 wire forms** (`RC-01`..`RC-58`, **53 unique wire names**). This layer remains the source of command descriptors, encoding, parsing, and U-case fixtures used by the public wrappers.
 
 | Coverage slice | M2 evidence status | Pending real-Soundpad probe dependency |
@@ -92,7 +100,7 @@ M2 provides crate-private (`pub(crate)`) typed command variants (`Command`), sta
 | `U-23`..`U-25`, `U-53`, `U-54` (`GetSoundlist*`, `GetCategories`, `GetCategory`) | **Provisional XML parser & resource-limit coverage** (`src/protocol/tests/xml.rs`): bounded parsing, empty/singleton/nested/optional vs. empty fields, DTD/entity/duplicate rejection, and memory/deadline caps verified on synthetic fixtures. | **Blocked on P10** for live Soundpad 4.x XML attribute schemas, icon shapes, and `GetCategory` wrapper confirmation. |
 | `M4` typed `Client` starter operations (`RC-41` `ping`, `RC-29` `product_version`, `RC-30` `remote_control_version`, `RC-58` `is_trial` [`1.1.2+`], plus `shutdown`) | **Implemented on public `Client`** (`src/client/mod.rs`) and qualified under deterministic portable + Win32 fake-pipe lifecycle suites (`cargo test --locked lifecycle`). Failed/rejected `is_trial()` never infers paid entitlement. M5 adds the remaining 54 forms. | Steam 4.0.35 read-only checks are historical M4 evidence at `5d96f777ccbf4f5e27b4fd426e24d0230c7381d2`; `RC-58` `< 1.1.2` rejection remains pending older-build verification. |
 | `W-01`..`W-58` public command forms | Portable scripted transport tests in [`m5_wrappers.rs`](../src/client/tests/m5_wrappers.rs), with Windows native integration in [`m5_api.rs`](../src/transport/windows/tests/m5_api.rs). W-57 uses speakers-only routing. U-57 retains the private empty-route byte fixture. | See per-row I-cases and probe dependencies above. |
-| `I-01`..`I-58` real-Soundpad integration | Release matrix remains open. M5 used scripted fixtures and isolated fake pipes. | Requires separately authorized disposable fixtures and supported Steam/standalone editions. |
+| `I-01`..`I-58` real-Soundpad integration | M5 used scripted fixtures and isolated fake pipes. [M8 evidence by profile](M8_COMPATIBILITY.md#live-form-coverage) records the 19 Q forms exercised on an idle Steam paid build. [Populated Steam evidence](M8_LIVE.md) adds list and category comparisons and 19 M forms attempted, including one verified empty category removal and one [I-36 Save](M8_LIVE.md#saved-list-trial). The saved-file reopen remains unresolved. | Keep each row's scenario open where only a subset ran. Use the [39-case register](M8_MUTATIONS.md) and [scoped grant](M8_LAB.md). Encoding, ordering, UI and length findings remain open. Both standalone profiles remain unavailable. |
 
 ## M6 capability policy
 

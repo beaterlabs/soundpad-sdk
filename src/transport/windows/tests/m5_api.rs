@@ -97,6 +97,8 @@ fn m5_native_mixed_calls_use_message_framing_and_bounded_structured_parsing() {
                 b"R-200",
                 b"<Soundlist><Sound index=\"x\"/></Soundlist>",
                 b"37",
+                "<Soundlist><Sound index='1' title='private-fixture < 🎵'/></Soundlist>".as_bytes(),
+                "<Soundlist><Sound index='2' title='café &lt; 🎵'/></Soundlist>".as_bytes(),
                 &[b'x'; 129],
             ] {
                 let Ok(Some(command)) = pipe.read_single_message(cancel, 4096, 3000) else {
@@ -152,6 +154,27 @@ fn m5_native_mixed_calls_use_message_framing_and_bounded_structured_parsing() {
             DeliveryCertainty::MayHaveExecuted
         );
         assert_eq!(client.volume().await.unwrap().get(), 37);
+        // A malformed attribute in a complete message must not consume, replay
+        // or retire the next distinct reply. The escaped form remains valid.
+        let bad_title = client.sound_list().await.unwrap_err();
+        assert_eq!(
+            bad_title.kind(),
+            &ErrorKind::Protocol(ProtocolFailureKind::InvalidXml)
+        );
+        assert_eq!(bad_title.stage(), ErrorStage::Parse);
+        assert_eq!(
+            bad_title.delivery_certainty(),
+            DeliveryCertainty::MayHaveExecuted
+        );
+        assert!(!format!("{bad_title:?} {bad_title}").contains("private-fixture"));
+        let valid = client.sound_list().await.unwrap();
+        assert_eq!(valid.sounds().len(), 1);
+        assert_eq!(valid.sounds()[0].index().get(), 2);
+        assert_eq!(valid.sounds()[0].title(), Some("café < 🎵"));
+        assert_eq!(
+            retirement.snapshot().unwrap(),
+            (Some(initial_generation), None, false)
+        );
         let oversized = client.sound_list().await.unwrap_err();
         assert_eq!(
             oversized.kind(),
@@ -181,6 +204,8 @@ fn m5_native_mixed_calls_use_message_framing_and_bounded_structured_parsing() {
             b"SetVolume(37)",
             b"GetSoundlist()",
             b"GetVolume()",
+            b"GetSoundlist()",
+            b"GetSoundlist()",
             b"GetSoundlist()",
             b"IsAlive()"
         ]
@@ -435,9 +460,17 @@ fn l63_native_lifecycle_reply_wake_admits_new_epoch_before_reconnect() {
 
 #[test]
 fn m5_native_multi_chunk_sound_list_preserves_structured_fields() {
-    const ENTRIES: u32 = 96;
+    check_multi_chunk_list::<96>();
+}
+
+#[test]
+fn m8_native_large_sound_list_preserves_structured_fields() {
+    check_multi_chunk_list::<1200>();
+}
+
+fn synthetic_list(entries: u32) -> String {
     let mut xml = String::from("<Soundlist>");
-    for index in 1..=ENTRIES {
+    for index in 1..=entries {
         write!(
             xml,
             r#"<Sound index="{index}" title="synthetic-clip-{index:03}" artist="" url="C:\Synthetic\clip-{index:03}.wav" playCount="{index}" duration="00:02"/>"#,
@@ -445,8 +478,78 @@ fn m5_native_multi_chunk_sound_list_preserves_structured_fields() {
         .unwrap();
     }
     xml.push_str("</Soundlist>");
+    xml
+}
+
+#[test]
+#[ignore = "synthetic Windows XML latency measurement, release builds only"]
+fn native_xml_round_trip_samples() {
+    const WARMUP: usize = 12;
+    const N: usize = 100;
+    let xml = synthetic_list(1200);
+    let bytes = xml.len();
+    let server = spawn_fake_server(
+        "xml_round_trip",
+        ServerPipeSpec::default(),
+        move |pipe, cancel, _, observations| {
+            assert!(pipe.accept_overlapped(cancel, WATCHDOG_MS).unwrap());
+            for _ in 0..WARMUP + N {
+                assert_eq!(
+                    record_request(pipe, cancel, observations),
+                    b"GetSoundlist()"
+                );
+                pipe.write_single_message(cancel, xml.as_bytes(), WATCHDOG_MS)
+                    .unwrap();
+            }
+            let _ = cancel.wait_bounded(WATCHDOG_MS);
+        },
+    )
+    .unwrap();
+    let retirement = RetirementCoordinator::new();
+    let backend = TestPipeTransportBackend::new_with_hooks(
+        server.pipe_name(),
+        retirement.clone(),
+        TestOwnerHooks::default(),
+    );
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let mut samples = Vec::with_capacity(N);
+    runtime.block_on(async {
+        let client = Client::connect_with_backend(ClientConfig::default(), Arc::new(backend))
+            .await
+            .unwrap();
+        let generation = retirement.snapshot().unwrap();
+        for i in 0..WARMUP + N {
+            let start = std::time::Instant::now();
+            let list = client.sound_list().await.unwrap();
+            let elapsed = start.elapsed().as_nanos();
+            assert_eq!(list.sounds().len(), 1200);
+            assert_eq!(list.sounds()[1199].index().get(), 1200);
+            if i >= WARMUP {
+                samples.push(elapsed);
+            }
+        }
+        assert_eq!(retirement.snapshot().unwrap(), generation);
+        client.shutdown().await.unwrap();
+    });
+    server.stop_and_join();
+    assert_eq!(retirement.snapshot().unwrap(), (None, None, false));
+    samples.sort_unstable();
+    println!(
+        "native_xml bytes={bytes} n={N} p50_ns={} p95_ns={} p99_ns={}",
+        samples[49], samples[94], samples[98]
+    );
+}
+
+fn check_multi_chunk_list<const ENTRIES: u32>() {
+    let xml = synthetic_list(ENTRIES);
     assert_eq!(DEFAULT_READ_CHUNK_BYTES, 4096);
     assert!(xml.len() > DEFAULT_READ_CHUNK_BYTES);
+    if ENTRIES == 1200 {
+        assert!(xml.len() > 65_536);
+    }
     let expected_continuations = (xml.len() - 1) / DEFAULT_READ_CHUNK_BYTES;
     let (chunk_seen, chunks) = mpsc::sync_channel(expected_continuations + 1);
     let (release, continue_reading) = mpsc::channel::<()>();
@@ -472,7 +575,7 @@ fn m5_native_multi_chunk_sound_list_preserves_structured_fields() {
                 record_request(pipe, cancel, observations),
                 b"GetSoundFileCount()"
             );
-            pipe.write_single_message(cancel, b"96", WATCHDOG_MS)
+            pipe.write_single_message(cancel, ENTRIES.to_string().as_bytes(), WATCHDOG_MS)
                 .unwrap();
             let _ = cancel.wait_bounded(WATCHDOG_MS);
         },

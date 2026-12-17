@@ -496,6 +496,168 @@ fn l60_shutdown_during_error_delivery_drains_new_admission_without_reconnect() {
 }
 
 #[test]
+fn l64_detached_interruptions_survive_a_panicking_first_wake() {
+    struct PanicOnDrop;
+    impl Drop for PanicOnDrop {
+        fn drop(&mut self) {
+            panic!("controlled panic while dropping the wake payload");
+        }
+    }
+    struct PanicWake;
+    impl Wake for PanicWake {
+        fn wake(self: Arc<Self>) {
+            std::panic::panic_any(PanicOnDrop);
+        }
+    }
+    let waker = Waker::from(Arc::new(PanicWake));
+    for kind in [
+        ErrorKind::Timeout,
+        ErrorKind::ClientClosed,
+        ErrorKind::WorkerLost,
+    ] {
+        let shared = ClientShared::new(ClientConfig::new());
+        let deadline = Instant::now() + WATCHDOG;
+        let enqueue = || {
+            let (tx, rx) = oneshot::channel();
+            let slot = RequestSlot::new("IsAlive", tx);
+            shared
+                .enqueue_reserved(
+                    shared.try_reserve(9).unwrap(),
+                    CommandId::Rc41,
+                    b"IsAlive()".to_vec(),
+                    deadline,
+                    slot.clone(),
+                )
+                .unwrap();
+            (slot, rx)
+        };
+        let (first, mut rx1) = enqueue();
+        let (second, mut rx2) = enqueue();
+        assert!(
+            std::pin::Pin::new(&mut rx1)
+                .poll(&mut Context::from_waker(&waker))
+                .is_pending()
+        );
+        match kind {
+            ErrorKind::Timeout => shared.sweep_queued(deadline),
+            ErrorKind::ClientClosed => {
+                drop(shared.initiate_shutdown(kind));
+            }
+            _ => shared.fail_closed_on_worker_loss(),
+        }
+        for (slot, rx) in [(first, &mut rx1), (second, &mut rx2)] {
+            assert_eq!(slot.phase(), RequestPhase::Settled);
+            assert_error(
+                &rx.try_recv().unwrap().unwrap_err(),
+                kind,
+                ErrorStage::Queue,
+                DeliveryCertainty::NotSent,
+            );
+        }
+        assert_eq!(shared.accounting_snapshot().queued_bytes, 0);
+        assert!(shared.pop_dispatchable().is_none());
+    }
+}
+
+#[test]
+fn l67_panicking_shutdown_waiter_during_worker_loss() {
+    use crate::test_support::watchdog::{child_mode, isolated};
+    const CHILD: &str = "SOUNDPAD_SDK_L67";
+    if child_mode(CHILD).as_deref() != Some("l67".as_ref()) {
+        isolated(
+            concat!(
+                module_path!(),
+                "::l67_panicking_shutdown_waiter_during_worker_loss"
+            )
+            .strip_prefix("soundpad_sdk::")
+            .unwrap(),
+            (CHILD, "l67"),
+            WATCHDOG * 3,
+        );
+        return;
+    }
+    runtime().block_on(async {
+        let mock = Arc::new(MockTransport::new());
+        let (exchange, mut gate) = phase_barrier();
+        mock.push_exchange(held_exchange(exchange, Err(peer_disconnect())));
+        let (client, worker, _) = Client::connect_for_abort_test(gate_config(), mock)
+            .await
+            .unwrap();
+        let (waker, observed, resume) = gated_reply(true);
+        let mut active = Box::pin(client.ping());
+        assert!(
+            active
+                .as_mut()
+                .poll(&mut Context::from_waker(&waker))
+                .is_pending()
+        );
+        timeout(WATCHDOG, gate.wait_reached()).await.unwrap();
+        gate.release();
+        timeout(WATCHDOG, observed).await.unwrap().unwrap();
+        let (bad, woke, release) = gated_reply(true);
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        struct PanicDropWake(Arc<AtomicUsize>);
+        impl Wake for PanicDropWake {
+            fn wake(self: Arc<Self>) {
+                self.0.fetch_or(1, Ordering::Release);
+            }
+        }
+        impl Drop for PanicDropWake {
+            fn drop(&mut self) {
+                self.0.fetch_or(2, Ordering::Release);
+                panic!("controlled shutdown waker destructor panic");
+            }
+        }
+        let events = Arc::new(AtomicUsize::new(0));
+        let bad_drop = Waker::from(Arc::new(PanicDropWake(events.clone())));
+        let mut drop_waiter = Box::pin(client.shutdown());
+        assert!(
+            drop_waiter
+                .as_mut()
+                .poll(&mut Context::from_waker(&bad_drop))
+                .is_pending()
+        );
+        drop(bad_drop);
+        let (normal, notified, allow) = reply_gate();
+        let mut other = Box::pin(client.shutdown());
+        assert!(
+            other
+                .as_mut()
+                .poll(&mut Context::from_waker(&normal))
+                .is_pending()
+        );
+        allow.send(()).unwrap();
+        let mut shutdown = Box::pin(client.shutdown());
+        assert!(
+            shutdown
+                .as_mut()
+                .poll(&mut Context::from_waker(&bad))
+                .is_pending()
+        );
+        release.send(()).unwrap();
+        resume.send(()).unwrap();
+        timeout(WATCHDOG, woke).await.unwrap().unwrap();
+        timeout(WATCHDOG, notified).await.unwrap().unwrap();
+        assert!(
+            timeout(WATCHDOG, worker)
+                .await
+                .unwrap()
+                .unwrap_err()
+                .is_panic()
+        );
+        assert_eq!(events.load(Ordering::Acquire), 3, "both wake and drop");
+        for result in [
+            shutdown.await,
+            drop_waiter.await,
+            other.await,
+            client.shutdown().await,
+        ] {
+            assert_eq!(result.unwrap_err().kind(), &ErrorKind::WorkerLost);
+        }
+    });
+}
+
+#[test]
 fn l61_worker_panic_during_error_publication_settles_both_epochs() {
     runtime().block_on(async {
         let mock = Arc::new(MockTransport::new());

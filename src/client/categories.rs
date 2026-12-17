@@ -9,6 +9,9 @@ use crate::protocol::response::ParsedResponse;
 
 impl Client {
     /// Add a category with a nonempty validated name at the root or under an existing category.
+    /// Check the stored name before relying on it. Steam 4.0.35 acknowledged
+    /// a UTF-8 name that appeared corrupted and shortened a 256-character
+    /// ASCII name to 200 characters in testing.
     ///
     /// Requires Remote Control 1.1.0 (RC-45).
     ///

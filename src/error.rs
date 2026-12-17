@@ -81,6 +81,7 @@ impl InputArgumentKind {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum UnsupportedInputKind {
     InvalidUtf8,
+    UnrepresentableText,
     EmbeddedNul,
     ControlCharacter,
     LiteralQuote,
@@ -99,6 +100,7 @@ impl UnsupportedInputKind {
     const fn description(self) -> &'static str {
         match self {
             Self::InvalidUtf8 => "path is not valid UTF-8",
+            Self::UnrepresentableText => "text cannot be encoded in Windows-1252",
             Self::EmbeddedNul => "input contains an embedded NUL character",
             Self::ControlCharacter => "input contains an unsupported control character",
             Self::LiteralQuote => "input contains an unsupported literal double quote",
@@ -221,7 +223,7 @@ impl fmt::Display for InputError {
                 command,
             } => write!(
                 f,
-                "encoded request for command {command} requires {encoded_bytes} bytes, exceeding limit of {max_bytes} bytes"
+                "encoded request for command {command} requires at least {encoded_bytes} bytes, exceeding limit of {max_bytes} bytes"
             ),
             Self::OutputBufferNotEmpty {
                 existing_bytes,
@@ -1242,7 +1244,8 @@ impl ErrorStage {
 pub enum InputFailureKind {
     /// A domain invariant failed (empty string, out-of-domain index/range).
     InvalidArgument,
-    /// Text or path input contained unsupported control, quote, NUL, or lexical syntax.
+    /// Text or path input violated syntax or encoding policy, including a
+    /// non-ASCII audio path under the default client configuration.
     UnsupportedRepresentation,
     /// A numeric parameter fell outside verified wire or configuration bounds.
     NumericRange,
@@ -1427,7 +1430,7 @@ pub enum ErrorKind {
         /// Documented prerequisite that was not met.
         reason: UnsupportedCapability,
     },
-    /// Peer closed or disconnected the named pipe.
+    /// The pipe closed or a queued request lost its session during invalidation.
     ServerClosed,
     /// Bounded client request/reservation queue is full (`DeliveryCertainty::NotSent`, active connection stays healthy).
     QueueFull,
@@ -1469,7 +1472,7 @@ impl ErrorKind {
             Self::UnsupportedCapability { .. } => {
                 "selected session does not meet a documented prerequisite"
             }
-            Self::ServerClosed => "Soundpad named pipe closed or disconnected",
+            Self::ServerClosed => "Soundpad named pipe closed or session invalidated",
             Self::QueueFull => "client request queue capacity is full",
             Self::ClientClosed => "client has shut down or closed",
             Self::Timeout => "operation deadline exceeded",

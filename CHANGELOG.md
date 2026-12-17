@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Preserve busy-pipe evidence at async deadline expiry, report timeout when the deadline causes pre-write cancellation, and report failed write preparation as definitely unsent. Isolate a panicking receiver wake during interruption so other requests still settle.
+- Redact product versions in `Debug`. Explicit display and text access still reveal peer text. Restrict attribute entities to XML even if another dependency enables HTML entities.
+- Add `ClientConfig::with_verified_windows_1252_text()` for independently verified search and category-name decoders. Reject unrepresentable input locally. File paths, default UTF-8 encoding and reply decoding are unchanged.
+
+- Reject malformed XML replies containing adjacent attributes, literal `<` in attribute values or character references outside the root. Valid Unicode metadata and escaped characters remain supported.
+
+- **Behavior change** for `add_sound`, `insert_sound` and `insert_sound_in_category`. Reject non-ASCII paths by default before sending. A Steam paid 4.0.35 installation acknowledged one insertion but listed a different file. Callers who have independently verified UTF-8 request handling for every possible peer can explicitly use `ClientConfig::with_verified_utf8_audio_paths()`. The wire encoding and reply decoding are unchanged.
+
 - Add synchronous Windows explicit-path installation discovery, with advisory metadata, redacted provenance and a portable unsupported-platform error. The four fixture-backed association slots remain unqualified pending P14.
 - Add immutable capability snapshots for established pipe sessions. Explicit refresh shares a deadline across its typed queries. Proven unsupported ordinary forms can return a typed, definitely-unsent error. All 58 command signatures and the three evidence queries remain available.
 
