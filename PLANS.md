@@ -1,5 +1,28 @@
 # Execution and evidence
 
+## M8 offline resource cleanup and recovery on 2026-12-17 UTC
+
+**Verified locally on Windows x64.** The [combined P08/P09 test](docs/TESTING.md#repeated-interruption-and-resource-cleanup) runs on `codex/m8-continuation` at `5e657f1`, the merge of #12, plus local changes. Tested Git blobs were [recovery](src/transport/windows/tests/m8/resource_ownership/recovery.rs) `27f2ce3`, [P08 helpers](src/transport/windows/tests/m8/resource_ownership.rs) `1b20f75`, [list fixture](src/transport/windows/tests/m5_api.rs) `f091a24`, [settlement helper](src/transport/windows/tests/m7_recovery.rs) `0ced87e` and [Windows filters](scripts/m8-windows-filters.ps1) `58d281a`. No production code, FFI, dependencies or live controls changed.
+
+Both Rust 1.100.1 and MSRV 1.88.0 passed the exact selectors in the [P08 setup](docs/TESTING.md#p08-process-isolation) and the combined test. Each healthy run completed ten 1,000-call sessions with 78 handles initially, 82 connected and 78 after shutdown. In each combined run, one client lost 100 list replies after 65,536 bytes apiece. Every cycle retired the old connection, released all request capacity and returned to 78 handles before the next getter. The final connection returned all 1,200 entries in order. Each run recorded 901 data writes, zero replays and 78 handles after the worker joined.
+
+On MSRV cycle 36 the first handle sample was 80 and the settled count was 78. A local trace reader initially assumed adjacent cycle and settlement events. Checking the retained trace with the existing 55/56 cleanup diagnostics accounted for all 100 cycles. The test passed with its original one-second cleanup bound. During development, the pinned compiler rejected deprecated `fetch_update` with warnings denied. The serialized counter uses operations supported on both pins.
+
+**Verified fault detection.** In a separate copy under ignored `target`, run `cargo +1.100.1 test --locked --offline --manifest-path <copy>/Cargo.toml --lib <combined-selector> -- --exact --nocapture --test-threads=1`. Holding one extra event across cleanup failed the handle assertion in cycle one (69 against 68). Independently issuing another `GetSoundlist()` before the replacement getter failed the peer's request assertion in cycle one. Restoring the original source passed.
+
+**Offline gates.** Set `CARGO_NET_OFFLINE=true`, `RUSTFLAGS` and `RUSTDOCFLAGS` to `-D warnings`, and `CARGO_TARGET_DIR=target/m8-dev-$rust`. For each pin, the following checks passed.
+
+- With `cargo "+$rust"` and `--locked --offline`, run `metadata --no-deps --format-version 1`, `check --all-targets --all-features`, `test --all-targets --all-features`, `test --doc --all-features` and `doc --no-deps --all-features`. Each pin passed 280 library, 17 integration and three doc tests, with 19 library and three integration cases ignored.
+- The same Cargo settings passed `test --lib transport::windows::tests::m8::resource_ownership:: -- --test-threads=1` (three), `test --test soundpad_live` (17), the `authorization::` selection (eight) and `test --lib --features quick-xml/escape-html rejects_dtd_external` (one).
+- `pwsh -NoProfile -File scripts/m8-windows-filters.ps1 -Toolchain $rust` passed all 16 groups, including 57 transport and 30 M8 tests. `pwsh -NoProfile -File scripts/m7-history.ps1 -Toolchain $rust` passed 100 focused L48 runs, 20 lifecycle suites and ten isolated handle checks per pin.
+- `cargo "+$rust" package --locked --offline --allow-dirty` passed with and without `--list`. Both extracted builds passed with the expected checkout-only integration target warning. Python verified all 88 archive paths, 81 matching Rust sources and publication disabled in both manifests.
+
+Pinned `cargo +1.100.1 fmt --all -- --check` and `cargo +1.100.1 clippy --locked --offline --all-targets --all-features -- -D warnings` passed. Both `scripts/m8-windows-filters.ps1` and `scripts/m8-recovery.ps1` passed `-SelfTest`. Actionlint 1.7.12 and cached cargo-deny 0.22.3 passed with `cargo +1.100.1 deny --locked --offline check` and the same scan with `--manifest-path fuzz/Cargo.toml --config fuzz/deny.toml`. Python reconciled 19 queries and 39 mutations and checked changed links, Markdown tables and whitespace. `git diff --check` passed.
+
+**Pre-push review.** The test and filter blobs matched the verified versions. Formatting, pinned Clippy, `git diff --check` and all three resource ownership tests on both toolchains passed again. Record hosted results separately against the PR head and test merge.
+
+**Pending.** These local checks used synthetic Windows peers without a Soundpad session. The [Steam resource observations](docs/M8_LIVE.md#fresh-steam-baseline-and-handle-classes), live interruption and [M8 acceptance](docs/M8_ASSESSMENT.md#staged-engineering-decision) remain open.
+
 ## M8 offline recovery regression on 2026-12-17 UTC
 
 Local Windows x64 work on `feat/m8-compatibility` at `4824966` plus the [recovery tests](src/test_support/m8_tests/recovery.rs) (Git blob `38dec93`) and [filter count](scripts/m8-windows-filters.ps1) (`74da3b7`). The [new P09 regression](docs/TESTING.md#offline-recovery-check) checks four conflicting replacement replies after a matching product getter. It asserts the failure reason, exact request sequence, a single reconnect and completed retirement. No runtime or live guard changed.

@@ -113,9 +113,24 @@ The [filter runner](../scripts/m8-windows-filters.ps1) checks 16 Windows filters
 
 The [P08 regression](../src/transport/windows/tests/m8/resource_ownership.rs) creates ten distinct synthetic pipes in the parent. Numeric tokens identify only generated test names. The supervised child uses the private test backend. Every session runs the same four callers as the live steady workload for 250 batches with no added gap or live identity prelude. Each peer checks all four distinct requests once per batch and remains in the parent until child exit. The child verifies typed responses, write-call count, unchanged generation, shutdown, worker join, queue accounting, settlement and exact handle baseline. Trace events 110–114 give initial handles, session number, connected handles, writes and settled handles. Require one exact pass, ten session records and eight separate authorization tests. Run the [offline signal controls](M8_MUTATIONS.md#approval-groups-and-order) separately. None of these checks needs the Soundpad process.
 
+### Repeated interruption and resource cleanup
+
+Use the [P08 Windows setup](#p08-process-isolation) on each toolchain. The [combined P08/P09 regression](../src/transport/windows/tests/m8/resource_ownership/recovery.rs) uses two synthetic local pipes. The parent hosts both servers. The watchdog child owns one SDK client and opens a short-lived control connection for each interruption. No live endpoint or operator action is involved.
+
+```powershell
+$env:CARGO_NET_OFFLINE = 'true'
+$env:SOUNDPAD_M7_TRACE = '1'
+$case = 'transport::windows::tests::m8::resource_ownership::recovery::interrupted_lists_release_resources_before_reconnect'
+cargo "+$rust" test --locked --offline --lib $case -- --exact --nocapture --test-threads=1
+```
+
+Each cycle refreshes identity and runs the four concurrent P08 getters. After 16 settled 4,096-byte chunks of a 1,200-entry list, the parent discards the unread remainder and acknowledges the disconnect over the control pipe. The client must report an incomplete message at read time with uncertain delivery, discard the old identity and retire the connection. Require zero outstanding work, zero reserved or active request capacity and the original process handle count before a distinct `GetVersion()` opens the next connection. The new session starts with unknown capabilities.
+
+Require one pass covering 100 cycles and a complete, ordered `GetSoundlist(1)` on connection 101. Trace events 115–119 record the initial handle count, cycle number, settled handles, total data writes (901, excluding control signals) and handles after shutdown and worker join. Events 55 and 56 can record the expected and first observed counts while cleanup finishes. The exact baseline must still hold before every reconnect. This test measures client-side Windows handles and request accounting. Live resource use and recovery need separate evidence.
+
 ### Retained Steam projections
 
-Before live work, run the 56 Windows transport tests, including `pre_spawn_release_preserves_cleanup_deadline_on_late_poll`. It exercises active and retiring reservations without creating a native owner. The protocol test `additional_encoding_boundaries_and_dos_device_components` checks reserved and adjacent valid spellings. The wrapper test `borrowed_validation_precedes_reservation_and_abandonment_releases_capacity` checks all three insertion forms with a full FIFO.
+Before live work, run the 57 Windows transport tests, including `pre_spawn_release_preserves_cleanup_deadline_on_late_poll`. It exercises active and retiring reservations without creating a native owner. The protocol test `additional_encoding_boundaries_and_dos_device_components` checks reserved and adjacent valid spellings. The wrapper test `borrowed_validation_precedes_reservation_and_abandonment_releases_capacity` checks all three insertion forms with a full FIFO.
 
 For a separate synthetic Windows latency sample, run `cargo "+$rust" test --locked --offline --release --lib transport::windows::tests::m5_api::native_xml_round_trip_samples -- --exact --ignored --nocapture --test-threads=1`. This uses the same 1,200-row fixture as the large-message test, one fake pipe, 12 warmups and 100 timed public list calls. It measures through receipt of the model and excludes the subsequent assertions and drop. Keep the original portable parser and queue benchmarks separate.
 

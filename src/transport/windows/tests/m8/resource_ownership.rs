@@ -1,15 +1,19 @@
 //! P08. Keep every synthetic peer in the parent while measuring only the SDK child.
 #![forbid(unsafe_code)]
 
+mod recovery;
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::super::fake_server::{
     TestPipeTransportBackend, process_handle_count, spawn_fake_server, wait_handle_baseline,
 };
-use super::super::ffi::ServerPipeSpec;
+use super::super::ffi::{ServerPipeSpec, TestPipeServer};
+use crate::client::state::QueueAccountingSnapshot;
 use crate::test_support::m8::{Plan, sustained_batch};
 use crate::test_support::watchdog::{NATIVE_BUDGET, child_mode, event, isolated};
+use crate::transport::windows::ffi::ManualResetEvent;
 use crate::transport::windows::{engine::TestOwnerHooks, retirement::RetirementCoordinator};
 use crate::{Client, ClientConfig, RemoteControlVersion};
 
@@ -49,6 +53,39 @@ fn only_generated_test_endpoints_are_accepted() {
     }
 }
 
+fn token(name: &str) -> &str {
+    name.strip_prefix(PREFIX)
+        .unwrap()
+        .strip_suffix("-p08")
+        .unwrap()
+}
+
+fn serve_batch(pipe: &mut TestPipeServer, cancel: &ManualResetEvent) {
+    let mut seen = [false; GETTERS.len()];
+    for _ in 0..GETTERS.len() {
+        let request = pipe
+            .read_single_message(cancel, 128, 5_000)
+            .unwrap()
+            .unwrap();
+        let index = GETTERS.iter().position(|(q, _)| *q == request).unwrap();
+        assert!(!std::mem::replace(&mut seen[index], true));
+        pipe.write_single_message(cancel, GETTERS[index].1, 5_000)
+            .unwrap();
+    }
+    assert!(seen.into_iter().all(|value| value));
+}
+
+fn assert_idle(state: QueueAccountingSnapshot) {
+    // Invalidation advances the epoch. No reservations or payloads may remain.
+    assert_eq!(
+        state,
+        QueueAccountingSnapshot {
+            accepting_epoch: state.accepting_epoch,
+            ..QueueAccountingSnapshot::default()
+        }
+    );
+}
+
 async fn session(name: String, baseline: u32) {
     let coordinator = RetirementCoordinator::new();
     let writes = Arc::new(AtomicUsize::new(0));
@@ -78,13 +115,7 @@ async fn session(name: String, baseline: u32) {
     client.shutdown().await.unwrap();
     worker.await.unwrap();
     assert_eq!(coordinator.snapshot(), Ok((None, None, false)));
-    let state = shared.accounting_snapshot();
-    assert_eq!(state.reserved_slots, 0);
-    assert_eq!(state.reserved_bytes, 0);
-    assert_eq!(state.queued_len, 0);
-    assert_eq!(state.queued_capacity_bytes, 0);
-    assert_eq!(state.active_capacity_bytes, 0);
-    assert!(!state.active_in_flight);
+    assert_idle(shared.accounting_snapshot());
     let count = writes.load(Ordering::Acquire);
     event(113, count as u64);
     assert_eq!(count, BATCHES * GETTERS.len());
@@ -134,18 +165,7 @@ fn sdk_child_returns_to_baseline_with_peers_in_parent() {
                     return;
                 }
                 for _ in 0..BATCHES {
-                    let mut seen = [false; GETTERS.len()];
-                    for _ in 0..GETTERS.len() {
-                        let request = pipe
-                            .read_single_message(cancel, 128, 5_000)
-                            .unwrap()
-                            .unwrap();
-                        let index = GETTERS.iter().position(|(q, _)| *q == request).unwrap();
-                        assert!(!std::mem::replace(&mut seen[index], true));
-                        pipe.write_single_message(cancel, GETTERS[index].1, 5_000)
-                            .unwrap();
-                    }
-                    assert!(seen.into_iter().all(|value| value));
+                    serve_batch(pipe, cancel);
                 }
                 done.fetch_add(1, Ordering::Release);
                 while !stop.load(Ordering::Acquire) {
@@ -158,13 +178,7 @@ fn sdk_child_returns_to_baseline_with_peers_in_parent() {
     }
     let tokens = peers
         .iter()
-        .map(|peer| {
-            peer.pipe_name()
-                .strip_prefix(PREFIX)
-                .unwrap()
-                .strip_suffix("-p08")
-                .unwrap()
-        })
+        .map(|peer| token(peer.pipe_name()))
         .collect::<Vec<_>>()
         .join(";");
     isolated(
