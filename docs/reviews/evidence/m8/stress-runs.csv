@@ -1,0 +1,5 @@
+rust,load,cycles,seconds,data_writes,queued_errors,shutdown_handles
+1.100.1,empty,10000,8.64,90001,0,76
+1.100.1,full,10000,10.84,90001,320000,76
+1.88.0,empty,10000,8.62,90001,0,76
+1.88.0,full,10000,11.43,90001,320000,76
