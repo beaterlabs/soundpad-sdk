@@ -2,7 +2,7 @@
 # Run from the repository root in a dedicated PowerShell 7 process on Windows.
 [CmdletBinding(DefaultParameterSetName='Rust')]
 param(
-    [ValidateSet(100, 1000)][int]$Cycles = 100,
+    [ValidateSet(100, 1000, 10000)][int]$Cycles = 100,
     [Parameter(ParameterSetName='Rust')][switch]$Allocations,
     [Parameter(ParameterSetName='Windows')][switch]$NativeHeap
 )
@@ -14,6 +14,14 @@ $env:CARGO_NET_OFFLINE = 'true'
 $env:RUSTFLAGS = '-D warnings'
 $env:SOUNDPAD_M7_TRACE = '1'
 $revision = '9a6d59d3f7ffb96b9b85a8f9ffb1a32242475af4'
+$orders = 'AB','BA','BA','AB'
+$sampleBudgetSeconds = 30
+if ($Cycles -eq 10000) {
+    # One continuous process per load and compiler. Keep the native watchdog intact.
+    $revision = '66305e1a27d316e1dc8b182e2019acf8079eae6b'
+    $orders = @('AB')
+    $sampleBudgetSeconds = 180
+}
 $root = (New-Item -ItemType Directory -Path "target/recovery-$([guid]::NewGuid().ToString('N'))").FullName
 Write-Host "Evidence directory $root"
 git archive --format=tar -o "$root/source.tar" $revision Cargo.toml Cargo.lock src README.md
@@ -26,10 +34,12 @@ $source = [IO.File]::ReadAllText($path)
 $anchor = '        // Only this distinct getter may open the replacement generation.'
 if ($source.Split($anchor, [StringSplitOptions]::None).Count -ne 2) { throw 'Unexpected source' }
 $checkpoints = 1,10,25,50,75,100
-if ($Cycles -eq 1000) {
-    $checkpoints += 250,500,750,1000
-    $source = $source.Replace('const CYCLES: usize = 100;', 'const CYCLES: usize = 1000;')
+for ($cycle = 250; $cycle -le $Cycles; $cycle += 250) {
+    $checkpoints += $cycle
 }
+$countAnchor = 'const CYCLES: usize = 100;'
+if ($source.Split($countAnchor, [StringSplitOptions]::None).Count -ne 2) { throw 'Unexpected cycle count source' }
+$source = $source.Replace($countAnchor, "const CYCLES: usize = $Cycles;")
 $pause = @'
         if matches!(cycle, CHECKPOINTS) {
             std::fs::write("pending", std::process::id().to_string()).unwrap();
@@ -132,7 +142,7 @@ function Measure-SettledMemory([string]$rust, [int]$round, [string]$load) {
         foreach ($cycle in $checkpoints) {
             $ready = "$dir/ready-$cycle"
             while (-not [IO.File]::Exists($ready)) {
-                if ($parent.WaitForExit(2) -or $timer.Elapsed.TotalSeconds -gt 30) {
+                if ($parent.WaitForExit(2) -or $timer.Elapsed.TotalSeconds -gt $sampleBudgetSeconds) {
                     throw "Missing checkpoint $cycle in $dir"
                 }
             }
@@ -165,6 +175,9 @@ function Measure-SettledMemory([string]$rust, [int]$round, [string]$load) {
             }
             finally { $client.Dispose() }
             [IO.File]::WriteAllText("$dir/continue-$cycle", '')
+            if ($Cycles -eq 10000 -and $cycle -is [int] -and $cycle % 1000 -eq 0) {
+                Write-Host "$rust $load cycle $cycle/$Cycles, private bytes $($sample.private_bytes)"
+            }
         }
         if (-not $parent.WaitForExit(10000)) { throw "Timeout in $dir" }
         $parent.WaitForExit()
@@ -180,7 +193,7 @@ function Measure-SettledMemory([string]$rust, [int]$round, [string]$load) {
 }
 
 $round = 0
-$rows = foreach ($order in 'AB','BA','BA','AB') {
+$rows = foreach ($order in $orders) {
     $round++
     foreach ($label in $order.ToCharArray()) {
         $rust = if ($label -eq 'A') { '1.100.1' } else { '1.88.0' }

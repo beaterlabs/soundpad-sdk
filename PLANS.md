@@ -1,8 +1,16 @@
 # Execution and evidence
 
+## M8 extended offline recovery on 2026-12-17 UTC
+
+**Verified on Windows x64.** On `codex/m8-stress-testing` at `66305e1`, `pwsh -NoProfile -File docs/reviews/evidence/m8/measure-recovery.ps1 -Cycles 10000 -NativeHeap` passed 10,000 uninterrupted recovery cycles per workload on both Rust 1.100.1 and 1.88.0. Across four processes all 40,000 reconnects passed the handle, accounting and no-replay assertions. The two full queues drained 640,000 waiting calls. The [stress report, chart and data](docs/reviews/evidence/m8/STRESS.md) record all 212 observations. Within each process, default-heap allocated bytes were constant across all 37 settled samples from cycle 1,000 through 10,000. Private memory varied. Longer sessions and live qualification remain open.
+
+**Local checks.** The driver retained the reviewed native probe and existing 100- and 1,000-cycle schedules. PowerShell verified the three schedules and rejected an unexpected cycle declaration. Python reconciled the markers, final trace events, calibration and recorded samples. Both pins repeated the offline Cargo, filter, historical stress and package commands in the [profile entry](#m8-offline-memory-and-latency-on-2026-12-17-utc). Each passed 301 ordinary tests, all 16 Windows groups, 100 L48 attempts, 20 lifecycle suites, ten isolated handle checks and the 88-file package check. Both packages excluded the checkout-only integration test as expected. Formatting, Clippy, Rustdoc, controller and filter self-tests, Actionlint and both cached cargo-deny scans passed. No production, dependency or workflow changes.
+
 ## M8 profiling pre-push review on 2026-12-17 UTC
 
 Reviewed the [performance](docs/reviews/evidence/m8/PERFORMANCE.md), [allocation](docs/reviews/evidence/m8/ALLOCATIONS.md) and [Windows heap](docs/reviews/evidence/m8/NATIVE_HEAP.md) evidence. Reconciled all seven measurement series with the local logs and clarified the mapping between generated and published heap filenames. The reviewed FFI blob is unchanged. Both pins repeated the offline Cargo checks and package commands recorded below. Each passed 301 ordinary tests, four optimized resource tests and the 88-file archive check. The profiling tools remain outside the package. Pinned formatting, Clippy, Actionlint and both offline cargo-deny scans passed. Hosted CI and live qualification remain separate.
+
+**Pre-push review.** Rechecked the three schedules and the source mismatch guard. The saved samples, run summaries and calibration matched the original logs. All 552 plotted values matched the underlying measurements within chart rounding. Both pins repeated the offline build, ordinary test, documentation and package checks and passed all four optimized resource tests. Pinned formatting, Clippy, Actionlint and both cached cargo-deny scans passed. The extended workload remains a manual Windows test.
 
 ## M8 native Windows heap analysis on 2026-12-17 UTC
 

@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="690" viewBox="0 0 1080 690" role="img" aria-labelledby="title desc">
+<title id="title">Memory after connection cleanup across 10,000 recovery cycles</title>
+<desc id="desc">Four synthetic Windows runs. At every sampled cycle from 1,000 onward, allocated bytes on the default heap stayed constant within each run. Private memory fluctuated. Full queues led to higher committed capacity.</desc>
+<rect width="1080" height="690" fill="#ffffff"/>
+<g font-family="Segoe UI,Arial,sans-serif" fill="#16283c">
+<text x="32" y="38" font-size="25" font-weight="700" fill="#14283e" text-anchor="start">Memory after connection cleanup</text>
+<text x="1045" y="37" font-size="16" font-weight="400" fill="#43586b" text-anchor="end">Windows x64    /    46 samples per run</text>
+<path d="M34,73 h42" stroke="#3f56bd" stroke-width="3.5"/>
+<text x="88" y="79" font-size="17" font-weight="600" fill="#3f56bd" text-anchor="start">Process private</text>
+<path d="M315,73 h42" stroke="#ba5506" stroke-width="3.5" stroke-dasharray="8 4"/>
+<text x="369" y="79" font-size="17" font-weight="600" fill="#ba5506" text-anchor="start">Heap committed</text>
+<path d="M610,73 h42" stroke="#007465" stroke-width="3.5" stroke-dasharray="3 4"/>
+<text x="664" y="79" font-size="17" font-weight="600" fill="#007465" text-anchor="start">Heap allocated</text>
+<text x="1045" y="79" font-size="16" font-weight="400" fill="#43586b" text-anchor="end">Units in KiB</text>
+<text x="85" y="122" font-size="18" font-weight="600" fill="#14283e" text-anchor="start">Rust 1.100.1   /   No waiting callers</text>
+<path d="M85,325 h426" stroke="#dce3eb"/>
+<text x="75" y="330" font-size="14" font-weight="400" fill="#43586b" text-anchor="end">0</text>
+<path d="M85,278 h426" stroke="#dce3eb"/>
+<text x="75" y="283" font-size="14" font-weight="400" fill="#43586b" text-anchor="end">600</text>
+<path d="M85,231 h426" stroke="#dce3eb"/>
+<text x="75" y="236" font-size="14" font-weight="400" fill="#43586b" text-anchor="end">1,200</text>
+<path d="M85,184 h426" stroke="#dce3eb"/>
+<text x="75" y="189" font-size="14" font-weight="400" fill="#43586b" text-anchor="end">1,800</text>
+<path d="M85,137 h426" stroke="#dce3eb"/>
+<text x="75" y="142" font-size="14" font-weight="400" fill="#43586b" text-anchor="end">2,400</text>
+<text x="85" y="348" font-size="14" font-weight="400" fill="#43586b" text-anchor="middle">1</text>
+<text x="191" y="348" font-size="14" font-weight="400" fill="#43586b" text-anchor="middle">2,500</text>
+<text x="298" y="348" font-size="14" font-weight="400" fill="#43586b" text-anchor="middle">5,000</text>
+<text x="404" y="348" font-size="14" font-weight="400" fill="#43586b" text-anchor="middle">7,500</text>
+<text x="511" y="348" font-size="14" font-weight="400" fill="#43586b" text-anchor="middle">10,000</text>
+<polyline fill="none" stroke="#3f56bd" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round" points="85.00,216.90 85.38,216.90 86.02,216.90 87.09,216.90 88.15,216.90 89.22,235.39 95.61,234.45 106.26,212.83 116.91,212.83 127.56,212.83 138.21,195.28 148.86,195.28 159.51,195.28 170.17,195.28 180.82,195.59 191.47,195.59 202.12,195.59 212.77,195.59 223.42,203.43 234.07,195.59 244.72,195.59 255.37,195.59 266.03,195.59 276.68,195.59 287.33,195.59 297.98,195.59 308.63,203.43 319.28,195.59 329.93,195.59 340.58,195.59 351.23,195.59 361.89,195.59 372.54,195.59 383.19,195.59 393.84,195.59 404.49,203.43 415.14,195.59 425.79,195.59 436.44,195.59 447.09,195.59 457.74,195.59 468.40,195.59 479.05,195.59 489.70,195.59 500.35,195.59 511.00,203.43"/>
+<polyline fill="none" stroke="#ba5506" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="8 4" points="85.00,280.51 85.38,280.51 86.02,280.51 87.09,280.51 88.15,280.51 89.22,280.51 95.61,280.51 106.26,259.51 116.91,259.51 127.56,259.51 138.21,259.20 148.86,259.20 159.51,259.20 170.17,259.20 180.82,259.20 191.47,259.20 202.12,259.20 212.77,259.20 223.42,259.20 234.07,259.20 244.72,259.20 255.37,259.20 266.03,259.20 276.68,259.20 287.33,259.20 297.98,259.20 308.63,259.20 319.28,259.20 329.93,259.20 340.58,259.20 351.23,259.20 361.89,259.20 372.54,259.20 383.19,259.20 393.84,259.20 404.49,259.20 415.14,259.20 425.79,259.20 436.44,259.20 447.09,259.20 457.74,259.20 468.40,259.20 479.05,259.20 489.70,259.20 500.35,259.20 511.00,259.20"/>
+<polyline fill="none" stroke="#007465" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="3 4" points="85.00,316.57 85.38,316.57 86.02,316.57 87.09,316.57 88.15,316.56 89.22,316.56 95.61,316.56 106.26,316.56 116.91,316.56 127.56,316.56 138.21,316.56 148.86,316.56 159.51,316.56 170.17,316.56 180.82,316.56 191.47,316.56 202.12,316.56 212.77,316.56 223.42,316.56 234.07,316.56 244.72,316.56 255.37,316.56 266.03,316.56 276.68,316.56 287.33,316.56 297.98,316.56 308.63,316.56 319.28,316.56 329.93,316.56 340.58,316.56 351.23,316.56 361.89,316.56 372.54,316.56 383.19,316.56 393.84,316.56 404.49,316.56 415.14,316.56 425.79,316.56 436.44,316.56 447.09,316.56 457.74,316.56 468.40,316.56 479.05,316.56 489.70,316.56 500.35,316.56 511.00,316.56"/>
+<text x="85" y="390" font-size="18" font-weight="600" fill="#14283e" text-anchor="start">Rust 1.100.1   /   32 waiting callers</text>
+<path d="M85,593 h426" stroke="#dce3eb"/>
+<text x="75" y="598" font-size="14" font-weight="400" fill="#43586b" text-anchor="end">0</text>
+<path d="M85,546 h426" stroke="#dce3eb"/>
+<text x="75" y="551" font-size="14" font-weight="400" fill="#43586b" text-anchor="end">600</text>
+<path d="M85,499 h426" stroke="#dce3eb"/>
+<text x="75" y="504" font-size="14" font-weight="400" fill="#43586b" text-anchor="end">1,200</text>
+<path d="M85,452 h426" stroke="#dce3eb"/>
+<text x="75" y="457" font-size="14" font-weight="400" fill="#43586b" text-anchor="end">1,800</text>
+<path d="M85,405 h426" stroke="#dce3eb"/>
+<text x="75" y="410" font-size="14" font-weight="400" fill="#43586b" text-anchor="end">2,400</text>
+<text x="85" y="616" font-size="14" font-weight="400" fill="#43586b" text-anchor="middle">1</text>
+<text x="191" y="616" font-size="14" font-weight="400" fill="#43586b" text-anchor="middle">2,500</text>
+<text x="298" y="616" font-size="14" font-weight="400" fill="#43586b" text-anchor="middle">5,000</text>
+<text x="404" y="616" font-size="14" font-weight="400" fill="#43586b" text-anchor="middle">7,500</text>
+<text x="511" y="616" font-size="14" font-weight="400" fill="#43586b" text-anchor="middle">10,000</text>
+<polyline fill="none" stroke="#3f56bd" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round" points="85.00,503.70 85.38,461.09 86.02,461.09 87.09,453.57 88.15,454.82 89.22,449.49 95.61,453.57 106.26,453.25 116.91,457.95 127.56,448.24 138.21,432.57 148.86,451.06 159.51,439.78 170.17,436.65 180.82,421.92 191.47,422.23 202.12,421.92 212.77,441.66 223.42,441.66 234.07,436.65 244.72,421.92 255.37,421.92 266.03,440.41 276.68,435.39 287.33,421.92 297.98,422.55 308.63,421.92 319.28,434.77 329.93,436.02 340.58,422.55 351.23,421.92 361.89,421.92 372.54,421.92 383.19,441.66 393.84,421.92 404.49,421.92 415.14,442.29 425.79,421.92 436.44,421.92 447.09,422.23 457.74,421.92 468.40,442.60 479.05,421.92 489.70,436.65 500.35,421.92 511.00,421.92"/>
+<polyline fill="none" stroke="#ba5506" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="8 4" points="85.00,548.51 85.38,506.52 86.02,506.52 87.09,496.18 88.15,496.18 89.22,496.18 95.61,496.18 106.26,495.87 116.91,495.87 127.56,495.87 138.21,495.87 148.86,495.87 159.51,495.55 170.17,485.21 180.82,485.21 191.47,485.21 202.12,485.21 212.77,485.21 223.42,485.21 234.07,485.21 244.72,485.21 255.37,485.21 266.03,485.21 276.68,485.21 287.33,485.21 297.98,485.21 308.63,485.21 319.28,485.21 329.93,485.21 340.58,485.21 351.23,485.21 361.89,485.21 372.54,485.21 383.19,485.21 393.84,485.21 404.49,485.21 415.14,485.21 425.79,485.21 436.44,485.21 447.09,485.21 457.74,485.21 468.40,485.21 479.05,485.21 489.70,485.21 500.35,485.21 511.00,485.21"/>
+<polyline fill="none" stroke="#007465" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="3 4" points="85.00,584.42 85.38,584.42 86.02,584.42 87.09,584.42 88.15,584.42 89.22,584.42 95.61,584.42 106.26,584.41 116.91,584.41 127.56,584.41 138.21,584.41 148.86,584.41 159.51,584.41 170.17,584.41 180.82,584.41 191.47,584.41 202.12,584.41 212.77,584.41 223.42,584.41 234.07,584.41 244.72,584.41 255.37,584.41 266.03,584.41 276.68,584.41 287.33,584.41 297.98,584.41 308.63,584.41 319.28,584.41 329.93,584.41 340.58,584.41 351.23,584.41 361.89,584.41 372.54,584.41 383.19,584.41 393.84,584.41 404.49,584.41 415.14,584.41 425.79,584.41 436.44,584.41 447.09,584.41 457.74,584.41 468.40,584.41 479.05,584.41 489.70,584.41 500.35,584.41 511.00,584.41"/>
+<text x="610" y="122" font-size="18" font-weight="600" fill="#14283e" text-anchor="start">Rust 1.88.0   /   No waiting callers</text>
+<path d="M610,325 h426" stroke="#dce3eb"/>
+<text x="600" y="330" font-size="14" font-weight="400" fill="#43586b" text-anchor="end">0</text>
+<path d="M610,278 h426" stroke="#dce3eb"/>
+<text x="600" y="283" font-size="14" font-weight="400" fill="#43586b" text-anchor="end">600</text>
+<path d="M610,231 h426" stroke="#dce3eb"/>
+<text x="600" y="236" font-size="14" font-weight="400" fill="#43586b" text-anchor="end">1,200</text>
+<path d="M610,184 h426" stroke="#dce3eb"/>
+<text x="600" y="189" font-size="14" font-weight="400" fill="#43586b" text-anchor="end">1,800</text>
+<path d="M610,137 h426" stroke="#dce3eb"/>
+<text x="600" y="142" font-size="14" font-weight="400" fill="#43586b" text-anchor="end">2,400</text>
+<text x="610" y="348" font-size="14" font-weight="400" fill="#43586b" text-anchor="middle">1</text>
+<text x="716" y="348" font-size="14" font-weight="400" fill="#43586b" text-anchor="middle">2,500</text>
+<text x="823" y="348" font-size="14" font-weight="400" fill="#43586b" text-anchor="middle">5,000</text>
+<text x="929" y="348" font-size="14" font-weight="400" fill="#43586b" text-anchor="middle">7,500</text>
+<text x="1036" y="348" font-size="14" font-weight="400" fill="#43586b" text-anchor="middle">10,000</text>
+<polyline fill="none" stroke="#3f56bd" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round" points="610.00,219.09 610.38,236.01 611.02,236.01 612.09,236.01 613.15,236.01 614.22,236.01 620.61,235.39 631.26,234.76 641.91,234.76 652.56,234.76 663.21,227.87 673.86,219.09 684.51,219.09 695.17,227.87 705.82,197.47 716.47,197.47 727.12,197.47 737.77,197.47 748.42,197.47 759.07,197.47 769.72,197.47 780.37,197.47 791.03,197.47 801.68,197.47 812.33,197.47 822.98,197.47 833.63,197.47 844.28,197.47 854.93,197.47 865.58,197.47 876.23,197.47 886.89,197.47 897.54,197.47 908.19,197.47 918.84,197.47 929.49,197.47 940.14,197.16 950.79,197.16 961.44,197.16 972.09,197.16 982.74,197.16 993.40,197.16 1004.05,197.16 1014.70,197.16 1025.35,197.16 1036.00,197.16"/>
+<polyline fill="none" stroke="#ba5506" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="8 4" points="610.00,282.07 610.38,282.07 611.02,282.07 612.09,282.07 613.15,282.07 614.22,282.07 620.61,282.07 631.26,282.07 641.91,282.07 652.56,282.07 663.21,282.07 673.86,282.07 684.51,282.07 695.17,282.07 705.82,260.77 716.47,260.77 727.12,260.77 737.77,260.77 748.42,260.77 759.07,260.77 769.72,260.77 780.37,260.77 791.03,260.77 801.68,260.77 812.33,260.77 822.98,260.77 833.63,260.77 844.28,260.77 854.93,260.77 865.58,260.77 876.23,260.77 886.89,260.77 897.54,260.77 908.19,260.77 918.84,260.77 929.49,260.77 940.14,260.45 950.79,260.45 961.44,260.45 972.09,260.45 982.74,260.45 993.40,260.45 1004.05,260.45 1014.70,260.45 1025.35,260.45 1036.00,260.45"/>
+<polyline fill="none" stroke="#007465" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="3 4" points="610.00,316.64 610.38,316.64 611.02,316.64 612.09,316.63 613.15,316.63 614.22,316.63 620.61,316.63 631.26,316.63 641.91,316.63 652.56,316.63 663.21,316.63 673.86,316.63 684.51,316.63 695.17,316.63 705.82,316.63 716.47,316.63 727.12,316.63 737.77,316.63 748.42,316.63 759.07,316.63 769.72,316.63 780.37,316.63 791.03,316.63 801.68,316.63 812.33,316.63 822.98,316.63 833.63,316.63 844.28,316.63 854.93,316.63 865.58,316.63 876.23,316.63 886.89,316.63 897.54,316.63 908.19,316.63 918.84,316.63 929.49,316.63 940.14,316.63 950.79,316.63 961.44,316.63 972.09,316.63 982.74,316.63 993.40,316.63 1004.05,316.63 1014.70,316.63 1025.35,316.63 1036.00,316.63"/>
+<text x="610" y="390" font-size="18" font-weight="600" fill="#14283e" text-anchor="start">Rust 1.88.0   /   32 waiting callers</text>
+<path d="M610,593 h426" stroke="#dce3eb"/>
+<text x="600" y="598" font-size="14" font-weight="400" fill="#43586b" text-anchor="end">0</text>
+<path d="M610,546 h426" stroke="#dce3eb"/>
+<text x="600" y="551" font-size="14" font-weight="400" fill="#43586b" text-anchor="end">600</text>
+<path d="M610,499 h426" stroke="#dce3eb"/>
+<text x="600" y="504" font-size="14" font-weight="400" fill="#43586b" text-anchor="end">1,200</text>
+<path d="M610,452 h426" stroke="#dce3eb"/>
+<text x="600" y="457" font-size="14" font-weight="400" fill="#43586b" text-anchor="end">1,800</text>
+<path d="M610,405 h426" stroke="#dce3eb"/>
+<text x="600" y="410" font-size="14" font-weight="400" fill="#43586b" text-anchor="end">2,400</text>
+<text x="610" y="616" font-size="14" font-weight="400" fill="#43586b" text-anchor="middle">1</text>
+<text x="716" y="616" font-size="14" font-weight="400" fill="#43586b" text-anchor="middle">2,500</text>
+<text x="823" y="616" font-size="14" font-weight="400" fill="#43586b" text-anchor="middle">5,000</text>
+<text x="929" y="616" font-size="14" font-weight="400" fill="#43586b" text-anchor="middle">7,500</text>
+<text x="1036" y="616" font-size="14" font-weight="400" fill="#43586b" text-anchor="middle">10,000</text>
+<polyline fill="none" stroke="#3f56bd" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round" points="610.00,503.07 610.38,454.51 611.02,454.51 612.09,454.51 613.15,454.19 614.22,454.19 620.61,453.25 631.26,452.94 641.91,446.99 652.56,452.63 663.21,433.83 673.86,442.60 684.51,434.14 695.17,464.22 705.82,438.21 716.47,438.21 727.12,438.21 737.77,423.49 748.42,423.49 759.07,438.21 769.72,438.21 780.37,423.49 791.03,438.21 801.68,439.15 812.33,438.21 822.98,438.21 833.63,438.21 844.28,423.80 854.93,424.43 865.58,423.49 876.23,423.49 886.89,423.49 897.54,423.49 908.19,438.21 918.84,423.49 929.49,423.49 940.14,438.21 950.79,423.49 961.44,438.21 972.09,438.21 982.74,438.53 993.40,438.21 1004.05,438.21 1014.70,438.53 1025.35,423.49 1036.00,423.49"/>
+<polyline fill="none" stroke="#ba5506" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="8 4" points="610.00,550.07 610.38,508.09 611.02,497.75 612.09,497.75 613.15,497.75 614.22,497.75 620.61,497.75 631.26,497.43 641.91,497.43 652.56,497.43 663.21,497.43 673.86,497.43 684.51,497.43 695.17,487.09 705.82,487.09 716.47,487.09 727.12,487.09 737.77,487.09 748.42,487.09 759.07,487.09 769.72,487.09 780.37,487.09 791.03,487.09 801.68,487.09 812.33,487.09 822.98,487.09 833.63,487.09 844.28,487.09 854.93,487.09 865.58,487.09 876.23,487.09 886.89,487.09 897.54,487.09 908.19,487.09 918.84,487.09 929.49,487.09 940.14,487.09 950.79,487.09 961.44,487.09 972.09,487.09 982.74,487.09 993.40,487.09 1004.05,487.09 1014.70,487.09 1025.35,487.09 1036.00,487.09"/>
+<polyline fill="none" stroke="#007465" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="3 4" points="610.00,584.48 610.38,584.48 611.02,584.48 612.09,584.48 613.15,584.48 614.22,584.48 620.61,584.48 631.26,584.48 641.91,584.48 652.56,584.48 663.21,584.48 673.86,584.48 684.51,584.48 695.17,584.48 705.82,584.48 716.47,584.48 727.12,584.48 737.77,584.48 748.42,584.48 759.07,584.48 769.72,584.48 780.37,584.48 791.03,584.48 801.68,584.48 812.33,584.48 822.98,584.48 833.63,584.48 844.28,584.48 854.93,584.48 865.58,584.48 876.23,584.48 886.89,584.48 897.54,584.48 908.19,584.48 918.84,584.48 929.49,584.48 940.14,584.48 950.79,584.48 961.44,584.48 972.09,584.48 982.74,584.48 993.40,584.48 1004.05,584.48 1014.70,584.48 1025.35,584.48 1036.00,584.48"/>
+<text x="557" y="650" font-size="16" font-weight="600" fill="#43586b" text-anchor="middle">Recovery cycle</text>
+<text x="557" y="676" font-size="15" font-weight="400" fill="#43586b" text-anchor="middle">Lines connect observations after cleanup. Final list retrieval and shutdown are excluded.</text>
+</g></svg>
