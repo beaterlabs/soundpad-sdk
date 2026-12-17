@@ -2,10 +2,15 @@
 #![forbid(unsafe_code)]
 
 use std::sync::{Mutex, mpsc};
+use std::task::{Context, Poll, Waker};
 use std::time::{Duration, Instant};
+
+use tokio::sync::Notify;
+use tokio::task::JoinSet;
 
 use super::*;
 use crate::protocol::command::Command;
+use crate::protocol::limits::ProtocolLimits;
 use crate::protocol::response::ParsedResponse;
 use crate::test_support::m8_tests::recovery::read_disconnect;
 use crate::transport::policy::{DEFAULT_READ_CHUNK_BYTES, TransportConfig};
@@ -13,7 +18,7 @@ use crate::transport::windows::engine::PipeConnection;
 use crate::transport::windows::tests::fake_server::unique_test_pipe_name;
 use crate::transport::windows::tests::m5_api::synthetic_list;
 use crate::transport::windows::tests::m7_recovery::{REFRESH, wait_quiescent_handle_baseline};
-use crate::{ErrorKind, Evidence, FramingKind, SoundIndex};
+use crate::{DeliveryCertainty, Error, ErrorKind, ErrorStage, Evidence, FramingKind, SoundIndex};
 
 const SELECTOR: &str = "SOUNDPAD_M8_RESOURCE_RECOVERY";
 const CYCLES: usize = 100;
@@ -22,6 +27,14 @@ const WRITES_PER_CYCLE: usize = REFRESH.len() + GETTERS.len() + 2;
 const CHUNKS: usize = 16;
 const ENTRIES: u32 = 1200;
 const WAIT_MS: u32 = 5_000;
+const QUEUE_WAIT: Duration = Duration::from_secs(5);
+const QUEUE_SLOTS: usize = 32;
+
+#[derive(Clone, Copy)]
+enum Load {
+    NoBacklog,
+    FullQueue,
+}
 
 fn expect_request(pipe: &mut TestPipeServer, cancel: &ManualResetEvent, expected: &[u8]) {
     let actual = pipe
@@ -47,7 +60,88 @@ fn interrupt(control: &str) {
     signal.shutdown().unwrap();
 }
 
-async fn exercise(name: String, control: String) {
+fn assert_unsent(error: Error, kind: ErrorKind, command: &str) {
+    assert_eq!(*error.kind(), kind);
+    assert_eq!(error.stage(), ErrorStage::Queue);
+    assert_eq!(error.delivery_certainty(), DeliveryCertainty::NotSent);
+    assert_eq!(error.command(), Some(command));
+    assert_eq!(error.win32_code(), None);
+}
+
+async fn interrupt_with_full_queue(
+    client: &Client,
+    paused: &Notify,
+    resume: &mpsc::SyncSender<()>,
+) -> (Error, usize) {
+    const TERM_BYTES: usize = 4096;
+    let shared = client.shared_for_test();
+    let epoch = shared.accounting_snapshot().accepting_epoch;
+    let reader = client.clone();
+    let active = tokio::spawn(async move { reader.sound_list().await });
+    paused.notified().await;
+
+    // Keep all callers live through the disconnect. Neither queued command
+    // appears in the peer's script, including on the replacement connection.
+    let mut callers = JoinSet::new();
+    for slot in 0..QUEUE_SLOTS {
+        let caller = client.clone();
+        callers.spawn(async move {
+            if slot % 2 == 0 {
+                (
+                    "DoSearch",
+                    caller.search(&"x".repeat(TERM_BYTES)).await.unwrap_err(),
+                )
+            } else {
+                ("GetVolume", caller.volume().await.unwrap_err())
+            }
+        });
+    }
+    // Wait for actual admission under the enclosing timeout. Each task
+    // registers its own waker while the native owner holds the next read.
+    let full = loop {
+        let state = shared.accounting_snapshot();
+        if state.queued_len == QUEUE_SLOTS {
+            break state;
+        }
+        tokio::task::yield_now().await;
+    };
+    assert_eq!(full.accepting_epoch, epoch);
+    assert!(full.active_in_flight);
+    assert_eq!(full.active_bytes, b"GetSoundlist()".len());
+    assert!(
+        (full.active_bytes..=ProtocolLimits::DEFAULT_MAX_REQUEST_BYTES)
+            .contains(&full.active_capacity_bytes)
+    );
+    assert_eq!(full.reserved_slots, 0);
+    assert_eq!(full.reserved_bytes, 0);
+    assert_eq!(full.abandoned_in_queue, 0);
+    let pair_bytes = br#"DoSearch("")"#.len() + TERM_BYTES + b"GetVolume()".len();
+    assert_eq!(full.queued_bytes, (QUEUE_SLOTS / 2) * pair_bytes);
+    let queue_limit = QUEUE_SLOTS * ProtocolLimits::DEFAULT_MAX_REQUEST_BYTES;
+    assert!((full.queued_bytes..=queue_limit).contains(&full.queued_capacity_bytes));
+
+    let mut extra = std::pin::pin!(client.sound_file_count());
+    let Poll::Ready(Err(error)) = extra.as_mut().poll(&mut Context::from_waker(Waker::noop()))
+    else {
+        panic!("overflow must fail on the first poll");
+    };
+    assert_unsent(error, ErrorKind::QueueFull, "GetSoundFileCount");
+    assert_eq!(shared.accounting_snapshot(), full);
+    resume.try_send(()).unwrap();
+
+    let loss = active.await.unwrap().unwrap_err();
+    let mut drained = 0;
+    while let Some(result) = callers.join_next().await {
+        let (command, error) = result.unwrap();
+        assert_unsent(error, ErrorKind::ServerClosed, command);
+        drained += 1;
+    }
+    assert_eq!(drained, QUEUE_SLOTS);
+    assert_eq!(shared.accounting_snapshot().accepting_epoch, epoch + 1);
+    (loss, drained)
+}
+
+async fn exercise(name: String, control: String, load: Load) {
     let coordinator = RetirementCoordinator::new();
     let writes = Arc::new(AtomicUsize::new(0));
     let countdown = Arc::new(AtomicUsize::new(0));
@@ -56,16 +150,26 @@ async fn exercise(name: String, control: String) {
         mpsc::sync_channel(synthetic_list(ENTRIES).len() / DEFAULT_READ_CHUNK_BYTES);
     let (release, released) = mpsc::channel();
     drop(release);
+    let paused = Arc::new(Notify::new());
+    let (resume, wait) = mpsc::sync_channel(1);
     let hooks = TestOwnerHooks {
         write_call_counter: Some(writes.clone()),
         on_more_data_chunk: Some((record, Arc::new(Mutex::new(released)))),
         on_after_prepare_before_read: Some({
             let countdown = countdown.clone();
+            let paused = paused.clone();
+            let wait = Mutex::new(wait);
             Arc::new(move |_| {
                 // Only the serialized owner decrements this counter.
                 if countdown.load(Ordering::Acquire) != 0
                     && countdown.fetch_sub(1, Ordering::AcqRel) == 1
                 {
+                    if let Load::FullQueue = load {
+                        // Only the dedicated pipe owner waits. Tokio must keep
+                        // polling the client tasks that fill the queue.
+                        paused.notify_one();
+                        wait.lock().unwrap().recv_timeout(QUEUE_WAIT).unwrap();
+                    }
                     interrupt(&control);
                 }
             })
@@ -81,6 +185,7 @@ async fn exercise(name: String, control: String) {
         Client::connect_for_abort_test(ClientConfig::default(), Arc::new(backend))
             .await
             .unwrap();
+    let mut drained = 0;
     for cycle in 1..=CYCLES {
         event(116, cycle as u64);
         assert_eq!(
@@ -101,7 +206,19 @@ async fn exercise(name: String, control: String) {
         assert!(process_handle_count().unwrap() > baseline);
 
         countdown.store(CHUNKS + 1, Ordering::Release);
-        let loss = client.sound_list().await.unwrap_err();
+        let loss = match load {
+            Load::NoBacklog => client.sound_list().await.unwrap_err(),
+            Load::FullQueue => {
+                let (loss, count) = tokio::time::timeout(
+                    QUEUE_WAIT,
+                    interrupt_with_full_queue(&client, &paused, &resume),
+                )
+                .await
+                .expect("full queue did not settle");
+                drained += count;
+                loss
+            }
+        };
         assert_eq!(countdown.load(Ordering::Acquire), 0);
         assert!(chunks.try_iter().eq([DEFAULT_READ_CHUNK_BYTES; CHUNKS]));
         assert!(read_disconnect(&loss));
@@ -138,6 +255,10 @@ async fn exercise(name: String, control: String) {
         assert_eq!(writes.load(Ordering::Acquire), cycle * WRITES_PER_CYCLE);
     }
 
+    if let Load::FullQueue = load {
+        event(120, drained as u64);
+        assert_eq!(drained, CYCLES * QUEUE_SLOTS);
+    }
     // A different list command must still deliver the whole message on generation 101.
     drop(chunks);
     let list = client
@@ -167,6 +288,21 @@ async fn exercise(name: String, control: String) {
 
 #[test]
 fn interrupted_lists_release_resources_before_reconnect() {
+    run_case(
+        "transport::windows::tests::m8::resource_ownership::recovery::interrupted_lists_release_resources_before_reconnect",
+        Load::NoBacklog,
+    );
+}
+
+#[test]
+fn full_queue_drains_without_replay_after_interrupted_lists() {
+    run_case(
+        "transport::windows::tests::m8::resource_ownership::recovery::full_queue_drains_without_replay_after_interrupted_lists",
+        Load::FullQueue,
+    );
+}
+
+fn run_case(name: &str, load: Load) {
     if let Some(tokens) = child_mode(SELECTOR) {
         let (data, control) = tokens.to_str().unwrap().split_once(';').unwrap();
         tokio::runtime::Builder::new_current_thread()
@@ -176,6 +312,7 @@ fn interrupted_lists_release_resources_before_reconnect() {
             .block_on(exercise(
                 endpoint(data).unwrap(),
                 endpoint(control).unwrap(),
+                load,
             ));
         return;
     }
@@ -222,10 +359,6 @@ fn interrupted_lists_release_resources_before_reconnect() {
     })
     .unwrap();
     let tokens = format!("{};{}", token(peer.pipe_name()), token(&control_name));
-    isolated(
-        "transport::windows::tests::m8::resource_ownership::recovery::interrupted_lists_release_resources_before_reconnect",
-        (SELECTOR, &tokens),
-        NATIVE_BUDGET,
-    );
+    isolated(name, (SELECTOR, &tokens), NATIVE_BUDGET);
     peer.stop_and_join();
 }

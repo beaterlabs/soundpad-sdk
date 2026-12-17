@@ -1,5 +1,25 @@
 # Execution and evidence
 
+## M8 offline recovery with a full queue on 2026-12-17 UTC
+
+**Verified on Windows x64.** Local changes on `codex/m8-reliability` at `a58e034` cover the [new regression](src/transport/windows/tests/m8/resource_ownership/recovery.rs) (Git blob `5910024`), the [filter counts](scripts/m8-windows-filters.ps1) (`aa4aef4`) and documentation. Production code, live controls and dependencies are unchanged.
+
+Rust 1.100.1 and MSRV 1.88.0 each passed the [exact full-queue selector](docs/TESTING.md#recovery-with-a-full-queue) with `SOUNDPAD_M7_TRACE=1`. Each of 100 cycles held one incomplete list reply while 32 other callers filled the queue with 65,904 encoded bytes. All 100 overflow requests failed immediately. All 3,200 queued calls reported `ServerClosed` and `NotSent`. The peer saw the same 901 data writes as the [original workload](docs/TESTING.md#repeated-interruption-and-resource-cleanup), with no replay. The recovered client read 1,200 entries in order.
+
+Python checked all 100 cycle and settlement pairs in each focused trace. Request accounting returned to zero and the client process returned to 78 handles before every reconnect and after shutdown. In the separate four-test selection the original workload on 1.100.1 briefly showed 80 handles in cycles 34 and 64. Both settled at 78 within the existing bound.
+
+**Verified fault detection.** In an isolated copy under ignored `target`, run `cargo +1.100.1 test --locked --offline --manifest-path <copy>/Cargo.toml --lib <selector> -- --exact --nocapture --test-threads=1` for each workload. Independently allow one extra queue slot and report a timeout for stale searches. The original workload passed both changes. The new test rejected each on cycle one at the overflow and queued error assertions respectively. Restoring the original source passed.
+
+**Local checks.** Set `CARGO_NET_OFFLINE=true`, use `target/m8-dev-$rust` per toolchain and deny Rust and Rustdoc warnings. On each pin, `cargo "+$rust"` with `--locked --offline` passed `metadata --no-deps --format-version 1`, `check --all-targets --all-features`, `test --all-targets --all-features`, `test --doc --all-features` and `doc --no-deps --all-features`. Each pin passed 281 library, 17 integration and three doc tests, with 19 library and three integration cases ignored. The same Cargo settings passed `test --lib transport::windows::tests::m8::resource_ownership:: -- --test-threads=1 --nocapture` (four), `test --test soundpad_live authorization:: -- --test-threads=1` (eight) and `test --lib --features quick-xml/escape-html rejects_dtd_external` (one). Pinned `cargo +1.100.1 fmt --all -- --check` and `cargo +1.100.1 clippy --locked --offline --all-targets --all-features -- -D warnings` passed.
+
+Both pins passed `pwsh -NoProfile -File scripts/m8-windows-filters.ps1 -Toolchain $rust` (16 groups, including 58 transport and 31 M8 cases) and `pwsh -NoProfile -File scripts/m7-history.ps1 -Toolchain $rust` (100 L48 runs, 20 lifecycle suites and ten isolated handle checks each). The `-SelfTest` modes of the Windows filter runner and `scripts/m8-recovery.ps1` passed.
+
+Both pins passed `cargo "+$rust" package --locked --offline --allow-dirty` with and without `--list`. Each extracted build passed with the expected warning about excluding the checkout-only integration test. Python verified 88 archive files, all 81 Rust sources against the checkout and publication disabled in both manifests. Actionlint and `cargo +1.100.1 deny --locked --offline check` passed, including the separate scan with `--manifest-path fuzz/Cargo.toml --config fuzz/deny.toml`. Python checked the 19 queries and 39 mutations against the matrix, changed links, table widths and whitespace. `git diff --check` passed.
+
+**Pre-push review.** The test and filter files matched the recorded Git blobs. The retained traces confirmed all 100 cleanup checks per toolchain. Formatting, pinned Clippy and all four resource ownership tests passed again on review. Record hosted results separately on the draft PR.
+
+**Pending.** These local results measure the SDK's queue and Windows handles against synthetic peers. No live Soundpad session was used. [Live resource attribution and interruption](docs/M8_ASSESSMENT.md#mandatory-open-gates) remain open.
+
 ## M8 offline resource cleanup and recovery on 2026-12-17 UTC
 
 **Verified locally on Windows x64.** The [combined P08/P09 test](docs/TESTING.md#repeated-interruption-and-resource-cleanup) runs on `codex/m8-continuation` at `5e657f1`, the merge of #12, plus local changes. Tested Git blobs were [recovery](src/transport/windows/tests/m8/resource_ownership/recovery.rs) `27f2ce3`, [P08 helpers](src/transport/windows/tests/m8/resource_ownership.rs) `1b20f75`, [list fixture](src/transport/windows/tests/m5_api.rs) `f091a24`, [settlement helper](src/transport/windows/tests/m7_recovery.rs) `0ced87e` and [Windows filters](scripts/m8-windows-filters.ps1) `58d281a`. No production code, FFI, dependencies or live controls changed.
