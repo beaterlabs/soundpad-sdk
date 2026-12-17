@@ -1,18 +1,18 @@
 # M8 completion assessment
 
-**2026-12-14 UTC · Draft [#12](https://github.com/beaterlabs/soundpad-sdk/pull/12) · Hold M8 and release.** There is no fully qualified build. The approved scope still covers current 4.x Steam paid, standalone paid and standalone trial on Windows. The [roadmap](ROADMAP.md) and [release gates](QUALITY_GATES.md#release-gates) govern acceptance. Neither the support list nor any exception has been approved.
+**M8 remains open.** On 2026-12-14 the maintainer recorded decisions A–C on [draft #12](https://github.com/beaterlabs/soundpad-sdk/pull/12) after revision `4824966`. The first release targets all 58 forms on one paid Steam 4.x build on Windows 11 x64. No build is qualified. The [roadmap](ROADMAP.md) and [release gates](QUALITY_GATES.md#release-gates) govern acceptance.
 
 ## Staged engineering decision
 
 **Recommendation for review, pending owner approval.** Integrate the verified engineering scope of [draft #12](https://github.com/beaterlabs/soundpad-sdk/pull/12) after all six required draft jobs pass at the exact reviewed head and matching test merge. Keep M8 active on main, preserve `publish = false`, and make no supported-build or API stability claim. The [Windows evidence](reviews/evidence/m8/STAGE.md) and [live record](M8_LIVE.md#fresh-steam-baseline-and-handle-classes) identify the tested executable inputs. Evidence-only follow-ups do not qualify a release candidate.
 
-| Decision | Proposed boundary | Rationale and risk |
+| Decision | Scope | Rationale and risk |
 | --- | --- | --- |
-| Accept staged engineering | Take the reviewed SDK fixes, regression suite, benchmarks, lab tools, CI and evidence together. | Independent review and targeted reproductions support the changes. Existing callers can see stricter path rejection. Public mutations remain callable. |
-| Keep full M8 open | Preserve every current gate until separately changed. | Steam attempts include failures. The unqualified variants, other editions, historical failures, resource retention, performance review and provisional framing remain material. |
-| Defer both standalone editions for the first release | Approve a new matrix limited to one verified Steam paid build on Windows 11 x64. Retain all 58 forms as the default engineering target. | This removes two external lab dependencies only. It does not resolve audio, Unicode, resource or recovery blockers. Never infer distribution from the trial flag. Require an explicit declaration and independent installation evidence. Keep restrictions on unknown or trial peers. |
+| A · Monitored risks accepted for private integration only | Monitor the historical Windows failures with first-failure stops, weekly checks and separate candidate evidence. | Their causes remain open. |
+| B · Approved first release target | Defer both standalone editions. Retain all 58 forms, trial safeguards and release gates for the Steam target. | Keep distribution evidence independent of the trial flag. Audio, Unicode, resource and recovery blockers remain. |
+| C · Planning only | Plan [supervised UI observations](M8_WINDOWS_AUDIO.md#proposal-for-existing-hardware) for I-39 and I-40 with playback stopped. | Existing guards remain in force. No live audio test is authorized by this decision. |
+| D · Integration and merge pending | Take the reviewed SDK fixes, regression suite, benchmarks, lab tools, CI and evidence together only after all six checks pass and the maintainer approves. | Existing callers can see stricter path rejection. Public mutations remain callable. |
 | Consider narrower functionality only under separate approval | If two-line evidence remains unavailable, evaluate the four-query surface below. Exclude other calls from the deliverable and test the public surface. | An edition limit alone cannot make audio or uncertain mutations safe. A reduced surface changes the product and acceptance matrix. |
-| Permit supervised observations | Consider [level-only UI checks and separate evidence classes](M8_WINDOWS_AUDIO.md#proposal-for-existing-hardware). | This requires a specific gate decision. Hearing a clip or seeing the UI cannot establish route silence, injection safety or recording termination. |
 
 ### Merge controls and continuation
 
@@ -62,7 +62,7 @@ Each row names the outstanding issue class. An upstream observation is scoped to
 
 | Class | Scope | Blocking evidence still needed |
 | --- | --- | --- |
-| External blocker | Lab access and evidence | Both standalone sessions and a qualifying two-line audio environment remain absent. The [fresh read-only windows](M8_LIVE.md#fresh-steam-baseline-and-handle-classes) ended without reopening the earlier failed cases. The separate decision before file work and [audio criteria](M8_WINDOWS_AUDIO.md) remain. |
+| External blocker | Lab access and evidence | A qualifying two-line audio environment remains absent. The [fresh read-only windows](M8_LIVE.md#fresh-steam-baseline-and-handle-classes) ended without reopening the earlier failed cases. The separate decision before file work and [audio criteria](M8_WINDOWS_AUDIO.md) remain. |
 | Unqualified functionality | P01, P02, P04, P09 | Final-revision read-only and framing on every claimed build. Steam has [message evidence](M8_COMPATIBILITY.md#message-boundaries-opening-and-recovery), absence, split UTF-8, large frames and same-client recovery after a local cap. Live busy, denied, transitions, large icon variants and actual interruption during a response remain open. Preflight loss and a complete buffered reply after exit do not qualify recovery. Close [ADR 0002](adr/0002-response-framing.md) only with the required evidence. |
 | Upstream limitation | P03, P05, P06 | Two R-204 insertions, acknowledged [wrong-file selection](M8_LIVE.md#wrong-file-insertion), corrupted category and 256 ASCII characters shortened to 200. Establish safe representation and actual effects on each supported peer or obtain a scope decision. Do not infer a general decoder or length limit from one profile. |
 | Unqualified functionality | P03, P05–07, P10–11 | Verify text encoding for each claimed command, punctuation, request ceilings, partial writes, status-like text, flags, active state and sentinel values, index origins, stale targets, field presence, UI effects, persistence, dialogs, destructive variants and the 20 unattempted forms. An acknowledgement alone never closes an effect case. |

@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 use super::*;
+use crate::error::{TransportError, TransportStage};
 use crate::test_support::m8::{Failure, Scope, finish, verify};
 use crate::{DeliveryCertainty, ErrorKind, ErrorStage};
 use std::time::Duration;
@@ -65,18 +66,72 @@ async fn interrupted(client: Client, plan: &Plan) -> Result<(), Failure> {
     finish(outcome, client.shutdown().await)
 }
 
-#[test]
-fn scripted_interruption_requires_read_loss_fresh_identity_and_one_reconnect() {
+const LOST_PING: TransportError = TransportError::Framing {
+    stage: TransportStage::Read,
+    kind: crate::error::FramingFailureKind::IncompleteMessage,
+    win32_code: Some(109),
+    certainty: DeliveryCertainty::MayHaveExecuted,
+};
+
+fn scripted_loss(
+    failure: TransportError,
+    expected_writes: usize,
+    last_reply: Option<&str>,
+) -> Result<(), Failure> {
     use crate::client::tests::mock_transport::ExchangeStep;
-    use crate::error::{AvailabilityKind, TransportError, TransportStage};
     use CommandId::*;
     let plan = Plan::parse("steam-paid", "4.0.35", "identity", None).unwrap();
-    let broken = TransportError::Framing {
-        stage: TransportStage::Read,
-        kind: crate::error::FramingFailureKind::IncompleteMessage,
-        win32_code: Some(109),
-        certainty: DeliveryCertainty::MayHaveExecuted,
-    };
+    const INITIAL_QUERIES: usize = 7;
+    let full = [
+        Rc30, Rc29, Rc58, Rc41, Rc30, Rc29, Rc58, Rc41, // Initial identity and lost ping.
+        Rc29, Rc30, Rc29, Rc58, // Distinct getter and replacement refresh.
+        Rc41, Rc30, Rc29, Rc58, // Independent getters on the replacement.
+    ];
+    let ledger = &full[..expected_writes];
+    let backend = Arc::new(MockTransport::new().with_responder(|id, wire| reply(id, wire, 0)));
+    for _ in 0..INITIAL_QUERIES {
+        backend.push_exchange(ExchangeStep::AutoOk);
+    }
+    backend.push_exchange(ExchangeStep::Response(Err(failure)));
+    if let Some(value) = last_reply {
+        let (last, preceding) = ledger[INITIAL_QUERIES + 1..].split_last().unwrap();
+        for _ in preceding {
+            backend.push_exchange(ExchangeStep::AutoOk);
+        }
+        let reply = parse_response(*last, value.as_bytes(), &ProtocolLimits::default()).unwrap();
+        backend.push_exchange(ExchangeStep::Response(Ok(reply)));
+    }
+    let result = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .start_paused(true)
+        .build()
+        .unwrap()
+        .block_on(async {
+            let client = Client::connect_with_backend(ClientConfig::default(), backend.clone())
+                .await
+                .unwrap();
+            interrupted(client, &plan).await
+        });
+    let state = backend.snapshot();
+    assert_eq!(state.live_or_retiring_sessions, 0);
+    assert_eq!(state.max_concurrent_sessions, 1);
+    assert_eq!(state.completed_retires, state.connect_calls);
+    assert_eq!(
+        state.connect_calls,
+        if expected_writes <= INITIAL_QUERIES + 1 {
+            1
+        } else {
+            2
+        }
+    );
+    let ids: Vec<_> = state.sent_commands.iter().map(|(id, _)| *id).collect();
+    assert_eq!(ids, ledger);
+    result
+}
+
+#[test]
+fn scripted_interruption_requires_read_loss_fresh_identity_and_one_reconnect() {
+    use crate::error::AvailabilityKind;
     let io = |code| TransportError::Io {
         stage: TransportStage::Read,
         win32_code: Some(code),
@@ -88,51 +143,36 @@ fn scripted_interruption_requires_read_loss_fresh_identity_and_one_reconnect() {
         win32_code: Some(code),
         certainty: DeliveryCertainty::NotSent,
     };
-    for (failure, replacement, expected) in [
-        (broken, "4.0.35", Ok(())),
-        (io(233), "4.0.35", Ok(())),
-        (broken, "4.0.36", Err(9)),
-        (io(5), "4.0.35", Err(8)),
-        (preflight(109), "4.0.35", Err(7)),
-        // Steam paid 4.0.35 closed between pings. The same code at Read
-        // above is a different delivery outcome and opens the next window.
-        (preflight(233), "4.0.35", Err(7)),
+    scripted_loss(LOST_PING, 16, None).unwrap();
+    scripted_loss(io(233), 16, None).unwrap();
+    assert!(matches!(
+        scripted_loss(LOST_PING, 9, Some("4.0.36")),
+        Err(Failure::Check("P09 unexpected replacement"))
+    ));
+    // Steam paid 4.0.35 closed between pings. The same code at Read
+    // above is a different delivery outcome and opens the next window.
+    for (failure, writes) in [(io(5), 8), (preflight(109), 7), (preflight(233), 7)] {
+        assert!(matches!(
+            scripted_loss(failure, writes, None),
+            Err(Failure::Query(_))
+        ));
+    }
+}
+
+#[test]
+fn replacement_identity_mismatch_stops_recovery() {
+    // The first product getter matches. Change only the final expected reply
+    // during refresh or the independent identity checks that follow it.
+    for (writes, value, reason) in [
+        (12, "1", "I-58 edition mismatch"),
+        (14, "1.1.3", "I-30 inconsistent RC"),
+        (15, "4.0.36", "I-29 inconsistent product"),
+        (16, "1", "I-58 inconsistent flag"),
     ] {
-        let backend = Arc::new(MockTransport::new().with_responder(|id, wire| reply(id, wire, 0)));
-        for _ in 0..7 {
-            backend.push_exchange(ExchangeStep::AutoOk);
+        match scripted_loss(LOST_PING, writes, Some(value)) {
+            Err(Failure::Check(actual)) => assert_eq!(actual, reason),
+            other => panic!("expected {reason}, got {other:?}"),
         }
-        backend.push_exchange(ExchangeStep::Response(Err(failure)));
-        backend.push_exchange(ExchangeStep::Response(Ok(parse_response(
-            Rc29,
-            replacement.as_bytes(),
-            &ProtocolLimits::default_provisional(),
-        )
-        .unwrap())));
-        tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .start_paused(true)
-            .build()
-            .unwrap()
-            .block_on(async {
-                let client = Client::connect_with_backend(ClientConfig::default(), backend.clone())
-                    .await
-                    .unwrap();
-                assert_eq!(interrupted(client, &plan).await.is_ok(), expected.is_ok());
-            });
-        let state = backend.snapshot();
-        assert_eq!(state.live_or_retiring_sessions, 0);
-        assert_eq!(state.max_concurrent_sessions, 1);
-        assert_eq!(
-            state.connect_calls,
-            if matches!(expected, Err(7 | 8)) { 1 } else { 2 }
-        );
-        let ids: Vec<_> = state.sent_commands.iter().map(|(id, _)| *id).collect();
-        let full = [
-            Rc30, Rc29, Rc58, Rc41, Rc30, Rc29, Rc58, Rc41, Rc29, Rc30, Rc29, Rc58, Rc41, Rc30,
-            Rc29, Rc58,
-        ];
-        assert_eq!(ids, &full[..expected.err().unwrap_or(full.len())]);
     }
 }
 

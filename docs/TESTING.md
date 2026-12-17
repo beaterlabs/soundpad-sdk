@@ -71,9 +71,13 @@ On Windows, after a separate operator grant and [lab checks](M8_LAB.md#saved-cop
 
 On each pin run `cargo "+$rust" test --locked --offline --lib w36_save_sound_list`, `cargo "+$rust" test --locked --offline --test soundpad_live` and the [retained layout controls](#retained-steam-projections). Checkout tests cover exact native path separators, grant binding to the saved destination and failure retention. There is no generic live I-36 selector.
 
+### Offline recovery check
+
+Run `cargo test --locked --lib replacement_identity_mismatch_stops_recovery` without Soundpad. The [scripted P09 test](../src/test_support/m8_tests/recovery.rs) uses a mock transport and a paused clock. After a lost ping, the replacement can return the expected product but report a trial edition during refresh or contradict the refreshed RC version, product version or trial flag on a direct query. Each case checks the exact failure, the command sequence through the first mismatch and retirement of both sessions. Live interruption remains open.
+
 ### Lab entry points
 
-Run opt-in suites on Windows 11 x64 for current Steam paid, standalone paid, and standalone trial. Record exact Soundpad and RC builds. Use ordinary operator actions to start and license each installation, disposable profiles or test lists, generated clips, and an isolated playback and capture route. Back up or isolate any list used for save/remove cases. Use a controlled device or a lab VM with sufficient audio support for meaningful output and input assertions.
+The [first release target](M8_ASSESSMENT.md#staged-engineering-decision) is one paid Steam build on Windows 11 x64. Retain the standalone procedures for deferred work. Record exact Soundpad and RC builds. Use ordinary operator actions to start and license each installation, disposable profiles or test lists, generated clips, and an isolated playback and capture route. Back up or isolate any list used for save/remove cases. Use a controlled device or a lab VM with sufficient audio support for meaningful output and input assertions.
 
 1. Prepare fixture libraries with distinct titles and indexes, plus empty and nested categories, Unicode filenames, a paid large-list fixture, and a standard trial fixture. Begin with `IsAlive`, product/RC version and trial checks, then run P01/P04 before committing the framing backend.
 2. Execute all `I-nn` cases against the relevant supported profiles and record an observed outcome per form and profile. For trial limits, record actual denied operations or changed results, and keep within the vendor's trial flow.
