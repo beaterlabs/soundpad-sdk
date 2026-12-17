@@ -468,7 +468,7 @@ fn m8_native_large_sound_list_preserves_structured_fields() {
     check_multi_chunk_list::<1200>();
 }
 
-fn synthetic_list(entries: u32) -> String {
+pub(super) fn synthetic_list(entries: u32) -> String {
     let mut xml = String::from("<Soundlist>");
     for index in 1..=entries {
         write!(

@@ -18,13 +18,13 @@ use super::ffi::ServerPipeSpec;
 const PIPE_WAIT: u32 = 5_000;
 const WAIT: Duration = Duration::from_secs(3);
 const CAP: usize = 8_192;
-const REFRESH: [(&[u8], &[u8]); 3] = [
+pub(super) const REFRESH: [(&[u8], &[u8]); 3] = [
     (b"GetRemoteControlVersion()", b"1.1.2"),
     (b"GetVersion()", b"4.0.35"),
     (b"IsTrial()", b"0"),
 ];
 
-async fn wait_quiescent_handle_baseline(expected: u32) {
+pub(super) async fn wait_quiescent_handle_baseline(expected: u32) {
     // Native settlement releases I/O storage first. The worker must still be
     // polled to finish retirement and clear its cancellation hook. A blocking
     // wait on this current-thread runtime would retain those handles itself.
