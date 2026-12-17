@@ -197,6 +197,12 @@ Require one pass per campaign. Profile on an idle Windows lab host. The profile 
 
 ## Performance and resource measurements
 
+The [M8 offline profile](reviews/evidence/m8/PERFORMANCE.md) records both Rust versions, the matched latency comparison and memory between reconnects. Its [checkpoint script](reviews/evidence/m8/measure-recovery.ps1) rebuilds a pinned local Git archive under `target` and pauses only the synthetic client. Use the unmodified benchmark below for latency.
+
+For the [offline allocation analysis](reviews/evidence/m8/ALLOCATIONS.md), add `-Allocations` to the checkpoint script. This opt-in mode requires the exact cached counter source listed in the report. It measures outstanding Rust allocation requests separately from Windows private bytes. It also tests the counter against known allocations and an empty runtime.
+
+For [native Windows heap analysis](reviews/evidence/m8/NATIVE_HEAP.md), run `pwsh -NoProfile -File docs/reviews/evidence/m8/measure-recovery.ps1 -Cycles 1000 -NativeHeap` on Windows x64. This independent mode keeps the default allocator and records heap usage before and after recovery, list release and shutdown. Run each mode in a separate process.
+
 Run `pwsh -File scripts/m7-bench.ps1 -Toolchain 1.100.1` and repeat for `1.88.0`. The script builds the optimized private test harness, passes its exact executable to `cargo bench --locked --bench sdk`, and verifies one completed test and every expected sample row. The custom target skips measurement during ordinary all-target runs. Each case has 32 warm-up operations and five runs. Each run uses 1,000 samples, or 50 for the 16 MiB minus one byte fixture. It reports nearest-rank p50/p95/p99 in nanoseconds and batch throughput.
 
 The suite samples five-byte numeric parsing, a 9,115-byte structured fixture, cap-adjacent text parsing, 16-lane scripted batch admission to responder, and the Windows fake-pipe round trip. Windows counts process handles before fixture creation, while connected, and after worker join and fixture teardown. The sustained workloads record queue capacity and native pre-submission process-handle high-water separately. Record hardware, OS, toolchain, fixture and runner load for comparisons. Use the identical harness and controlled runner for the existing greater-than-15% p95 review gate. Per-class allocation and CPU profiling and real Soundpad measurements require separate authorization.
