@@ -128,9 +128,22 @@ Each cycle refreshes identity and runs the four concurrent P08 getters. After 16
 
 Require one pass covering 100 cycles and a complete, ordered `GetSoundlist(1)` on connection 101. Trace events 115–119 record the initial handle count, cycle number, settled handles, total data writes (901, excluding control signals) and handles after shutdown and worker join. Events 55 and 56 can record the expected and first observed counts while cleanup finishes. The exact baseline must still hold before every reconnect. This test measures client-side Windows handles and request accounting. Live resource use and recovery need separate evidence.
 
+### Recovery with a full queue
+
+Use the same [offline Windows setup](#repeated-interruption-and-resource-cleanup) on Rust 1.100.1 and 1.88.0. Keep the original test as the comparison with no waiting callers.
+
+```powershell
+$case = 'transport::windows::tests::m8::resource_ownership::recovery::full_queue_drains_without_replay_after_interrupted_lists'
+cargo "+$rust" test --locked --offline --lib $case -- --exact --nocapture --test-threads=1
+```
+
+In each of 100 cycles the [test](../src/transport/windows/tests/m8/resource_ownership/recovery.rs) pauses the active list after 64 KiB. It waits for all 32 default queue slots to fill with 16 searches using 4,096-byte ASCII terms and 16 volume queries. These synthetic calls occupy 65,904 encoded bytes. One extra count query must return `QueueFull` and `NotSent` on the first poll without changing queue accounting.
+
+Only then does the peer disconnect. The active list must report `IncompleteMessage` and `MayHaveExecuted`. Each waiting caller must report its own command, `ServerClosed` at the queue stage and `NotSent`. Require all 3,200 waiting calls to finish (trace event 120), exactly one admission epoch change per interruption, and the same 901 data writes as the original test. Any queued request reaching either connection fails the check. Verify empty request accounting and the original handle count before every reconnect and after shutdown.
+
 ### Retained Steam projections
 
-Before live work, run the 57 Windows transport tests, including `pre_spawn_release_preserves_cleanup_deadline_on_late_poll`. It exercises active and retiring reservations without creating a native owner. The protocol test `additional_encoding_boundaries_and_dos_device_components` checks reserved and adjacent valid spellings. The wrapper test `borrowed_validation_precedes_reservation_and_abandonment_releases_capacity` checks all three insertion forms with a full FIFO.
+Before live work, run the 58 Windows transport tests, including `pre_spawn_release_preserves_cleanup_deadline_on_late_poll`. It exercises active and retiring reservations without creating a native owner. The protocol test `additional_encoding_boundaries_and_dos_device_components` checks reserved and adjacent valid spellings. The wrapper test `borrowed_validation_precedes_reservation_and_abandonment_releases_capacity` checks all three insertion forms with a full FIFO.
 
 For a separate synthetic Windows latency sample, run `cargo "+$rust" test --locked --offline --release --lib transport::windows::tests::m5_api::native_xml_round_trip_samples -- --exact --ignored --nocapture --test-threads=1`. This uses the same 1,200-row fixture as the large-message test, one fake pipe, 12 warmups and 100 timed public list calls. It measures through receipt of the model and excludes the subsequent assertions and drop. Keep the original portable parser and queue benchmarks separate.
 
