@@ -1,0 +1,201 @@
+# CircleCI GitHub App trigger: "PR opened or pushed to, default branch and tag pushes".
+# Select this file on the checkout branch. Enable auto-cancel in Advanced Settings.
+version: 2.1
+
+executors:
+  linux:
+    machine:
+      image: ubuntu-2404:current
+    resource_class: medium
+    shell: /bin/bash -eo pipefail
+  windows:
+    machine:
+      image: windows-server-2025-gui:current
+    resource_class: windows.medium
+    shell: bash.exe -eo pipefail
+  macos-arm:
+    macos:
+      xcode: "16.4.0"  # macOS 15 on Apple silicon
+    resource_class: m4pro.medium
+    shell: /bin/bash -eo pipefail
+
+commands:
+  prepare:
+    steps:
+      - checkout
+      - run:
+          name: Ensure rustup is available on the native host
+          command: |
+            export PATH="$HOME/.cargo/bin:$PATH"
+            if ! command -v rustup >/dev/null; then
+              file=rustup-init
+              case "$(uname -s)" in
+                Linux) host=x86_64-unknown-linux-gnu ;;
+                Darwin) host=aarch64-apple-darwin ;;
+                MINGW*|MSYS*) host=x86_64-pc-windows-msvc; file=rustup-init.exe ;;
+                *) echo "Unsupported build host" >&2; exit 1 ;;
+              esac
+              url="https://static.rust-lang.org/rustup/dist/$host/$file"
+              tmp="$(mktemp -d)"
+              trap 'rm -rf "$tmp"' EXIT
+              (
+                cd "$tmp"
+                curl -fsS --proto '=https' --retry 3 "$url" -o "$file"
+                curl -fsS --proto '=https' --retry 3 "$url.sha256" -o "$file.sha256"
+                expected="$(awk 'NR == 1 {print $1}' "$file.sha256")"
+                if command -v sha256sum >/dev/null; then
+                  printf '%s  %s\n' "$expected" "$file" | sha256sum --check
+                else
+                  printf '%s  %s\n' "$expected" "$file" | shasum -a 256 --check
+                fi
+                chmod +x "$file"
+                "./$file" -y --no-modify-path --default-toolchain none
+              )
+            fi
+            command -v rustup
+
+  rust-checks:
+    steps:
+      - prepare
+      - run:
+          name: Rust 1.100.1 and MSRV 1.88.0
+          no_output_timeout: 20m
+          command: |
+            export PATH="$HOME/.cargo/bin:$PATH"
+            export RUSTDOCFLAGS="-D warnings"
+            # Install pinned Rust toolchains
+            rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
+            rustup toolchain install 1.88.0 --profile minimal
+            rustc +1.100.1 -Vv
+            cargo +1.100.1 -V
+            rustc +1.88.0 -Vv
+            cargo +1.88.0 -V
+
+            # Metadata and formatting
+            cargo +1.100.1 metadata --locked --no-deps --format-version 1
+            cargo +1.100.1 fmt --all -- --check
+
+            # Compile and lint
+            cargo +1.100.1 check --locked --all-targets --all-features
+            cargo +1.100.1 clippy --locked --all-targets --all-features -- -D warnings
+
+            # Compile all checkout-only codec targets
+            if [[ "$(uname -s)" == Linux ]]; then
+              cargo +1.100.1 check --manifest-path fuzz/Cargo.toml --locked --all-targets
+              cargo +1.100.1 clippy --manifest-path fuzz/Cargo.toml --locked --all-targets -- -D warnings
+            fi
+
+            # Test and build documentation
+            cargo +1.100.1 test --locked lifecycle
+            cargo +1.100.1 test --locked --all-targets --all-features
+            cargo +1.100.1 test --locked --doc --all-features
+            cargo +1.100.1 doc --locked --no-deps --all-features
+
+            # Check downstream XML feature unification
+            if [[ "$(uname -s)" == Linux ]]; then
+              cargo +1.100.1 test --locked --lib --features quick-xml/escape-html rejects_dtd_external
+            fi
+
+            # Verify Rust 1.88.0 MSRV
+            cargo +1.88.0 check --locked --all-targets --all-features
+            cargo +1.88.0 test --locked lifecycle
+            cargo +1.88.0 test --locked --all-targets --all-features
+            cargo +1.88.0 test --locked --doc --all-features
+
+jobs:
+  rust-linux:
+    executor: linux
+    steps:
+      - rust-checks
+  rust-windows:
+    executor: windows
+    steps:
+      - rust-checks
+  rust-macos:
+    executor: macos-arm
+    steps:
+      - rust-checks
+
+  dependencies:
+    executor: linux
+    steps:
+      - prepare
+      - run:
+          name: Audit both locked dependency graphs
+          no_output_timeout: 10m
+          command: |
+            export PATH="$HOME/.cargo/bin:$PATH"
+            # Install pinned Rust toolchain
+            rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
+
+            # Check dependencies with cargo-deny 0.22.3
+            scanner_dir="$(mktemp -d)"
+            archive="$scanner_dir/cargo-deny.tar.gz"
+            curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 3 \
+              --output "$archive" \
+              https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.3/cargo-deny-0.22.3-x86_64-unknown-linux-musl.tar.gz
+            printf '%s  %s\n' 'f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c' "$archive" \
+              | sha256sum --check
+            tar -xzf "$archive" -C "$scanner_dir" --strip-components=1
+            export PATH="$scanner_dir:$PATH"
+            cargo deny --version
+            cargo +1.100.1 deny --locked check
+            cargo +1.100.1 deny --manifest-path fuzz/Cargo.toml --config fuzz/deny.toml --locked check
+
+  fuzz:
+    executor: linux
+    parameters:
+      target:
+        type: enum
+        enum: [encode_command, parse_response]
+    environment:
+      TOOLCHAIN: nightly-2026-11-15
+      FUZZ_TARGET: << parameters.target >>
+    steps:
+      - prepare
+      - run:
+          name: Exercise << parameters.target >> with synthetic inputs
+          no_output_timeout: 20m
+          command: |
+            export PATH="$HOME/.cargo/bin:$PATH"
+            if ! command -v clang++ >/dev/null; then
+              sudo apt-get update
+              sudo apt-get install -y clang
+            fi
+            export CC=clang CXX=clang++
+            # Install pinned fuzz tools
+            rustup toolchain install "$TOOLCHAIN" --profile minimal
+            cargo "+$TOOLCHAIN" install cargo-fuzz --version 0.13.2 --locked
+            cargo "+$TOOLCHAIN" fetch --locked --manifest-path fuzz/Cargo.toml
+
+            # Exercise the portable codec with synthetic seeds
+            dir="fuzz/corpus/$FUZZ_TARGET"
+            mkdir -p "$dir"
+            printf '%s' 'M8 € café 日本語 🎵' > "$dir/text"
+            printf '%s' '<Soundlist><Sound index="1" title="café &amp; 🎵"/></Soundlist>' > "$dir/list"
+            printf '%s' '<Categories><Category index="1" icon="YWJj"/></Categories>' > "$dir/tree"
+            printf '%s' ')R-200' > "$dir/status"
+            cargo "+$TOOLCHAIN" fuzz run "$FUZZ_TARGET" -- -max_total_time=300 -max_len=65536 -rss_limit_mb=2048 -timeout=10 -print_final_stats=1
+            git diff --exit-code -- fuzz/Cargo.lock
+
+workflows:
+  ci:
+    when: >-
+      pipeline.event.name == "api" or
+      (pipeline.event.name == "push" and pipeline.git.branch == "main") or
+      (pipeline.event.name == "pull_request" and
+      (pipeline.event.action == "opened" or pipeline.event.action == "reopened" or
+      pipeline.event.action == "synchronize"))
+    jobs:
+      - rust-linux
+      - rust-windows
+      - rust-macos
+      - dependencies
+      - fuzz:
+          name: m8-<< matrix.target >>
+          matrix:
+            parameters:
+              target: [encode_command, parse_response]
+          filters: >-
+            pipeline.event.name == "pull_request" and
+            pipeline.event.github.pull_request.head.ref == "feat/m8-compatibility"
