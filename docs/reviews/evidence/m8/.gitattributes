@@ -1,0 +1,2 @@
+# Keep git apply context lines intact on Windows checkouts.
+endurance.patch text eol=lf
