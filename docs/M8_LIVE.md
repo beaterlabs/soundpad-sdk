@@ -1,5 +1,41 @@
 # M8 populated Steam qualification
 
+## Restart and status recovery
+
+**2026-12-18 UTC, Windows 11 x64 build 26300, Steam 4.0.35, RC 1.1.2, non-trial.** Both Rust pins detected a closed endpoint, then connected successfully after a single operator restart. Separate instrumented clients recovered from an intentionally small response limit on the running application. No SDK client was connected during the operator exit. Loss during a live reply remains unverified.
+
+### Process and endpoint observations
+
+The operator confirmed the dedicated Steam session and approved one normal exit and restart. The original process had 990 handles, above the lab stop of 845. Its image and path matched the private pins. The plain window title did not establish the earlier saved-list association. We observed one responsive enabled window and one exact `sp_remote_control` pipe name, without connecting to that process. The SDK sent no library, file, audio or settings commands. Only the operator controlled the application. The retained corpus passed its offline check. Its contents were not assumed to be loaded.
+
+After the operator confirmed normal exit, the process and exact pipe name were absent at 01:23:10.042 and on both sides of each P02 test. On the restart cue the operator opened the same installation once and confirmed an idle session with no prompts. The replacement had a distinct PID, later start, matching image and path digests, matching product and file versions, the same Windows session and one responsive enabled main window. The first check at 01:23:33.694 found 707 handles and one matching pipe. The observer checked this process, window, pipe name and 1–845 handle bound before and after each active stage, including between the two connections of each limit test.
+
+At 01:24:39 a separate anonymous .NET message-mode reader checked five complete replies on one connection. It confirmed RC 1.1.2, build 4.0.35, non-trial, stopped playback and recording position zero. The version occupied six bytes and the stopped status occupied seven. The reader made no inventory requests. Each ordinary SDK check then used one fresh client in identity scope.
+
+| Rust | Closed interval, UTC | P02 open time | Identity after restart, UTC | Status recovery, UTC |
+| --- | --- | ---: | --- | --- |
+| 1.100.1 | 01:23:10.058–10.180 | 342 µs | 01:24:46.052–46.213 | 01:26:42.710–42.857 |
+| 1.88.0 | 01:23:10.206–10.293 | 381 µs | 01:24:46.239–46.366 | 01:26:42.912–43.029 |
+
+Both P02 opens returned `Connect`, `Absent`, Win32 2 and `NotSent`. Both identity tests confirmed build, RC and non-trial, including capability refresh, ping and direct getter checks. Timings are individual observations. Process checks cannot authenticate a pipe peer.
+
+### Same-client recovery
+
+An [archived test module](reviews/evidence/m8/status_limit.rs) used the fixed endpoint, normal deadlines, the existing native test backend and a six-byte client response limit. Both pins produced the same sequence.
+
+1. Verify identity, current capabilities and zero recording position in eight writes.
+2. Issue one `GetPlayStatus()`. Write nine returned `ResponseTooLarge` at `Read` with `MayHaveExecuted` and no Win32 code. Check the old snapshot is stale, cached evidence is absent and the old owner has retired.
+3. After the external session check, issue a distinct version getter on the same client. Write ten returned 4.0.35 on a newer generation. No intervening replay occurred.
+4. Verify fresh identity, continued rejection of the stale snapshot and zero recording position. Both tests ended at 18 writes with successful shutdown and no active or retiring owner.
+
+The instrumented cases observed SDK write counts. The separate synthetic controls also verified the exact peer transcript. Only the independent reader decoded the live status. The limit case intentionally rejects it. A local response limit cannot establish server-side interruption, startup or shutdown behavior, or full P09 qualification.
+
+### Server resources and disposition
+
+The [passive sampler](../scripts/m8-handle-window.ps1) reported 700, 700, 700, 700, 700, 697 and 699 handles five seconds apart before the first read. The independent check went from 699 to 702. Ordinary 1.100.1 and 1.88.0 windows went from 702 to 705 and 705 to 708. The later limit tests measured 705 → 708 → 711 and 711 → 714 → 717 before, between and after connections. All seven final passive samples were 717 with eight threads, ending at 01:27:16.663. These are Soundpad process handles. Attribution remains open. The lab cutoff is a local stop rule.
+
+The one restart and this read-only window are spent. The operator left Soundpad running. Preserve all private receipts. No saved-list comparison, edit, playback, capture, settings change or further connection is part of this window. See [test controls](TESTING.md#status-limit-recovery) for offline reproduction.
+
 ## Fresh Steam baseline and handle classes
 
 **2026-12-14 UTC, Windows 11 x64 build 26300, Steam paid 4.0.35, RC 1.1.2.** The [reviewed procedure](M8_LAB.md#fresh-read-only-window) ran on clean [32a9142](https://github.com/beaterlabs/soundpad-sdk/commit/32a914242affef21bec0814579da43f6679b7a37). The consolidated grant and a different, later process allowed a separate comparison. Neither historical stop was released by a lower count. The earlier Load remains incomplete. No restart, file dialog, library edit, playback, capture, mute, volume or settings change.
@@ -761,4 +797,4 @@ Independent review covered both native boundaries before the observations, then 
 
 Carry forward the [earlier probe findings](M8_COMPATIBILITY.md#probe-evidence-and-limits). P02 busy, denied and transition windows, P03 request encoding, P04 icons, P05/P06 search and other grammar variants, P07 active states, P08 retention and attribution, P09 live recovery, P10 stale selectors and origins, P11 audio and modal effects, P12 standalone editions, P13 older-build context and P14 registration provenance are incomplete. Production registry sources remain disabled. Final-revision testing including native macOS, Unix nightly fuzzing, sustained resource and comparative performance obligations remain open.
 
-All three P09 grants and the P02 grant are spent. No further stop or restart is authorized. Preserve the current session and fixtures. Any distinct restart experiment needs independent synthetic checks, a separately reviewed procedure and explicit approval for one operator exit and restart. Do not retry the failed procedure or infer recovery from a complete response.
+All three historical P09 grants and both P02 exit and restart windows are spent. No further stop or restart is authorized. Preserve the current session and fixtures. Any distinct restart experiment needs independent synthetic checks, a separately reviewed procedure and explicit approval for one operator exit and restart. Do not retry the failed procedure or infer recovery from a complete response.

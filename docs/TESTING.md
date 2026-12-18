@@ -75,6 +75,36 @@ On each pin run `cargo "+$rust" test --locked --offline --lib w36_save_sound_lis
 
 Run `cargo test --locked --lib replacement_identity_mismatch_stops_recovery` without Soundpad. The [scripted P09 test](../src/test_support/m8_tests/recovery.rs) uses a mock transport and a paused clock. After a lost ping, the replacement can return the expected product but report a trial edition during refresh or contradict the refreshed RC version, product version or trial flag on a direct query. Each case checks the exact failure, the command sequence through the first mismatch and retirement of both sessions. Live interruption remains open.
 
+### Status limit recovery
+
+The [live status limit observation](M8_LIVE.md#restart-and-status-recovery) used a test module in a disposable archive. The following PowerShell 7 commands run only the synthetic Windows controls on both Rust versions. Use a clean shell at the repository root with the revision and dependencies cached locally.
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+$env:CARGO_NET_OFFLINE = 'true'
+$env:RUSTUP_AUTO_INSTALL = '0'
+$env:RUSTFLAGS = '-D warnings'
+$revision = 'a4158be938a248f5eba2211ea7ef8d6a59fcb7e5'
+$dir = (New-Item -ItemType Directory -Path "target/status-$([guid]::NewGuid())").FullName
+git archive --format=tar -o "$dir/source.tar" $revision Cargo.toml Cargo.lock src README.md
+tar.exe -xf "$dir/source.tar" -C $dir
+$module = "$dir/src/transport/windows/tests/m8/interrupted_list"
+Copy-Item -LiteralPath docs/reviews/evidence/m8/status_limit.rs -Destination "$module/status_limit.rs"
+[IO.File]::AppendAllText("$module.rs", "`nmod status_limit;`n")
+$case = 'transport::windows::tests::m8::interrupted_list::status_limit::status_limit_controls'
+foreach ($rust in '1.100.1','1.88.0') {
+    $env:CARGO_TARGET_DIR = "$dir/build-$rust"
+    $log = cargo "+$rust" test --manifest-path "$dir/Cargo.toml" --locked --offline --lib $case -- --exact --test-threads=1
+    if (@($log -match '^test result: ok\. 1 passed; 0 failed; 0 ignored;').Count -ne 1) { throw 'Missing control' }
+    $log
+}
+```
+
+A scripted peer returns `STOPPED` (seven bytes) or `PAUSED` (six bytes). With a six-byte cap only the longer reply triggers retirement. Check the exact 18- and nine-write sequences respectively, each containing one status request. Keep this manual study outside the package and ordinary CI.
+
+The live selection was `live_status_limit` in the same module, using the exact ignored selector, one test thread and a separate private working directory per compiler. It requires the independent session checks in the report. The external controller pinned the compiled executable by hash and set only four M8 variables in its child, with suffixes `PROFILE=steam-paid`, `BUILD=4.0.35`, `SCOPE=identity` and `LIMIT=status-once`. After a fresh guard it reserved `approved`. The child exclusively created `begun` and then `retired` after checking invalidation and settlement. The controller repeated its identity and handle checks before creating `continue`. The child allowed five seconds for that signal. The controller bounded each side at 20 seconds, checked exit code, empty stderr, two identities, both write counts, exact success summary and final process state. Only its own test child could be terminated. These are local coordination files. They do not authorize another live run.
+
 ### Lab entry points
 
 The [first release target](M8_ASSESSMENT.md#staged-engineering-decision) is one paid Steam build on Windows 11 x64. Retain the standalone procedures for deferred work. Record exact Soundpad and RC builds. Use ordinary operator actions to start and license each installation, disposable profiles or test lists, generated clips, and an isolated playback and capture route. Back up or isolate any list used for save/remove cases. Use a controlled device or a lab VM with sufficient audio support for meaningful output and input assertions.

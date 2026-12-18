@@ -2,6 +2,8 @@
 
 ## Current authorization
 
+The [2026-12-18 restart and status recovery window](M8_LIVE.md#restart-and-status-recovery) is spent. The operator performed one normal exit and restart. The replacement had a plain window title. This identity-only comparison established no saved-list association or inventory baseline. Leave the replacement running and preserve the private receipts. No further restart, connection series or library action is pending.
+
 The 2026-12-14 consolidated grant covers routine controlled work on the dedicated Steam profile. It supersedes the earlier per-action approval process within that scope. Keep all mandatory preconditions, case limits, independent observation, restoration and first-failure stops. Permission to use a microphone supplies no evidence of signal routing or isolation. The [audio groups](M8_WINDOWS_AUDIO.md) remain deferred. The [fresh inventory](M8_LIVE.md#fresh-steam-baseline-and-handle-classes) and separately reviewed [P08 comparison](M8_LIVE.md#sustained-comparison) are complete. Both windows are spent. Preserve all receipts and avoid further connection churn on this instance. No old sequence resumes.
 
 ### Fresh read-only window
