@@ -8,6 +8,8 @@ The operator identified Steam paid and authorized read-only library and UI queri
 
 ## Completion checklist
 
+On 2026-12-18 both Rust versions passed [closed-endpoint checks, identity after an operator restart and recovery after a local status response limit](M8_LIVE.md#restart-and-status-recovery). This window did not test an in-flight server exit, library persistence or playback.
+
 See the [completion assessment](M8_ASSESSMENT.md) for the current engineering and release decisions. Historical tables retain their original test conditions.
 
 | Status | Evidence and outstanding work |
